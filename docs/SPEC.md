@@ -1,0 +1,394 @@
+# WhatsApp Course Assistant — Build Spec
+
+## Overview
+
+Build a WhatsApp-based AI agent that manages a college student's calendar and coursework. The user texts it in plain English; it reads and writes their Google Calendar, ingests course syllabi sent as PDFs, answers questions about them with citations, tracks deadlines and grades, and sends proactive reminders.
+
+This is a portfolio project meant to show production backend skills, not just an LLM wrapper. Code quality, tests, observability, and measured evals matter as much as features.
+
+### Example interactions
+
+- "Add CS 429 study session Thursday 7–9pm" → checks for conflicts, creates the event, confirms.
+- "Add dentist appointment Oct 30 at 2pm" → works for any event, not just school.
+- "What's on my calendar tomorrow?" → lists the day's events in order with times.
+- "When's my dentist appointment?" → searches events by keyword and returns the date and time.
+- "Am I free Friday after 3?" → checks availability and answers yes or no, naming any conflicts.
+- "Move my gym block to tomorrow morning" → finds the event, proposes a new time, updates it after confirmation.
+- User sends `CS429_syllabus.pdf` → "Found 14 deadlines for CS 429. Add them all to your calendar?" → "yes" → bulk-creates events.
+- "What's the late policy for CS 429?" → answers from the syllabus and cites the section.
+- "What do I need on the final to get an A?" → computes from stored grading weights and reported scores.
+- 8:00 AM daily → bot sends a digest of today's classes and upcoming deadlines.
+
+### Instructions for the coding agent
+
+- Build incrementally in the milestone order below. Each milestone must run end to end and pass its acceptance criteria before starting the next.
+- Ask before adding dependencies or services not listed in the tech stack.
+- Write tests alongside code, not at the end. Keep functions small and typed.
+- Never commit secrets. All config comes from environment variables.
+- When a design detail is unspecified, pick the simplest option that fits this spec and note it in `DECISIONS.md`.
+
+## Tech stack
+
+| Layer | Choice | Notes |
+| --- | --- | --- |
+| Language | Python 3.12 | Type hints everywhere; `ruff` + `mypy` |
+| Web framework | FastAPI + Uvicorn | Webhook endpoint, OAuth callback, health check |
+| Messaging | WhatsApp Cloud API (Meta) | Free test number for development |
+| Queue | Redis + RQ (or arq) | Async job processing; also used for dedupe keys |
+| Database | PostgreSQL 16 + pgvector | App data, conversation memory, embeddings |
+| ORM / migrations | SQLAlchemy 2.0 + Alembic | All schema changes via migrations |
+| LLM | Anthropic Claude API with native tool calling | Model name in config, not hardcoded |
+| Embeddings | Any hosted embedding API or `sentence-transformers` | Dimension set in config |
+| PDF parsing | PyMuPDF (`fitz`) | Fallback to `pdfplumber` for tables |
+| Calendar | Google Calendar API v3 via `google-api-python-client` | OAuth 2.0, offline access |
+| Scheduling | APScheduler (separate process) | Cron-style jobs that enqueue to Redis |
+| Date parsing | `dateparser` + explicit timezone handling | Default `America/Chicago` |
+| Containers | Docker + docker-compose | Services: api, worker, scheduler, postgres, redis |
+| Deploy | Fly.io or Railway (AWS optional) | Public HTTPS URL required for webhooks |
+| Testing | pytest, pytest-asyncio, respx/httpx mocks | No real API calls in unit tests |
+| CI | GitHub Actions | Lint, type-check, test on every push |
+
+## Architecture and message flow
+
+Five processes run in docker-compose: `api` (FastAPI), `worker` (queue consumer running the agent), `scheduler` (APScheduler), `postgres`, and `redis`. The API never calls the LLM; it only validates, dedupes, and enqueues.
+
+### Inbound message flow
+
+1. User sends a WhatsApp message (text or PDF document).
+2. Meta sends a `POST /webhook` to the `api` service.
+3. `api` verifies the `X-Hub-Signature-256` header, parses the payload, and dedupes on the WhatsApp message ID (see next section).
+4. `api` writes the raw inbound message to Postgres, enqueues a `process_message` job with the message ID, and returns `200` immediately.
+5. `worker` picks up the job, loads the user, their last N messages, and preferences from Postgres.
+6. If the message has a PDF attachment, `worker` downloads it from the WhatsApp media API and runs syllabus ingestion first.
+7. `worker` runs the agent loop: the LLM chooses tools, the worker executes them, results go back to the LLM, repeat until a final reply (max 8 iterations).
+8. `worker` sends the reply through the WhatsApp send API and stores it in Postgres.
+
+### Outbound (proactive) flow
+
+1. `scheduler` runs cron jobs (morning digest, deadline reminders).
+2. Each job selects due users and enqueues `send_proactive` jobs.
+3. `worker` builds the message and sends it, using a template if the user is outside the 24-hour window.
+
+### Account linking flow
+
+1. First message from an unknown number creates a `users` row and replies with a one-time link: `https://<host>/auth/google/start?token=<signed, 15-min expiry>`.
+2. The user signs in with Google; `/auth/google/callback` stores encrypted refresh and access tokens linked to that user.
+3. Bot confirms over WhatsApp: "Calendar connected."
+
+## Webhook server: signatures, dedupe, fast ack
+
+The webhook must reject forged requests, process each WhatsApp message exactly once, and return `200` within a couple of seconds. Meta retries any delivery that fails or times out, sometimes over several days, so duplicates are normal, not an edge case.
+
+### Endpoints
+
+- `GET /webhook`: Meta's verification handshake. If `hub.mode == "subscribe"` and `hub.verify_token` equals `WHATSAPP_VERIFY_TOKEN`, return `hub.challenge` as plain text; otherwise `403`.
+- `POST /webhook`: inbound messages and status updates.
+- `GET /healthz`: liveness check for the host.
+
+### Signature verification (every POST)
+
+1. Read the raw request body as bytes before any JSON parsing. Re-serialized JSON will not match the signature.
+2. Compute `HMAC-SHA256(key=WHATSAPP_APP_SECRET, msg=raw_body)` as hex.
+3. Compare against the `X-Hub-Signature-256` header (format `sha256=<hex>`) using `hmac.compare_digest`, never `==`.
+4. Missing or mismatched signature → return `401`, log a warning, do nothing else.
+
+```python
+async def verify_signature(request: Request) -> bytes:
+    raw = await request.body()
+    header = request.headers.get("X-Hub-Signature-256", "")
+    expected = "sha256=" + hmac.new(
+        settings.whatsapp_app_secret.encode(), raw, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(header, expected):
+        raise HTTPException(status_code=401)
+    return raw
+```
+
+### Parsing
+
+- A payload can hold several events: iterate `entry[].changes[].value.messages[]`.
+- `value.statuses[]` (sent, delivered, read) → update the outbound message row if useful, otherwise ignore. Always return `200`.
+- Unsupported message types (stickers, reactions, locations) → enqueue a short "I can handle text and PDFs" reply.
+
+### Dedupe (two layers)
+
+1. **Fast path in Redis:** `SET wa:msg:<message_id> 1 NX EX 604800` (7 days). If the key already exists, skip the message and still return `200`.
+2. **Durable backstop in Postgres:** `messages.wa_message_id` has a `UNIQUE` constraint. Insert with `ON CONFLICT DO NOTHING`; enqueue only if a row was inserted. This covers Redis restarts or evictions.
+
+Always return `200` for duplicates; an error status makes Meta retry again.
+
+### Worker-side idempotency
+
+- The job takes only the internal message ID and reloads state from Postgres.
+- `messages.status` moves `received → processing → replied` (or `failed`). A job that finds `replied` exits without sending.
+- Outbound replies store `reply_to_message_id`, so a retried job can see a reply was already sent.
+- Per-user lock (`SET lock:user:<id> NX EX 120`) so two rapid messages from one user process in order, not in parallel. If the lock is held, re-enqueue with a short delay.
+
+### Other protections
+
+- Only accept messages whose `metadata.phone_number_id` equals `WHATSAPP_PHONE_NUMBER_ID`.
+- Per-user rate limit (for example 20 messages per 10 minutes) to cap LLM spend.
+- Cap PDF size (for example 10 MB) and page count (for example 40) before parsing.
+- Log a structured line per request: message ID, user ID, duplicate flag, latency.
+
+## Data model
+
+All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every user-owned table has a `user_id` foreign key and every query filters by it.
+
+| Table | Key columns | Notes |
+| --- | --- | --- |
+| `users` | `wa_phone` (unique), `timezone` (default `America/Chicago`), `digest_time` (default 08:00), `last_inbound_at` | `last_inbound_at` drives the 24-hour window check |
+| `google_credentials` | `user_id` (unique), `refresh_token_enc`, `access_token_enc`, `expires_at`, `scopes` | Encrypted with Fernet using `TOKEN_ENCRYPTION_KEY` |
+| `messages` | `wa_message_id` (unique, nullable for outbound), `direction` (in/out), `type` (text/document/template), `body`, `media_id`, `status`, `reply_to_message_id` | Conversation memory and dedupe backstop |
+| `pending_actions` | `action_type`, `payload` (JSONB), `expires_at`, `status` | Holds proposed changes awaiting "yes" (bulk adds, deletes, moves) |
+| `courses` | `code` (e.g. CS 429), `name`, `term`, `term_start_date`, `instructor` | One per syllabus |
+| `documents` | `course_id`, `filename`, `sha256`, `page_count`, `raw_text` | Original syllabus; `sha256` prevents re-ingesting the same file |
+| `deadlines` | `course_id`, `title`, `type` (exam/assignment/quiz/project/other), `due_at` (timestamptz), `source_text`, `confidence`, `calendar_event_id`, `reminded_at` | Structured extraction output |
+| `grading_components` | `course_id`, `name`, `weight` (0–1), `drop_lowest` (int) | Weights should sum to 1.0 per course; flag if not |
+| `grades` | `course_id`, `component_id`, `label`, `score`, `max_score` | Reported by the user over chat |
+| `chunks` | `document_id`, `course_id`, `section`, `content`, `embedding` (vector), `tsv` (tsvector) | HNSW index on `embedding`, GIN index on `tsv` |
+| `agent_runs` | `message_id`, `model`, `tool_calls` (JSONB), `input_tokens`, `output_tokens`, `latency_ms`, `error` | Observability and eval data |
+
+## Agent loop and tools
+
+Use native LLM tool calling in a hand-written loop (no agent framework required for v1). Each tool is a typed Python function with a Pydantic input schema; the schema is converted to the LLM's tool format automatically.
+
+### Loop
+
+1. Build the system prompt: current date and time in the user's timezone, the user's courses, today's events summary, and rules (below).
+2. Add the last 20 messages as conversation history.
+3. Call the LLM with all tool schemas. Execute any tool calls, append results, call again.
+4. Stop on a final text reply or after 8 iterations (then reply with a graceful fallback).
+5. Log the run to `agent_runs`.
+
+### System prompt rules
+
+- Always resolve relative dates against the provided current date and the user's timezone, and state the absolute date back to the user ("Thursday, Oct 22, 7–9pm").
+- Never invent deadlines, policies, or grades. If tools return nothing, say so.
+- Destructive or bulk actions go through `propose_action`, never directly.
+- Cite the course and section when answering from a syllabus.
+- Keep replies short and WhatsApp-friendly: plain text, no markdown tables, at most about 8 lines.
+
+### Tools
+
+| Tool | Inputs | Behavior |
+| --- | --- | --- |
+| `list_events` | `start`, `end` | Events in range from Google Calendar |
+| `search_events` | `query`, `start`?, `end`? | Keyword search over event titles and descriptions (Calendar API `q` parameter); defaults to the next 90 days |
+| `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots using the FreeBusy API |
+| `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks conflicts first; returns conflicts instead of creating if any exist |
+| `update_event` | `event_id`, fields to change | Single-event edits; requires confirmation if the event is not created by the bot |
+| `propose_action` | `action_type`, `payload`, `summary` | Stores a `pending_actions` row and returns the confirmation text to show the user |
+| `confirm_action` | `pending_action_id` | Executes a pending action after the user says yes; rejects expired ones (15 min) |
+| `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table |
+| `add_deadline` | `course_code`, `title`, `due_at`, `type` | Manual deadline entry |
+| `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks`; returns top 5 with section names |
+| `get_grading_scheme` | `course_code` | Components and weights |
+| `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Stores a grade |
+| `calculate_needed_score` | `course_code`, `target_percent` | Deterministic Python math; the LLM never does the arithmetic |
+| `update_preferences` | `digest_time`?, `timezone`?, `reminder_days_before`? | User settings |
+
+### Confirmation flow
+
+Deleting events, moving events not created by the bot, and any bulk change (more than 3 events) must go through `propose_action`. The bot shows a summary and asks for "yes" or "no". On the next user message, the agent sees open pending actions in its context and calls `confirm_action` or discards them.
+
+## Syllabus ingestion and RAG
+
+Syllabi are short (5–15 pages), so the system uses two paths: structured extraction into tables for exact facts (dates, weights), and hybrid search over chunks for fuzzy policy questions. The agent picks the right tool for each question.
+
+### Ingestion pipeline (runs in the worker when a PDF arrives)
+
+1. Download the media from the WhatsApp media API; check size and page limits; compute `sha256` and skip if already ingested for this user.
+2. Extract text page by page with PyMuPDF, keeping font size and bold flags to detect headings. Use `pdfplumber` for pages with tables (schedules are often tables).
+3. Clean text: fix hyphenated line breaks, remove repeated headers and footers, normalize whitespace.
+4. Identify the course: LLM call returns `code`, `name`, `term`, `instructor`. If the course exists, attach to it; otherwise create it.
+5. Determine `term_start_date`: extract if stated; otherwise use a config table of known semester start dates; otherwise ask the user.
+6. Run structured extraction (below), then chunk and embed (below).
+7. Reply with a summary ("Found 14 deadlines and a grading scheme for CS 429") and create a `propose_action` to bulk-add deadlines to the calendar.
+
+### Structured extraction
+
+- One LLM call with a strict JSON schema (validated by Pydantic; retry once on validation failure).
+- Output: `deadlines[]` with `title`, `type`, `date_text` (verbatim), `resolved_date`, `time`?, `confidence`; plus `grading_components[]` with `name`, `weight`, `drop_lowest`.
+- Relative dates ("Week 6, Thursday", "two weeks after spring break") are resolved in Python, not by the LLM: the LLM returns `week_number` and `weekday`, and code computes the date from `term_start_date`.
+- Deadlines without a time default to 11:59 PM local time, flagged as assumed.
+- Low-confidence items (below 0.7) are listed separately in the summary for the user to check.
+- Validate: grading weights must sum to roughly 1.0; dates must fall within the term.
+
+### Chunking and embedding
+
+- Split by detected section headings (Late Work, Grading, Academic Integrity). Sections longer than about 400 tokens are split further with 50-token overlap.
+- Each chunk stores `course_id`, `section` (heading text), and `content`.
+- Embed `"<course code> — <section>: <content>"` so the course and section name influence retrieval.
+- Store the `tsvector` of the content for keyword search.
+
+### Retrieval (`search_syllabus`)
+
+1. Filter chunks by `user_id` and, if given, `course_id`.
+2. Run vector search (top 20 by cosine distance) and full-text search (top 20 by `ts_rank`) in parallel.
+3. Merge with reciprocal rank fusion (`score = sum(1 / (60 + rank))`); return the top 5.
+4. Each result includes the course code and section name so the agent can cite them.
+5. Optional later improvement: add a reranker and measure whether it helps (see evals).
+
+## Scheduler and proactive messages
+
+The `scheduler` process only decides who is due and enqueues jobs; the `worker` builds and sends messages. Run exactly one scheduler instance to avoid duplicate sends.
+
+### Jobs
+
+| Job | Schedule | Logic |
+| --- | --- | --- |
+| Morning digest | Every 15 min | Users whose `digest_time` falls in this window (in their timezone) and who haven't received today's digest: today's events + deadlines in the next 3 days |
+| Deadline reminders | Hourly | Deadlines due in `reminder_days_before` (default 3 and 1 days) where `reminded_at` is not set for that offset |
+| Token refresh check | Daily | Flag users whose Google refresh token fails; message them a re-link URL |
+| Pending action cleanup | Every 15 min | Expire `pending_actions` older than 15 minutes |
+
+### WhatsApp 24-hour rule
+
+Free-form messages can only be sent within 24 hours of the user's last inbound message (`users.last_inbound_at`). Outside that window, the worker must send an approved template message instead.
+
+- Create two templates in Meta Business Manager early (approval can take time): `daily_digest` ("Good morning! You have {{1}} events and {{2}} deadlines coming up. Reply to see details.") and `deadline_reminder` ("Reminder: {{1}} for {{2}} is due {{3}}.").
+- `send_message(user, text, template_fallback)` checks the window and chooses free-form or template automatically.
+- When the user replies to a template, the window reopens and full details can be sent.
+
+## Repo structure, config, and deployment
+
+### Layout
+
+```
+course-assistant/
+  app/
+    api/            # FastAPI routes: webhook.py, auth.py, health.py
+    agent/          # loop.py, prompts.py, tools/ (calendar.py, syllabus.py, grades.py, actions.py)
+    ingestion/      # pdf.py, extract.py, chunk.py, embed.py
+    integrations/   # whatsapp.py, google_calendar.py, llm.py
+    jobs/           # worker tasks: process_message.py, send_proactive.py
+    scheduler/      # main.py with APScheduler jobs
+    db/             # models.py, session.py, crud.py
+    core/           # config.py (pydantic-settings), security.py, logging.py, dates.py
+  migrations/       # Alembic
+  evals/            # datasets/, run_tool_evals.py, run_extraction_evals.py, run_rag_evals.py
+  tests/            # unit/ and integration/
+  docker-compose.yml
+  Dockerfile
+  .env.example
+  README.md
+  DECISIONS.md
+```
+
+### Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres connection |
+| `REDIS_URL` | Redis connection |
+| `WHATSAPP_ACCESS_TOKEN` | Send API and media download |
+| `WHATSAPP_PHONE_NUMBER_ID` | Sender number; also used to validate inbound payloads |
+| `WHATSAPP_APP_SECRET` | Webhook signature verification |
+| `WHATSAPP_VERIFY_TOKEN` | Webhook setup handshake |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Calendar OAuth |
+| `ANTHROPIC_API_KEY`, `LLM_MODEL` | Agent and extraction |
+| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Chunk embeddings |
+| `TOKEN_ENCRYPTION_KEY` | Fernet key for stored Google tokens |
+| `LINK_SIGNING_SECRET` | Signs one-time account-link URLs |
+| `PUBLIC_BASE_URL` | Used to build OAuth and link URLs |
+| `DEFAULT_TIMEZONE` | `America/Chicago` |
+
+### Deployment
+
+- One Docker image; `api`, `worker`, and `scheduler` are the same image with different start commands.
+- Local development: `docker-compose up` plus a tunnel (ngrok or cloudflared) for the webhook URL.
+- Production: Fly.io or Railway with managed Postgres (pgvector enabled) and Redis. Run `alembic upgrade head` on release.
+- Google OAuth app stays in "testing" mode with the developer and a few friends added as test users.
+- Scopes: `https://www.googleapis.com/auth/calendar.events` and `calendar.readonly` only.
+
+## Milestones
+
+Four milestones of about a week each. Do not start a milestone until the previous one meets its acceptance criteria.
+
+### Milestone 1: Deployed echo bot and account linking
+
+- [ ] Repo scaffold, Dockerfile, docker-compose, config, logging, CI (lint, type-check, test)
+- [ ] Postgres models and first Alembic migration; Redis queue and worker
+- [ ] `GET` and `POST /webhook` with signature verification, dedupe, and fast ack
+- [ ] Worker echoes the message back via the send API
+- [ ] Google OAuth link flow with encrypted token storage
+- [ ] Deployed to a public HTTPS URL
+
+Accept when: a real WhatsApp message gets an echo reply from the deployed app; replaying the same webhook payload produces no second reply; a payload with a bad signature gets `401`; the Google account links successfully.
+
+### Milestone 2: Agent and calendar tools
+
+- [ ] Agent loop with conversation memory and `agent_runs` logging
+- [ ] Calendar tools: `list_events`, `find_free_time`, `create_event`, `update_event`
+- [ ] `propose_action` and `confirm_action` flow
+- [ ] `core/dates.py` with timezone-aware relative date handling and unit tests
+
+Accept when: "add X Thursday 7–9pm", "what's on tomorrow?", "move X to Friday", and "find me 2 free hours this weekend", "when's my dentist appointment?", and "am I free Friday after 3?" work end to end; a conflicting create returns the conflict instead of double-booking; deletes require "yes".
+
+### Milestone 3: Syllabus ingestion, RAG, grades
+
+- [ ] PDF download, parsing, cleaning, course detection
+- [ ] Structured extraction with relative-date resolution and validation
+- [ ] Bulk-add proposal for extracted deadlines
+- [ ] Chunking, embedding, hybrid search, `search_syllabus` tool
+- [ ] Grading scheme storage, `record_grade`, `calculate_needed_score`
+
+Accept when: sending a real syllabus PDF yields an accurate deadline summary and calendar events after "yes"; policy questions return cited answers; the grade calculator matches hand-computed results.
+
+### Milestone 4: Proactive messages, evals, polish
+
+- [ ] Scheduler process with digest and reminder jobs
+- [ ] 24-hour window check with template fallback
+- [ ] Eval datasets and scripts (next section) with results written to `evals/results/`
+- [ ] README with architecture diagram, setup steps, eval results, and a demo video link
+
+Accept when: digests and reminders arrive at the right local times without duplicates; all eval scripts run with one command and produce a results table.
+
+## Testing and evals
+
+Tests prove the code works; evals measure how well the AI parts work and produce the numbers for the README and resume. Report real measured numbers only.
+
+### Tests
+
+- Unit: signature verification (valid, invalid, missing), dedupe (Redis hit, Postgres conflict), date resolution (relative dates, DST changes, end-of-term edges), grade math, RRF merging.
+- Integration: webhook → queue → worker → send, with WhatsApp, Google, and LLM APIs mocked.
+- Fixtures: sample webhook payloads (text, document, status update, duplicate) saved under `tests/fixtures/`.
+
+### Evals
+
+| Eval | Dataset | Metric |
+| --- | --- | --- |
+| Tool-call accuracy | About 100 user messages, each with the expected tool name and key arguments (JSONL) | % correct tool; % correct arguments; run against a fixed fake calendar |
+| Deadline extraction | 5–10 real syllabi from different departments, hand-labeled deadlines | Precision, recall, and date-exact match |
+| Grading extraction | Same syllabi, hand-labeled weights | % of courses with all weights correct |
+| Syllabus Q&A | About 50 questions with reference answers and source sections | Retrieval hit rate at 5; answer correctness (LLM judge plus spot checks); compare hybrid vs vector-only vs keyword-only |
+| Latency and cost | All eval runs | Median and p95 latency per message; tokens per message |
+
+Each eval script reads from `evals/datasets/`, writes a dated JSON and Markdown table to `evals/results/`, and can be run with `make evals`.
+
+## Constraints, risks, and non-goals
+
+### Constraints
+
+- Security: verify every webhook; encrypt OAuth tokens at rest; scope every database query by `user_id`; never log message bodies or tokens at info level.
+- Cost: per-user rate limit; cap agent iterations at 8; cap PDF size and pages.
+- Correctness: the LLM never does arithmetic or date math; Python does.
+
+### Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Template approval delays block proactive messages | Submit templates in milestone 1; test proactive flow inside the 24-hour window meanwhile |
+| Wrong dates from relative syllabus wording | Python date resolution, confidence scores, user confirmation before calendar writes |
+| Duplicate or racing webhook deliveries | Two-layer dedupe, per-user lock, status machine on `messages` |
+| Google token expiry or revocation | Daily refresh check and re-link message |
+| Scope creep | Stretch goals only after milestone 4 passes |
+
+### Non-goals for v1
+
+- iMessage or SMS support
+- Multi-user group chats
+- A web dashboard (only the OAuth pages)
+- Gmail scanning and voice notes (stretch goals: Gmail announcements, Whisper transcription)
+- Agent frameworks (LangGraph and similar); revisit only if the hand-written loop becomes limiting
