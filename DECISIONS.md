@@ -26,3 +26,14 @@ Small calls made while building, where the spec left a detail open. Newest last 
 - **Python is pinned to `>=3.12,<3.13`** to match the spec's "Python 3.12" and the Docker image.
 - **Ruff `S` (security) rules are enabled**, with `S101`, `S105` and `S106` ignored under `tests/` (asserts and fake secrets are expected there).
 - **Dev database credentials (`course` / `course`) are committed** in `docker-compose.yml` and the CI workflow. They protect nothing real: local containers and ephemeral CI services only. Production uses managed Postgres with its own secrets.
+
+### Webhook handshake and signature verification (#3)
+
+- **Signature check lives in `app/core/signature.py`, not `core/security.py`.** The spec's layout lists `security.py`, but that name is broader than this one pure function. Move it there if more security helpers arrive.
+- **Verification is split in two.** `verify_signature(raw_body, header, app_secret)` is a pure function (unit-tested with an openssl-derived reference value). The `signed_body` dependency in `app/api/webhook.py` reads the raw bytes, calls it, and raises 401 with a warning. The spec's snippet did both in one function.
+- **Comparison is on bytes.** `hmac.compare_digest` raises `TypeError` on a non-ASCII `str`, and the header is attacker-controlled, so both sides are encoded first. A hostile header gets a 401, not a 500.
+- **The digest is compared as lowercase hex, exactly as the spec's `expected` string.** Uppercase hex is rejected (tested). Meta sends lowercase.
+- **Handshake failures are always a bare 403, including missing parameters.** The `hub.*` query parameters are optional in the route so FastAPI cannot answer 422. A missing `hub.challenge` is also a 403. The verify token is compared in constant time.
+- **The 401 warning logs only `signature_present` and `body_bytes`.** Never the header value, the body or the secret.
+- **Fixtures in `tests/fixtures/` are unsigned raw JSON.** `tests.support.sign()` produces the header at test time, because a stored signature would be tied to one app secret. `duplicate_delivery.json` is deliberately byte-identical to `text_message.json` (a Meta retry has the same bytes and message ID).
+- **Known gap: the request body is not size-capped before the HMAC check.** `request.body()` buffers the whole body. The spec sets no webhook body limit; put a cap at the host/proxy or add one before going public (ticket 10).

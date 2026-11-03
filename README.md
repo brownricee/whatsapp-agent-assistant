@@ -2,7 +2,7 @@
 
 A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, tracks deadlines and grades, and sends proactive reminders.
 
-> **Status:** Milestone 1 in progress (service scaffold, config, logging and CI are in; the webhook is next). Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
+> **Status:** Milestone 1 in progress (service scaffold, config, logging and CI are in; the webhook handshake and signature verification are in; inbound intake is next). Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
 > **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
 
 This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
