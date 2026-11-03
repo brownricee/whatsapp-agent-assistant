@@ -98,7 +98,7 @@ docs/             # spec, glossary, ADRs
 
 ## Configuration
 
-All config comes from environment variables (an `.env.example` will list them). Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`.
+All config comes from environment variables; [.env.example](.env.example) lists every one. Required variables must be filled in or the app refuses to start. Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`.
 
 ## Running locally
 

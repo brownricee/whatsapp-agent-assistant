@@ -16,3 +16,13 @@ Small calls made while building, where the spec left a detail open. Newest last 
 - **`services` tests skip locally, fail in CI.** They skip when Postgres or Redis is unreachable on a developer machine and fail when `CI=true` (set by GitHub Actions), so a broken service container can never make CI quietly pass.
 - **Postgres image is `pgvector/pgvector:pg16`** in compose and CI so the extension is available from Milestone 3 without changing images.
 - **Ruff and mypy cover `app/` and `tests/`; `docs/` is excluded** from ruff because the formatter would reformat code blocks in the spec.
+- **Required settings must be non-blank, not just present.** `.env.example` ships `NAME=` lines, and without this check an unedited copy would boot with empty secrets. Whitespace-only counts as blank. The optional LLM and embedding variables may stay empty.
+- **Log redaction is by key and recurses into dicts and lists in `extra=`.** It cannot see inside free text. Never interpolate a body or token into the log message, and exception text is written as-is. Any key containing `token` is masked, so a counter such as `token_count` would be hidden too. Name usage counters without that word (for example `input_usage`) or add an allowlist when the agent loop needs to log them.
+- **Dependencies beyond the spec's tech-stack table, for review.** (The spec says to ask before adding these; recorded here because the scaffold was built unattended.)
+  - `psycopg[binary]` (v3): SQLAlchemy 2.0 needs a Postgres driver, and psycopg 3 is its recommended modern one. Pure-Python `psycopg2` was the alternative.
+  - `uvicorn[standard]`: the extras add `httptools`, `uvloop` (Linux/macOS only) and `watchfiles`. Plain `uvicorn` would also work; revisit if image size matters.
+  - `pydantic-settings` is named in the spec's repo layout (`core/config.py`), so it is not an addition.
+  - `sqlalchemy`, `psycopg` and `redis` are runtime dependencies from day one but only the `services` tests import them so far. Ticket #4 (inbound intake) is the first runtime user.
+- **Python is pinned to `>=3.12,<3.13`** to match the spec's "Python 3.12" and the Docker image.
+- **Ruff `S` (security) rules are enabled**, with `S101`, `S105` and `S106` ignored under `tests/` (asserts and fake secrets are expected there).
+- **Dev database credentials (`course` / `course`) are committed** in `docker-compose.yml` and the CI workflow. They protect nothing real: local containers and ephemeral CI services only. Production uses managed Postgres with its own secrets.

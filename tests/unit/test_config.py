@@ -59,3 +59,34 @@ def test_env_example_lists_every_setting() -> None:
     expected = {name.upper() for name in Settings.model_fields}
 
     assert listed == expected
+
+
+REQUIRED_VARIABLES = [
+    "DATABASE_URL",
+    "REDIS_URL",
+    "PUBLIC_BASE_URL",
+    "WHATSAPP_ACCESS_TOKEN",
+    "WHATSAPP_PHONE_NUMBER_ID",
+    "WHATSAPP_APP_SECRET",
+    "WHATSAPP_VERIFY_TOKEN",
+    "OWNER_WA_PHONE",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "GOOGLE_REDIRECT_URI",
+    "TOKEN_ENCRYPTION_KEY",
+    "LINK_SIGNING_SECRET",
+]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize("name", REQUIRED_VARIABLES)
+def test_blank_required_variable_fails_naming_it(
+    monkeypatch: pytest.MonkeyPatch, name: str, blank: str
+) -> None:
+    # An unfilled `.env.example` line (`NAME=`) must not boot the app with an empty secret.
+    monkeypatch.setenv(name, blank)
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert name.lower() in str(excinfo.value).lower()
