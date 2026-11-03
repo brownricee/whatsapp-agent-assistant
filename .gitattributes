@@ -1,0 +1,7 @@
+# Normalize line endings to LF (containers deploy on Linux)
+* text=auto eol=lf
+
+# Binary files
+*.pdf binary
+*.png binary
+*.jpg binary
