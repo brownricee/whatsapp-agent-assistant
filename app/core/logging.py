@@ -5,6 +5,10 @@ Two kinds of values are never written at info level or above:
 
 - tokens and secrets (any key containing ``token``, ``secret``, ``password``, ...), at any level
 - message bodies (``body``, ``text``, ...), because they are the user's private content
+
+Redaction is by key and recurses into dicts and lists passed via ``extra=``. It cannot see inside
+free text: never interpolate a body or token into the log message itself, and note that exception
+text is written as-is. Pass such values as keyed ``extra`` fields instead.
 """
 
 import json
@@ -32,11 +36,16 @@ _HANDLER_MARK = "_course_assistant_handler"
 
 
 def _redact(key: str, value: Any, levelno: int) -> Any:
+    """Redact by key, recursing into dicts and lists so nested payloads are covered too."""
     lowered = key.lower()
     if any(part in lowered for part in _SECRET_KEY_PARTS):
         return REDACTED
     if lowered in _BODY_KEYS and levelno >= logging.INFO:
         return REDACTED
+    if isinstance(value, dict):
+        return {str(k): _redact(str(k), v, levelno) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_redact(key, item, levelno) for item in value]
     return value
 
 

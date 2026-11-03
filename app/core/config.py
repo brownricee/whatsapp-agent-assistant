@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -42,6 +42,29 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-5-5"
     embedding_model: str = ""
     embedding_dim: int = 1024
+
+    @field_validator(
+        "database_url",
+        "redis_url",
+        "public_base_url",
+        "whatsapp_access_token",
+        "whatsapp_phone_number_id",
+        "whatsapp_app_secret",
+        "whatsapp_verify_token",
+        "owner_wa_phone",
+        "google_client_id",
+        "google_client_secret",
+        "google_redirect_uri",
+        "token_encryption_key",
+        "link_signing_secret",
+    )
+    @classmethod
+    def _must_not_be_blank(cls, value: str | SecretStr) -> str | SecretStr:
+        """Required means filled in: an unedited `NAME=` line in `.env` must fail startup."""
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if not raw.strip():
+            raise ValueError("must not be blank")
+        return value
 
 
 @lru_cache

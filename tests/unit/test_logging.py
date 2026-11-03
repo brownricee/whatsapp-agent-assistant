@@ -79,3 +79,27 @@ def test_configure_logging_is_idempotent(capsys: pytest.CaptureFixture[str]) -> 
 
     lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
     assert len(lines) == 1
+
+
+def test_info_log_redacts_nested_bodies_and_tokens(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO")
+
+    logging.getLogger("app.test").info(
+        "inbound",
+        extra={
+            "payload": {
+                "message_id": "wamid.3",
+                "body": "nested private words",
+                "auth": {"access_token": "ya29.nested-secret"},
+            },
+            "events": [{"text": "listed private words", "refresh_token": "1//listed-secret"}],
+        },
+    )
+
+    raw = capsys.readouterr().out
+    assert "private words" not in raw
+    assert "nested-secret" not in raw
+    assert "listed-secret" not in raw
+    assert "wamid.3" in raw
