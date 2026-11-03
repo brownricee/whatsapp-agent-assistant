@@ -71,7 +71,7 @@ async def test_replay_with_redis_intact_adds_no_row_and_no_job(
 
 
 async def test_dedupe_key_has_a_seven_day_expiry(
-    client: httpx.AsyncClient, redis_client: aioredis.Redis
+    client: httpx.AsyncClient, db: Engine, redis_client: aioredis.Redis
 ) -> None:
     await _post(client, load_fixture("text_message.json"))
 
