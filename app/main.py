@@ -19,7 +19,9 @@ def create_app() -> FastAPI:
     """
     settings = get_settings()
     configure_logging(settings.log_level)
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_async_engine(
+        settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+    )
     queue = create_queue(settings.redis_url)
 
     @asynccontextmanager

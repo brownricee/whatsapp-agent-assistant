@@ -6,6 +6,7 @@ Every table has a UUID ``id`` and ``created_at`` / ``updated_at``. Every user-ow
 
 import uuid
 from datetime import datetime, time
+from enum import StrEnum
 
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text, Time, func, text
 from sqlalchemy.dialects.postgresql import UUID
@@ -14,6 +15,20 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 class Base(DeclarativeBase):
     pass
+
+
+class Direction(StrEnum):
+    IN = "in"
+    OUT = "out"
+
+
+class MessageStatus(StrEnum):
+    """received -> processing -> replied (or failed). Stored as these plain strings."""
+
+    RECEIVED = "received"
+    PROCESSING = "processing"
+    REPLIED = "replied"
+    FAILED = "failed"
 
 
 class _Common:
@@ -46,13 +61,15 @@ class Message(_Common, Base):
     )
     # Unique (dedupe backstop); NULL for outbound messages.
     wa_message_id: Mapped[str | None] = mapped_column(String, unique=True)
-    direction: Mapped[str] = mapped_column(String, nullable=False)  # "in" | "out"
+    direction: Mapped[str] = mapped_column(String, nullable=False)  # Direction
     # "text" | "document" | "template" | any other raw WhatsApp type for unsupported inbound.
     type: Mapped[str] = mapped_column(String, nullable=False)
     body: Mapped[str | None] = mapped_column(Text)
     media_id: Mapped[str | None] = mapped_column(String)
-    # received -> processing -> replied (or failed)
-    status: Mapped[str] = mapped_column(String, server_default="received", nullable=False)
+    # A MessageStatus value; a plain string column, so no migration.
+    status: Mapped[str] = mapped_column(
+        String, server_default=MessageStatus.RECEIVED.value, nullable=False
+    )
     reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
     )

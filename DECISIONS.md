@@ -67,4 +67,14 @@ Small calls made while building, where the spec left a detail open. Newest last 
 - **24-hour window not checked.** The echo answers an inbound message, so it is inside the window; the template fallback arrives with proactive sends.
 - **Send client** (`app/integrations/whatsapp_client.py`): Graph API v21.0, `POST /{phone_number_id}/messages`, bearer token from `SecretStr`. `WhatsAppSendError` messages never include the text or token.
 - **Tests** run the job inline: the job name/argument are read from the real queue after the webhook POST, then `process_message(ctx, id)` is awaited with the worker's own `startup`/`shutdown`. Only the Graph API is mocked (respx).
+- **`_claim`'s first UPDATE is the one query not scoped by `user_id`.** The job carries only the message ID, so the owner is learned from the claim's `RETURNING`. Every query after it (the reply-exists check, the heal to `replied`, status updates, the user lookup) filters by that `user_id`. Noted in a code comment too.
+- **`Direction` and `MessageStatus` are `StrEnum`s** in `app/db/models.py`, used by intake and the worker. The columns stay plain strings with the same values, so no migration.
+- **Phone numbers are stored as digits only.** `normalize_phone` (in `app/integrations/whatsapp_payload.py`) is used for the owner comparison and for `users.wa_phone`, so the stored value is exactly what the send client expects.
+- **Connect timeouts:** 5 s on the Postgres (`connect_timeout`) and Redis (`socket_connect_timeout`) clients the API and worker create, so a dead or blackholed service fails a request instead of hanging it. Test fixtures already used 3 s.
+- **Known gaps in the intake and worker crash windows (deliberately not changed):**
+  - Intake crashes after the row commits but before the job is enqueued: the row exists with no job, and the Redis key stays set, so Meta's retry is treated as a duplicate and the message is never processed.
+  - If `_discard` itself fails after an enqueue failure, an orphaned `received` row remains; the retry then hits the `ON CONFLICT` path and is dropped as a duplicate.
+  - A database error after a successful send (while recording the reply) leaves the inbound in `processing`; the retry heals it only if the outbound row was committed, otherwise it can double-send.
+  - Non-text messages stay in `processing` until #7 handles them.
+  - Overlapping workers are not guarded against until #6.
 

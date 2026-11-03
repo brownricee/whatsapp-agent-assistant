@@ -207,3 +207,28 @@ async def test_one_structured_line_per_message_without_the_body(
         assert line.__dict__["latency_ms"] >= 0
         assert "What is due this week?" not in json.dumps(line.__dict__, default=str)
         assert "What is due this week?" not in line.getMessage()
+
+
+@pytest.fixture
+def formatted_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner is configured the way a human writes a number, not as bare digits."""
+    monkeypatch.setenv("OWNER_WA_PHONE", "+1 (555) 555-0100")
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize("sender", [OWNER, "+15555550100"])
+async def test_formatted_owner_setting_matches_sender_and_stores_digits(
+    sender: str,
+    formatted_owner: None,
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+) -> None:
+    body = load_fixture("text_message.json").replace(OWNER.encode(), sender.encode())
+
+    response = await _post(client, body)
+
+    assert response.status_code == 200
+    [user] = _rows(db, "SELECT wa_phone FROM users")
+    assert user.wa_phone == OWNER
+    assert len(await _jobs(redis_client)) == 1

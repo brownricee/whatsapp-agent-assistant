@@ -13,8 +13,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Message, User
-from app.integrations.whatsapp_payload import InboundMessage
+from app.db.models import Direction, Message, User
+from app.integrations.whatsapp_payload import InboundMessage, normalize_phone
 from app.queue import enqueue_process_message
 
 DEDUPE_TTL_SECONDS = 7 * 24 * 60 * 60
@@ -70,14 +70,15 @@ class _Stored:
 
 
 async def _store(message: InboundMessage, sessions: async_sessionmaker[AsyncSession]) -> _Stored:
+    wa_phone = normalize_phone(message.from_phone)
     async with sessions() as session, session.begin():
         await session.execute(
             insert(User)
-            .values(wa_phone=message.from_phone)
+            .values(wa_phone=wa_phone)
             .on_conflict_do_nothing(index_elements=["wa_phone"])
         )
         user_id = (
-            await session.execute(select(User.id).where(User.wa_phone == message.from_phone))
+            await session.execute(select(User.id).where(User.wa_phone == wa_phone))
         ).scalar_one()
         message_id = (
             await session.execute(
@@ -85,7 +86,7 @@ async def _store(message: InboundMessage, sessions: async_sessionmaker[AsyncSess
                 .values(
                     user_id=user_id,
                     wa_message_id=message.wa_message_id,
-                    direction="in",
+                    direction=Direction.IN,
                     type=message.type,
                     body=message.body,
                     media_id=message.media_id,

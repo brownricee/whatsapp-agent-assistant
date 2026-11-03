@@ -10,7 +10,7 @@ from fastapi.responses import PlainTextResponse
 from app.core.config import get_settings
 from app.core.signature import verify_signature
 from app.intake import accept_message
-from app.integrations.whatsapp_payload import InboundMessage, parse_inbound
+from app.integrations.whatsapp_payload import InboundMessage, normalize_phone, parse_inbound
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -63,10 +63,6 @@ def _parse(raw: bytes) -> list[InboundMessage]:
         return []
 
 
-def _normalize_phone(phone: str) -> str:
-    return "".join(ch for ch in phone if ch.isdigit())
-
-
 @router.post("/webhook")
 async def receive_webhook(
     request: Request, raw: Annotated[bytes, Depends(signed_body)]
@@ -79,12 +75,12 @@ async def receive_webhook(
     """
     started = time.perf_counter()
     settings = get_settings()
-    owner = _normalize_phone(settings.owner_wa_phone)
+    owner = normalize_phone(settings.owner_wa_phone)
     inbound = [
         m
         for m in _parse(raw)
         if m.phone_number_id == settings.whatsapp_phone_number_id
-        and _normalize_phone(m.from_phone) == owner
+        and normalize_phone(m.from_phone) == owner
     ]
 
     if not inbound:
