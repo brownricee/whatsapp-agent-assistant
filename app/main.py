@@ -1,17 +1,36 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.api import health, webhook
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.queue import create_queue
 
 
 def create_app() -> FastAPI:
     """App factory. Run with ``uvicorn app.main:create_app --factory``.
 
     No module-level ``app``: importing this module must not require configuration.
+    Database and Redis clients are created here but connect lazily, so building the app (and
+    serving ``/healthz``) never needs the services to be up.
     """
-    configure_logging(get_settings().log_level)
-    app = FastAPI(title="Course Assistant")
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    queue = create_queue(settings.redis_url)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await queue.aclose()
+        await engine.dispose()
+
+    app = FastAPI(title="Course Assistant", lifespan=lifespan)
+    app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
+    app.state.queue = queue
     app.include_router(health.router)
     app.include_router(webhook.router)
     return app

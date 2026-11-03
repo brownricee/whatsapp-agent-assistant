@@ -1,0 +1,58 @@
+"""ORM models. The schema itself is created only by Alembic migrations (``migrations/``).
+
+Every table has a UUID ``id`` and ``created_at`` / ``updated_at``. Every user-owned table has a
+``user_id`` foreign key, and every query against one filters by it.
+"""
+
+import uuid
+from datetime import datetime, time
+
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, Time, func, text
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class _Common:
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class User(_Common, Base):
+    __tablename__ = "users"
+
+    wa_phone: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    timezone: Mapped[str] = mapped_column(String, server_default="America/Chicago", nullable=False)
+    digest_time: Mapped[time] = mapped_column(Time, server_default="08:00", nullable=False)
+    last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Message(_Common, Base):
+    __tablename__ = "messages"
+    __table_args__ = (Index("ix_messages_user_id_created_at", "user_id", "created_at"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # Unique (dedupe backstop); NULL for outbound messages.
+    wa_message_id: Mapped[str | None] = mapped_column(String, unique=True)
+    direction: Mapped[str] = mapped_column(String, nullable=False)  # "in" | "out"
+    # "text" | "document" | "template" | any other raw WhatsApp type for unsupported inbound.
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    body: Mapped[str | None] = mapped_column(Text)
+    media_id: Mapped[str | None] = mapped_column(String)
+    # received -> processing -> replied (or failed)
+    status: Mapped[str] = mapped_column(String, server_default="received", nullable=False)
+    reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
+    )
