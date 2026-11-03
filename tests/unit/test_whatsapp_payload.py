@@ -1,6 +1,8 @@
 import json
 
-from app.integrations.whatsapp_payload import InboundMessage, parse_inbound
+import pytest
+
+from app.integrations.whatsapp_payload import InboundMessage, normalize_phone, parse_inbound
 from tests.support import load_fixture
 
 
@@ -83,3 +85,11 @@ def test_malformed_payloads_yield_no_messages() -> None:
     ]
     for payload in junk:
         assert parse_inbound(payload) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "digits"),
+    [("+1 (555) 555-0100", "15555550100"), ("15555550100", "15555550100"), ("", "")],
+)
+def test_normalize_phone_keeps_digits_only(raw: str, digits: str) -> None:
+    assert normalize_phone(raw) == digits

@@ -8,6 +8,11 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def normalize_phone(phone: str) -> str:
+    """Digits only: the form WhatsApp's send API expects and the one stored in ``users``."""
+    return "".join(ch for ch in phone if ch.isdigit())
+
+
 @dataclass(frozen=True)
 class InboundMessage:
     wa_message_id: str

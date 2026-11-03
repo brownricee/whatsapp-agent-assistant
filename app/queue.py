@@ -25,8 +25,11 @@ PROCESS_MESSAGE = "process_message"
 
 
 def create_queue(redis_url: str) -> ArqRedis:
-    """A lazy client: no connection is opened until first use. Close with ``aclose()``."""
-    return ArqRedis(ConnectionPool.from_url(redis_url))
+    """A lazy client: no connection is opened until first use, and one gives up after 5 s.
+
+    Close with ``aclose()``.
+    """
+    return ArqRedis(ConnectionPool.from_url(redis_url, socket_connect_timeout=5))
 
 
 async def enqueue_process_message(queue: ArqRedis, message_id: uuid.UUID) -> None:
