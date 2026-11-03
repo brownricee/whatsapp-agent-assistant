@@ -1,0 +1,50 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+client_secret*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.python-version
+build/
+dist/
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Docker / local data
+docker-compose.override.yml
+pgdata/
+redisdata/
+
+# Real syllabi and eval inputs (only hand-labeled JSON is committed)
+evals/datasets/**/*.pdf
+fixtures/**/*.pdf
+*.pdf
+!docs/**/*.pdf
+
+# Eval outputs that are regenerated
+evals/results/*.tmp
+
+# Local agent state and scratch
+.scratch/
+.claude/settings.local.json
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

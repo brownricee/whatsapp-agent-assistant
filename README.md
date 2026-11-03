@@ -1,1 +1,117 @@
-# whatsapp-agent-assistant
+# WhatsApp Course Assistant
+
+A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, tracks deadlines and grades, and sends proactive reminders.
+
+> **Status:** design complete, implementation not started. Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
+> **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
+
+This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
+
+## What it does
+
+- "Add CS 429 study session Thursday 7–9pm" checks for conflicts, creates the event and confirms.
+- "What's on my calendar tomorrow?", "Am I free Friday after 3?", "When's my dentist appointment?"
+- "Move my gym block to tomorrow morning" proposes a change and applies it after you say yes.
+- Send `CS429_syllabus.pdf` and the bot reports "Found 14 deadlines for CS 429. Add them all to your calendar?" and bulk-creates events after "yes".
+- "What's the late policy for CS 429?" is answered from the syllabus, citing the section.
+- "I got 90% on midterm 1 and 2, what do I need for an A?" is computed in Python from the stored grading scale and your reported scores.
+- 8:00 AM daily: a digest of today's events and upcoming deadlines.
+
+## Architecture
+
+Five processes run in docker-compose: `api`, `worker`, `scheduler`, `postgres`, `redis`. The API never calls the LLM; it only validates, dedupes, stores and enqueues.
+
+```
+WhatsApp user
+     │  message / PDF
+     ▼
+Meta Cloud API ──POST /webhook──▶  api (FastAPI)
+                                     │ verify signature · dedupe · store raw message
+                                     ▼
+                                   Redis (RQ queue, dedupe keys, user locks)
+                                     ▼
+                                   worker ── load history + prefs ──▶ Postgres (+pgvector)
+                                     │  PDF? → syllabus ingestion
+                                     │  agent loop (≤ 8 tool iterations)
+                                     ├──▶ Anthropic Claude (tool calling)
+                                     ├──▶ Google Calendar API
+                                     └──▶ WhatsApp send API ──▶ user
+
+scheduler (APScheduler) ─ digest / reminders / purge ─▶ Redis ─▶ worker
+```
+
+### Key design points
+
+- **Exactly-once processing.** HMAC signature check on the raw body, a Redis fast-path dedupe key, a unique constraint in Postgres as the durable backstop, a message status machine (`received → processing → replied | failed`) and a per-user lock.
+- **Agent loop.** A hand-written loop over native tool calling, with typed tools (Pydantic schemas). The LLM never does arithmetic or date math; Python does.
+- **Confirmation flow.** Deletes, moves of user-owned events and bulk changes (more than 3 events) go through a single open Pending Action that the user confirms with "yes".
+- **Syllabus ingestion.** Structured extraction (deadlines, grading components, grading scale) plus hybrid retrieval (vector + full-text, merged with reciprocal rank fusion) for policy questions.
+- **Past-term purge.** A Course's data is deleted 14 days after its term ends. There is no archive ([ADR 0001](docs/adr/0001-purge-past-term-data.md)).
+- **WhatsApp 24-hour rule.** Free-form replies inside the window, approved templates outside it.
+
+## Tech stack
+
+| Layer | Choice |
+| --- | --- |
+| Language | Python 3.12, typed (`ruff`, `mypy`) |
+| Web | FastAPI + Uvicorn |
+| Messaging | WhatsApp Cloud API (Meta) |
+| Queue | Redis + RQ (or arq) |
+| Database | PostgreSQL 16 + pgvector |
+| ORM / migrations | SQLAlchemy 2.0 + Alembic |
+| LLM | Anthropic Claude API, native tool calling (model set in config) |
+| Embeddings | Hosted API or `sentence-transformers` (dimension set in config) |
+| PDF parsing | PyMuPDF, with `pdfplumber` for tables |
+| Calendar | Google Calendar API v3, OAuth 2.0 offline access, primary calendar only |
+| Scheduling | APScheduler (single separate process) |
+| Dates | `dateparser` + explicit timezones (default `America/Chicago`) |
+| Containers | Docker + docker-compose |
+| Deploy | Fly.io or Railway |
+| Testing / CI | pytest, pytest-asyncio, respx; GitHub Actions (lint, types, tests) |
+
+## Milestones
+
+| # | Goal | Status |
+| --- | --- | --- |
+| 1 | Deployed echo bot and Google account linking | Specified ([#1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1)) |
+| 2 | Agent loop and calendar tools, pending actions | Planned |
+| 3 | Syllabus ingestion, RAG, grades | Planned |
+| 4 | Scheduler, reminders, templates, evals, polish | Planned |
+
+## Planned repo layout
+
+```
+app/
+  api/            # webhook, auth, health routes
+  agent/          # loop, prompts, tools
+  ingestion/      # pdf, extraction, chunking, embedding
+  integrations/   # whatsapp, google calendar, llm
+  jobs/           # worker tasks
+  scheduler/      # APScheduler jobs
+  db/             # models, sessions, queries
+  core/           # config, security, logging, dates
+migrations/       # Alembic
+evals/            # datasets, scripts, results
+tests/            # unit and integration
+docs/             # spec, glossary, ADRs
+```
+
+## Configuration
+
+All config comes from environment variables (an `.env.example` will list them). Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`.
+
+## Testing and evals
+
+- **Tests** run against the app's HTTP boundary with real Postgres and Redis and only external APIs mocked. CI runs lint, type checks and tests, and never calls paid APIs.
+- **Evals** (`make evals`, manual) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will appear here once Milestone 4 lands.
+
+## Docs
+
+- [Build spec](docs/SPEC.md): full design and milestones
+- [Glossary](docs/GLOSSARY.md): the project's domain language
+- [ADRs](docs/adr/): recorded architectural decisions
+- [Agent setup](docs/agents/): issue tracker, triage labels, domain-doc conventions
+
+## Non-goals (v1)
+
+Other messaging channels, group chats, a web dashboard, OCR for scanned PDFs, multiple calendars, Gmail scanning, voice notes, agent frameworks.
