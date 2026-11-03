@@ -1,0 +1,35 @@
+"""The job queue: the contract between the API (producer) and the worker (consumer, ticket #5).
+
+Built on arq (asyncio-native, Redis-backed). The whole producer-side interface is
+``enqueue_process_message``. The consumer side must register a coroutine named
+``process_message`` (see ``PROCESS_MESSAGE``):
+
+    async def process_message(ctx: dict[str, Any], message_id: str) -> None: ...
+
+Contract:
+- The single argument is the internal ``messages.id`` (UUID, as a string). Nothing else travels
+  in the job: the worker reloads the message, the user and any state from Postgres.
+- The job id is ``process_message:<message_id>``, so arq itself refuses a second job for the
+  same message while the first is queued or its result is retained.
+- Delivery is at-least-once. The worker must be idempotent via ``messages.status``.
+- The message row is committed before the job is enqueued, so the worker always finds it.
+- Default arq queue (``arq:queue``) on the Redis at ``REDIS_URL``.
+"""
+
+import uuid
+
+from arq.connections import ArqRedis
+from redis.asyncio import ConnectionPool
+
+PROCESS_MESSAGE = "process_message"
+
+
+def create_queue(redis_url: str) -> ArqRedis:
+    """A lazy client: no connection is opened until first use. Close with ``aclose()``."""
+    return ArqRedis(ConnectionPool.from_url(redis_url))
+
+
+async def enqueue_process_message(queue: ArqRedis, message_id: uuid.UUID) -> None:
+    await queue.enqueue_job(
+        PROCESS_MESSAGE, str(message_id), _job_id=f"{PROCESS_MESSAGE}:{message_id}"
+    )

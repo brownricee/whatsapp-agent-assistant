@@ -1,5 +1,7 @@
 import hmac
+import json
 import logging
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -7,6 +9,8 @@ from fastapi.responses import PlainTextResponse
 
 from app.core.config import get_settings
 from app.core.signature import verify_signature
+from app.intake import accept_message
+from app.integrations.whatsapp_payload import InboundMessage, parse_inbound
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -50,7 +54,64 @@ async def signed_body(request: Request) -> bytes:
     return raw
 
 
-@router.post("/webhook", dependencies=[Depends(signed_body)])
-async def receive_webhook() -> dict[str, str]:
-    """Inbound messages and status updates. Authenticated only; processing arrives in #4."""
+def _parse(raw: bytes) -> list[InboundMessage]:
+    try:
+        return parse_inbound(json.loads(raw))
+    except ValueError:
+        # Signed but not JSON: acknowledge so Meta does not retry it, and say so (no content).
+        logger.warning("webhook body is not JSON", extra={"body_bytes": len(raw)})
+        return []
+
+
+def _normalize_phone(phone: str) -> str:
+    return "".join(ch for ch in phone if ch.isdigit())
+
+
+@router.post("/webhook")
+async def receive_webhook(
+    request: Request, raw: Annotated[bytes, Depends(signed_body)]
+) -> dict[str, str]:
+    """Inbound messages and status updates. Always 200 once the signature is valid.
+
+    Test Mode: only the owner's messages for our own phone number ID are kept; everything else
+    (other numbers, other phone number IDs, status updates) is acknowledged and dropped before
+    any storage or queueing.
+    """
+    started = time.perf_counter()
+    settings = get_settings()
+    owner = _normalize_phone(settings.owner_wa_phone)
+    inbound = [
+        m
+        for m in _parse(raw)
+        if m.phone_number_id == settings.whatsapp_phone_number_id
+        and _normalize_phone(m.from_phone) == owner
+    ]
+
+    if not inbound:
+        logger.info(
+            "webhook without owner message",
+            extra={
+                "wa_message_id": None,
+                "user_id": None,
+                "duplicate": False,
+                "latency_ms": _ms_since(started),
+            },
+        )
+    for message in inbound:
+        result = await accept_message(
+            message, sessions=request.app.state.sessions, queue=request.app.state.queue
+        )
+        logger.info(
+            "webhook message",
+            extra={
+                "wa_message_id": result.wa_message_id,
+                "user_id": str(result.user_id) if result.user_id else None,
+                "duplicate": result.duplicate,
+                "latency_ms": _ms_since(started),
+            },
+        )
     return {"status": "ok"}
+
+
+def _ms_since(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)

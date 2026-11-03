@@ -7,18 +7,11 @@ import respx
 from app.api.webhook import SIGNATURE_HEADER
 from tests.support import load_fixture, sign
 
-FIXTURE_NAMES = [
-    "text_message.json",
-    "document_message.json",
-    "status_update.json",
-    "unsupported_message.json",
-    "duplicate_delivery.json",
-]
 
-
-@pytest.mark.parametrize("fixture", FIXTURE_NAMES)
-async def test_validly_signed_post_returns_200(client: httpx.AsyncClient, fixture: str) -> None:
-    body = load_fixture(fixture)
+async def test_validly_signed_status_update_returns_200(client: httpx.AsyncClient) -> None:
+    # Needs no storage, so no real services. Message payloads are covered in
+    # test_webhook_intake.py, where Postgres and Redis are real.
+    body = load_fixture("status_update.json")
 
     response = await client.post("/webhook", content=body, headers=sign(body))
 
