@@ -55,3 +55,16 @@ Small calls made while building, where the spec left a detail open. Newest last 
 - **Test infrastructure.** `tests/conftest.py` builds the schema with `alembic downgrade base` then `upgrade head` once per session and truncates per test; it refuses to run unless the database name ends in `_test` and the Redis database is 15. On Windows the tests switch to the selector event loop, which psycopg's async mode requires (CI on Linux is unaffected). The old 200-for-every-fixture test was narrowed to the status update because message payloads now need real services; `test_webhook_intake.py` covers them.
 - **Docker image** now includes `alembic.ini` and `migrations/`. Run `alembic upgrade head` on release (not yet wired into compose startup; ticket 10).
 
+### Worker echo (#5)
+
+- **Worker is `arq app.worker.WorkerSettings`**, a `worker` service in compose from the same image (no Dockerfile or CI change needed: arq is already a dependency and CI runs the same checks). `WorkerSettings.redis_settings` is read from `REDIS_URL` in the environment at import, because arq needs it before `on_startup` runs and the full `Settings` object is only built there.
+- **No migration.** `messages.status` and `reply_to_message_id` from `0001` already cover this. There is no error column: a failure is visible as `status = 'failed'` plus an error log line (status code or exception class only).
+- **Claiming.** `UPDATE messages SET status='processing' WHERE id=... AND direction='in' AND status <> 'replied' RETURNING ...` is the atomic claim. `received`, `failed` and a stuck `processing` (crashed worker) are all re-processable; only `replied` exits. If an outbound row already references the inbound (crash after send, before the status commit), the job heals the status to `replied` and sends nothing.
+- **Send before record.** The WhatsApp send happens outside any DB transaction; then the outbound row (`wa_message_id` from the API response, `status='replied'`, `reply_to_message_id`) and the inbound `replied` update commit together. A crash between send and commit can still double-send once on retry; closing that fully needs a send-intent row, deferred.
+- **Send errors are swallowed after marking `failed`** (the job returns normally), so arq does not auto-retry a message that may have been half-delivered. No retry policy yet.
+- **Only `text` is echoed.** Documents and unsupported types are left in `processing` with an info log until their tickets land.
+- **Google linked or not is irrelevant**: the worker never reads Google state, so there is nothing to branch on and no separate test.
+- **24-hour window not checked.** The echo answers an inbound message, so it is inside the window; the template fallback arrives with proactive sends.
+- **Send client** (`app/integrations/whatsapp_client.py`): Graph API v21.0, `POST /{phone_number_id}/messages`, bearer token from `SecretStr`. `WhatsAppSendError` messages never include the text or token.
+- **Tests** run the job inline: the job name/argument are read from the real queue after the webhook POST, then `process_message(ctx, id)` is awaited with the worker's own `startup`/`shutdown`. Only the Graph API is mocked (respx).
+

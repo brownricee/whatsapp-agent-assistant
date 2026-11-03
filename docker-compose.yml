@@ -1,5 +1,5 @@
 # Local development. Setup: cp .env.example .env, fill it in, then `docker compose up --build`.
-# The worker (ticket 5) and scheduler (Milestone 4) join this file as they are built.
+# The scheduler (Milestone 4) joins this file when it is built.
 services:
   api:
     build: .
@@ -24,6 +24,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  worker:
+    build: .
+    command: ["arq", "app.worker.WorkerSettings"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://course:course@postgres:5432/course
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   postgres:
     image: pgvector/pgvector:pg16
