@@ -2,7 +2,7 @@
 
 A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, tracks deadlines and grades, and sends proactive reminders.
 
-> **Status:** design complete, implementation not started. Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
+> **Status:** Milestone 1 in progress (service scaffold, config, logging and CI are in; the webhook is next). Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
 > **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
 
 This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
@@ -99,6 +99,24 @@ docs/             # spec, glossary, ADRs
 ## Configuration
 
 All config comes from environment variables (an `.env.example` will list them). Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`.
+
+## Running locally
+
+```
+cp .env.example .env        # fill in the values; never commit .env
+docker compose up --build   # api + postgres + redis; GET http://localhost:8000/healthz
+```
+
+Without Docker, for development and tests:
+
+```
+python -m venv .venv && .venv/bin/pip install -e ".[dev]"   # Windows: .venv\Scripts\pip
+ruff check . && ruff format --check . && mypy && pytest
+```
+
+Tests that need real Postgres and Redis are marked `services`. They skip when the services are unreachable and fail when `CI=true`. To run them locally, start both (`docker compose up postgres redis`) and point `DATABASE_URL` and `REDIS_URL` at them.
+
+Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 
 ## Testing and evals
 
