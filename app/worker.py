@@ -33,8 +33,9 @@ logger = logging.getLogger(__name__)
 
 LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
-# Each wait for the lock or an earlier message is one arq try; arq's default of 5 would drop a
-# message that waits behind a slow job.
+# Each wait for the lock or an earlier message is one arq try, so this bounds the wait to roughly
+# MAX_TRIES * RETRY_DELAY_SECONDS (arq's default of 5 would give up after ~10 s). Past that the
+# job is dropped and the message stays ``received``.
 MAX_TRIES = 60
 
 # Delete the lock only if we still own it (it may have expired and been taken by another job).
@@ -136,9 +137,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
 
     claimed = await _claim(sessions, inbound_id)
     if claimed is None:
-        logger.info(
-            "message already replied or unknown; nothing to do", extra={"message_id": message_id}
-        )
+        logger.info("message already replied; nothing to do", extra={"message_id": message_id})
         return
     user_id, body = claimed.user_id, claimed.body
 
@@ -189,8 +188,8 @@ async def _claim(
     already exists (a crash between sending and recording the status), which is healed to
     ``replied`` without sending.
 
-    The claim UPDATE is the one query not scoped by ``user_id``: the job carries only the message
-    ID, so the owner is learned from its RETURNING. Every query after it is scoped.
+    Like ``_owner_of``, the claim UPDATE is not scoped by ``user_id``: the job carries only the
+    message ID, so the owner comes from its RETURNING. Every other query is scoped.
     """
     async with sessions() as session, session.begin():
         row = (
