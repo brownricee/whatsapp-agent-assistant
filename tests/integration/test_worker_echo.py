@@ -7,6 +7,7 @@ worker's own startup/shutdown hooks, so no internal collaborator is replaced.
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -32,6 +33,23 @@ SEND_OK = {
     "contacts": [{"input": OWNER, "wa_id": OWNER}],
     "messages": [{"id": OUT_WAMID}],
 }
+
+
+@pytest.fixture(autouse=True)
+def linked_owner(db: Engine) -> None:
+    """These tests are about replies, not the Google link prompt (see test_google_link_prompt):
+    the owner already has credentials, so no link is appended to any reply."""
+    with db.begin() as conn:
+        user_id: uuid.UUID = conn.execute(
+            text("INSERT INTO users (wa_phone) VALUES (:p) RETURNING id"), {"p": OWNER}
+        ).scalar_one()
+        conn.execute(
+            text(
+                "INSERT INTO google_credentials (user_id, refresh_token_enc, scopes) "
+                "VALUES (:u, 'enc', 'calendar')"
+            ),
+            {"u": user_id},
+        )
 
 
 @pytest.fixture

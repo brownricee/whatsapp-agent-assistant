@@ -63,7 +63,7 @@ Small calls made while building, where the spec left a detail open. Newest last 
 - **Send before record.** The WhatsApp send happens outside any DB transaction; then the outbound row (`wa_message_id` from the API response, `status='replied'`, `reply_to_message_id`) and the inbound `replied` update commit together. A crash between send and commit can still double-send once on retry; closing that fully needs a send-intent row, deferred.
 - **Send errors are swallowed after marking `failed`** (the job returns normally), so arq does not auto-retry a message that may have been half-delivered. No retry policy yet.
 - **Only `text` is echoed.** Documents and unsupported types are left in `processing` with an info log until their tickets land.
-- **Google linked or not is irrelevant**: the worker never reads Google state, so there is nothing to branch on and no separate test.
+- **Google linked or not** was irrelevant to the echo here; #8 changed that (see "Google link prompt").
 - **24-hour window not checked.** The echo answers an inbound message, so it is inside the window; the template fallback arrives with proactive sends.
 - **Send client** (`app/integrations/whatsapp_client.py`): Graph API v21.0, `POST /{phone_number_id}/messages`, bearer token from `SecretStr`. `WhatsAppSendError` messages never include the text or token.
 - **Tests** run the job inline: the job name/argument are read from the real queue after the webhook POST, then `process_message(ctx, id)` is awaited with the worker's own `startup`/`shutdown`. Only the Graph API is mocked (respx).
@@ -78,3 +78,12 @@ Small calls made while building, where the spec left a detail open. Newest last 
   - Non-text messages stay in `processing` until #7 handles them.
   - Overlapping workers are not guarded against until #6.
 
+### Google link prompt (#8)
+
+- **Signed tokens are hand-rolled stdlib HMAC-SHA256** (`app/core/link_token.py`), not a library, to avoid a new dependency. Payload is base64url JSON `{uid, purpose, exp}`; 15-minute TTL. The `purpose` claim (`link` vs `oauth-state`) stops a link token being replayed as an OAuth `state`. Signatures are compared as bytes (a non-ASCII `str` makes `compare_digest` raise).
+- **"One-time" means sent once, not single-use**: nothing marks a token used, so it works repeatedly for 15 minutes. Revisit with the callback (#9) if that matters.
+- **`/auth/google/start`** answers any bad, expired, tampered, unsigned or missing token with a bare 403 before any redirect. The `state` is a fresh signed `oauth-state` token for the user; the callback (#9) must verify it. It has no nonce, so it is not bound to a browser session.
+- **Link prompt rate limit**: while the user has no `google_credentials` row, a reply (echo, PDF ack or unsupported reply) gets the link appended at most once per hour (`LINK_PROMPT_WINDOW_SECONDS`, an unspecified-by-the-ticket value), held as Redis `link_prompt:user:<id>` via `SET NX EX`. The key is deleted if the send fails (`WhatsAppSendError`). A hard crash between taking the slot and sending still uses the window up.
+- **`google_credentials` table added now** (migration `0002`, spec columns) so "no credentials stored" is checkable; nothing writes to it until #9.
+- **Existing worker tests** get an autouse fixture that links the owner, so their exact-body assertions stay about replies; the prompt has its own tests (`test_google_link_prompt.py`).
+- **Not run locally**: the `services` tests (Postgres/Redis unavailable on the dev machine); they run in CI.
