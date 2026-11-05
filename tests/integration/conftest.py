@@ -1,5 +1,5 @@
 """Fixtures shared by the worker tests (echo, lock, sweep, link prompt, Google notice) and the
-OAuth callback tests (``owner``, ``google``).
+OAuth callback tests (``owner``, ``graph``).
 
 None is autouse: a module opts in with ``pytest.mark.usefixtures("linked_owner", ...)`` or by
 naming the fixture as an argument.
@@ -61,12 +61,6 @@ def graph() -> Any:
     """External HTTP, mocked: the Graph API and Google's token endpoint. Nothing else is."""
     with respx.mock(assert_all_called=False) as mock:
         yield mock
-
-
-@pytest.fixture
-def google(graph: Any) -> Any:
-    """The same mock as ``graph``, named for the Google routes a test adds to it."""
-    return graph
 
 
 @pytest.fixture

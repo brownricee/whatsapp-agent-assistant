@@ -182,3 +182,23 @@ async def test_a_notice_whose_enqueue_was_lost_is_sent_by_the_sweep(
     assert await run_queued() == ["send_notice"]
 
     assert sent_bodies(send) == [CONNECTED]
+
+
+async def test_a_notice_without_a_body_is_failed_not_sent_empty(
+    db: Engine, owner: uuid.UUID, graph: Any, worker_ctx: dict[str, Any]
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.NOTICE1"))
+    with db.begin() as conn:
+        notice_id: uuid.UUID = conn.execute(
+            text(
+                "INSERT INTO messages (user_id, direction, type, status) "
+                "VALUES (:u, 'out', 'text', 'queued') RETURNING id"
+            ),
+            {"u": owner},
+        ).scalar_one()
+
+    await send_notice(worker_ctx, str(notice_id))
+
+    assert not send.called
+    [notice] = outbound(db)
+    assert notice["status"] == "failed"

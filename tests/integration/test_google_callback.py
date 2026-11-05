@@ -6,7 +6,7 @@ Through the real HTTP app with real Postgres and Redis; only Google's token endp
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -46,9 +46,9 @@ def credentials(db: Engine) -> list[Any]:
 
 
 async def test_success_stores_one_row_of_encrypted_tokens(
-    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, google: Any
+    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, graph: Any
 ) -> None:
-    exchange = google.post(TOKEN_URL).mock(return_value=granted())
+    exchange = graph.post(TOKEN_URL).mock(return_value=granted())
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
 
     response = await client.get(
@@ -102,10 +102,10 @@ async def test_bad_state_is_rejected_and_stores_nothing(
     client: httpx.AsyncClient,
     db: Engine,
     owner: uuid.UUID,
-    google: Any,
+    graph: Any,
     make_state: Callable[[uuid.UUID], str],
 ) -> None:
-    exchange = google.post(TOKEN_URL).mock(return_value=granted())
+    exchange = graph.post(TOKEN_URL).mock(return_value=granted())
 
     response = await client.get(
         "/auth/google/callback", params={"code": "auth-code", "state": make_state(owner)}
@@ -119,9 +119,9 @@ async def test_bad_state_is_rejected_and_stores_nothing(
 
 
 async def test_declined_consent_shows_a_page_and_stores_nothing(
-    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, google: Any
+    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, graph: Any
 ) -> None:
-    exchange = google.post(TOKEN_URL).mock(return_value=granted())
+    exchange = graph.post(TOKEN_URL).mock(return_value=granted())
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
 
     response = await client.get(
@@ -136,44 +136,46 @@ async def test_declined_consent_shows_a_page_and_stores_nothing(
 
 
 @pytest.mark.parametrize(
-    "google_answer",
+    ("google_answer", "status_code"),
     [
-        pytest.param(httpx.Response(400, json={"error": "invalid_grant"}), id="code-rejected"),
-        pytest.param(httpx.ConnectTimeout("timed out"), id="unreachable"),
-        pytest.param(httpx.Response(200, json={"token_type": "Bearer"}), id="no-tokens"),
+        pytest.param(httpx.Response(400, json={"error": "invalid_grant"}), 502, id="code-rejected"),
+        pytest.param(httpx.ConnectTimeout("timed out"), 502, id="unreachable"),
+        pytest.param(httpx.Response(200, json={"token_type": "Bearer"}), 502, id="no-tokens"),
         # The owner unticked a calendar permission on Google's granular consent screen.
         pytest.param(
             granted(scope="https://www.googleapis.com/auth/calendar.readonly"),
+            400,
             id="scope-missing",
         ),
         # Without a refresh token the link would stop working within the hour.
-        pytest.param(granted(refresh_token=None), id="no-refresh-token"),
+        pytest.param(granted(refresh_token=None), 502, id="no-refresh-token"),
     ],
 )
 async def test_failed_exchange_shows_a_page_and_stores_nothing(
     client: httpx.AsyncClient,
     db: Engine,
     owner: uuid.UUID,
-    google: Any,
+    graph: Any,
     google_answer: httpx.Response | Exception,
+    status_code: int,
 ) -> None:
-    google.post(TOKEN_URL).mock(side_effect=[google_answer])
+    graph.post(TOKEN_URL).mock(side_effect=[google_answer])
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
 
     response = await client.get(
         "/auth/google/callback", params={"code": "auth-code", "state": state}
     )
 
-    assert response.status_code in (400, 502)
+    assert response.status_code == status_code
     assert "not connected" in response.text.lower()
     assert "link" in response.text.lower()
     assert credentials(db) == []
 
 
 async def test_missing_code_shows_a_page_and_stores_nothing(
-    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, google: Any
+    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, graph: Any
 ) -> None:
-    exchange = google.post(TOKEN_URL).mock(return_value=granted())
+    exchange = graph.post(TOKEN_URL).mock(return_value=granted())
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
 
     response = await client.get("/auth/google/callback", params={"state": state})
@@ -187,10 +189,10 @@ async def test_no_code_or_token_reaches_info_logs(
     client: httpx.AsyncClient,
     db: Engine,
     owner: uuid.UUID,
-    google: Any,
+    graph: Any,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    google.post(TOKEN_URL).mock(
+    graph.post(TOKEN_URL).mock(
         side_effect=[granted(), httpx.Response(400, json={"error": "invalid_grant"})]
     )
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
@@ -220,9 +222,9 @@ async def test_no_code_or_token_reaches_info_logs(
 
 
 async def test_linking_again_replaces_the_one_row(
-    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, google: Any
+    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, graph: Any
 ) -> None:
-    google.post(TOKEN_URL).mock(
+    graph.post(TOKEN_URL).mock(
         side_effect=[granted(), granted(access_token="ya29.new", refresh_token="1//new")]
     )
     state = sign_token(owner, "oauth-state", SIGNING_SECRET)
@@ -235,3 +237,44 @@ async def test_linking_again_replaces_the_one_row(
     cipher = TokenCipher(SecretStr(TEST_ENV["TOKEN_ENCRYPTION_KEY"]))
     assert cipher.decrypt(row["refresh_token_enc"]) == "1//new"
     assert cipher.decrypt(row["access_token_enc"]) == "ya29.new"
+
+
+@pytest.fixture
+def credentials_insert_fails(db: Engine) -> Iterator[None]:
+    """Make Postgres itself refuse any write to google_credentials, for this test only."""
+    with db.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE FUNCTION refuse_write() RETURNS trigger LANGUAGE plpgsql AS "
+                "$$ BEGIN RAISE EXCEPTION 'refused for test'; END $$"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TRIGGER refuse_write BEFORE INSERT OR UPDATE ON google_credentials "
+                "FOR EACH ROW EXECUTE FUNCTION refuse_write()"
+            )
+        )
+    yield
+    with db.begin() as conn:
+        conn.execute(text("DROP TRIGGER refuse_write ON google_credentials"))
+        conn.execute(text("DROP FUNCTION refuse_write()"))
+
+
+@pytest.mark.usefixtures("credentials_insert_fails")
+async def test_a_database_error_while_storing_shows_a_page_and_stores_nothing(
+    client: httpx.AsyncClient, db: Engine, owner: uuid.UUID, graph: Any
+) -> None:
+    graph.post(TOKEN_URL).mock(return_value=granted())
+    state = sign_token(owner, "oauth-state", SIGNING_SECRET)
+
+    response = await client.get(
+        "/auth/google/callback", params={"code": "auth-code", "state": state}
+    )
+
+    assert response.status_code == 503
+    assert "not connected" in response.text.lower()
+    assert "link" in response.text.lower()
+    assert credentials(db) == []
+    with db.connect() as conn:  # and no "Calendar connected." was queued either
+        assert conn.execute(text("SELECT count(*) FROM messages")).scalar_one() == 0

@@ -6,11 +6,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from redis.exceptions import RedisError
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.core.link_token import InvalidLinkToken, sign_token, verify_token
 from app.core.token_cipher import TokenCipher
-from app.google_link import link_prompt_key, store_link, user_exists
+from app.google_link import CONNECTED_NOTICE, link_prompt_key, store_link, user_exists
 from app.integrations.google_oauth import GoogleOAuthError, exchange_code
 from app.queue import enqueue_send_notice
 
@@ -79,12 +80,11 @@ async def google_callback(
         logger.warning("google callback state names no user")
         return _page(400, "This sign-in link is not valid", RETRY)
 
-    log = {"user_id": str(user_id)}
     if error or not code:
         # Google's own error codes (e.g. access_denied) are fixed strings, safe to log.
-        logger.warning("google consent not given", extra={**log, "reason": error[:64] or "no code"})
-        await _allow_new_link(request, user_id)
-        return _page(400, NOT_CONNECTED, f"Google sign-in was cancelled. {RETRY}")
+        return await _not_connected(
+            request, user_id, 400, "google consent not given", CANCELLED, error[:64] or "no code"
+        )
     try:
         tokens = await exchange_code(
             request.app.state.http,
@@ -94,26 +94,29 @@ async def google_callback(
             redirect_uri=settings.google_redirect_uri,
         )
     except GoogleOAuthError as exc:
-        logger.warning("google code exchange failed", extra={**log, "reason": exc.reason})
-        await _allow_new_link(request, user_id)
-        return _page(502, NOT_CONNECTED, f"Google sign-in did not complete. {RETRY}")
+        return await _not_connected(
+            request, user_id, 502, "google code exchange failed", INCOMPLETE, exc.reason
+        )
     if not set(GOOGLE_SCOPES) <= tokens.scopes:
-        logger.warning("google consent missing scopes", extra=log)
-        await _allow_new_link(request, user_id)
-        return _page(
-            400,
-            NOT_CONNECTED,
-            f"Both calendar permissions are needed; please tick both on Google's screen. {RETRY}",
+        return await _not_connected(
+            request, user_id, 400, "google consent missing scopes", MISSING_SCOPES
         )
     if tokens.refresh_token is None:
         # ``prompt=consent`` on the start URL makes Google send one every time.
-        logger.warning("google sent no refresh token", extra=log)
-        await _allow_new_link(request, user_id)
-        return _page(502, NOT_CONNECTED, f"Google sign-in did not complete. {RETRY}")
+        return await _not_connected(
+            request, user_id, 502, "google sent no refresh token", INCOMPLETE
+        )
+    try:
+        notice_id = await store_link(
+            sessions, user_id, tokens, TokenCipher(settings.token_encryption_key)
+        )
+    except SQLAlchemyError as exc:
+        # One transaction: neither the credentials nor the notice were stored.
+        return await _not_connected(
+            request, user_id, 503, "google link not stored", INCOMPLETE, type(exc).__name__
+        )
 
-    notice_id = await store_link(
-        sessions, user_id, tokens, TokenCipher(settings.token_encryption_key)
-    )
+    log = {"user_id": str(user_id), "message_id": str(notice_id)}
     logger.info("google calendar linked", extra=log)
     try:
         await enqueue_send_notice(request.app.state.queue, notice_id)
@@ -121,9 +124,36 @@ async def google_callback(
         # The notice row is committed ``queued``; the worker's sweep enqueues it again.
         logger.warning(
             "notice enqueue failed; left for the sweep",
-            extra={**log, "message_id": str(notice_id), "error": type(exc).__name__},
+            extra={**log, "error": type(exc).__name__},
         )
-    return _page(200, "Calendar connected.", "You can close this tab and go back to WhatsApp.")
+    return _page(200, CONNECTED_NOTICE, "You can close this tab and go back to WhatsApp.")
+
+
+RETRY = "Send me any message on WhatsApp and I will reply with a fresh link to try again."
+NOT_CONNECTED = "Calendar not connected"
+CANCELLED = f"Google sign-in was cancelled. {RETRY}"
+INCOMPLETE = f"Google sign-in did not complete. {RETRY}"
+MISSING_SCOPES = (
+    f"Both calendar permissions are needed; please tick both on Google's screen. {RETRY}"
+)
+
+
+async def _not_connected(
+    request: Request,
+    user_id: uuid.UUID,
+    status_code: int,
+    event: str,
+    detail: str,
+    reason: str | None = None,
+) -> HTMLResponse:
+    """A declined or failed link: log ``event`` (user id and ``reason`` only, never a code or
+    token), free the link-prompt window, and show the owner the "not connected" page."""
+    extra = {"user_id": str(user_id)}
+    if reason is not None:
+        extra["reason"] = reason
+    logger.warning(event, extra=extra)
+    await _allow_new_link(request, user_id)
+    return _page(status_code, NOT_CONNECTED, detail)
 
 
 async def _allow_new_link(request: Request, user_id: uuid.UUID) -> None:
@@ -138,10 +168,6 @@ async def _allow_new_link(request: Request, user_id: uuid.UUID) -> None:
             "could not reset link prompt window",
             extra={"user_id": str(user_id), "error": type(exc).__name__},
         )
-
-
-NOT_CONNECTED = "Calendar not connected"
-RETRY = "Send me any message on WhatsApp and I will reply with a fresh link to try again."
 
 
 def _page(status_code: int, heading: str, detail: str) -> HTMLResponse:

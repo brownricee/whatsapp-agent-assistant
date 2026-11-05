@@ -160,9 +160,9 @@ async def send_notice(ctx: dict[str, Any], message_id: str) -> None:
     if claimed is None:
         logger.info("notice not queued; nothing to do", extra={"message_id": message_id})
         return
-    user_id, notice_id, wa_phone, body = claimed
+    user_id, notice_id = claimed.user_id, claimed.notice_id
     try:
-        wa_message_id = await whatsapp.send_text(wa_phone, body)
+        wa_message_id = await whatsapp.send_text(claimed.wa_phone, claimed.body)
     except WhatsAppSendError as exc:
         if exc.may_have_delivered:
             logger.warning(
@@ -185,14 +185,23 @@ async def send_notice(ctx: dict[str, Any], message_id: str) -> None:
     logger.info("notice sent", extra={"message_id": message_id})
 
 
+@dataclass(frozen=True)
+class _ClaimedNotice:
+    user_id: uuid.UUID
+    notice_id: uuid.UUID
+    wa_phone: str
+    body: str
+
+
 async def _claim_notice(
     sessions: async_sessionmaker[AsyncSession], notice_id: uuid.UUID
-) -> tuple[uuid.UUID, uuid.UUID, str, str] | None:
-    """Atomically move a ``queued`` notice to ``sending``: (user id, notice id, phone, body).
+) -> _ClaimedNotice | None:
+    """Atomically move a ``queued`` notice to ``sending``; None when there is nothing to send.
 
-    None when it is not a queued outbound notice (unknown, or already claimed by an earlier run).
-    Like ``_claim``, the UPDATE is not scoped by ``user_id``: the job carries only the message ID,
-    so the owner comes from its RETURNING; the phone lookup after it is scoped.
+    Nothing to send means: not a queued outbound notice (unknown, or already claimed by an earlier
+    run), or a notice with no body, which is marked ``failed`` with an error instead of being sent
+    as an empty message. Like ``_claim``, the UPDATE is not scoped by ``user_id``: the job carries
+    only the message ID, so the owner comes from its RETURNING; every query after it is scoped.
     """
     async with sessions() as session, session.begin():
         row = (
@@ -210,10 +219,14 @@ async def _claim_notice(
         if row is None:
             return None
         user_id, body = row
+        if not body:
+            await _update_status(session, user_id, notice_id, MessageStatus.FAILED)
+            logger.error("notice has no body; not sending", extra={"message_id": str(notice_id)})
+            return None
         wa_phone = (
             await session.execute(select(User.wa_phone).where(User.id == user_id))
         ).scalar_one()
-    return user_id, notice_id, wa_phone, body or ""
+    return _ClaimedNotice(user_id, notice_id, wa_phone, body)
 
 
 async def _keep_renewed(lock: UserLock) -> None:
