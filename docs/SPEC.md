@@ -2,7 +2,7 @@
 
 ## Overview
 
-Build a WhatsApp-based AI agent that manages a college student's calendar and coursework. The user texts it in plain English; it reads and writes their Google Calendar, ingests course syllabi sent as PDFs, answers questions about them with citations, tracks deadlines and grades, and sends proactive reminders.
+Build a WhatsApp-based AI agent that manages a college student's calendar and coursework. The user texts it in plain English; it reads and writes their Google Calendar, ingests course syllabi sent as PDFs, answers questions about them with citations, and tracks deadlines and grades. It only ever replies to messages the user sends first (no proactive messages, so it stays free to run).
 
 This is a portfolio project meant to show production backend skills, not just an LLM wrapper. Code quality, tests, observability, and measured evals matter as much as features.
 
@@ -17,7 +17,7 @@ This is a portfolio project meant to show production backend skills, not just an
 - User sends `CS429_syllabus.pdf` → "Found 14 deadlines for CS 429. Add them all to your calendar?" → "yes" → bulk-creates events.
 - "What's the late policy for CS 429?" → answers from the syllabus and cites the section.
 - "What do I need on the final to get an A?" → computes from stored grading weights and reported scores.
-- 8:00 AM daily → bot sends a digest of today's classes and upcoming deadlines.
+- "What's due this week?" → lists upcoming deadlines on request. There are no automatic reminders or digests.
 
 ### Instructions for the coding agent
 
@@ -41,16 +41,16 @@ This is a portfolio project meant to show production backend skills, not just an
 | Embeddings | Any hosted embedding API or `sentence-transformers` | Dimension set in config |
 | PDF parsing | PyMuPDF (`fitz`) | Fallback to `pdfplumber` for tables |
 | Calendar | Google Calendar API v3 via `google-api-python-client` | OAuth 2.0, offline access |
-| Scheduling | APScheduler (separate process) | Cron-style jobs that enqueue to Redis |
+| Scheduling | arq cron jobs in the worker | Housekeeping only (stranded-message sweep, pending-action expiry, past-term purge); no separate scheduler process |
 | Date parsing | `dateparser` + explicit timezone handling | Default `America/Chicago` |
-| Containers | Docker + docker-compose | Services: api, worker, scheduler, postgres, redis |
-| Deploy | Fly.io or Railway (AWS optional) | Public HTTPS URL required for webhooks |
+| Containers | Docker + docker-compose | Services: api, worker, postgres, redis |
+| Deploy | Owner's own PC with docker-compose, exposed by a free tunnel (Tailscale Funnel) | Free to run; stable public HTTPS URL required for webhooks and the Google redirect. A paid host (Fly.io, Railway) remains an option |
 | Testing | pytest, pytest-asyncio, respx/httpx mocks | No real API calls in unit tests |
 | CI | GitHub Actions | Lint, type-check, test on every push |
 
 ## Architecture and message flow
 
-Five processes run in docker-compose: `api` (FastAPI), `worker` (queue consumer running the agent), `scheduler` (APScheduler), `postgres`, and `redis`. The API never calls the LLM; it only validates, dedupes, and enqueues.
+Four processes run in docker-compose: `api` (FastAPI), `worker` (queue consumer running the agent and its cron housekeeping), `postgres`, and `redis`. The API never calls the LLM; it only validates, dedupes, and enqueues.
 
 ### Inbound message flow
 
@@ -63,11 +63,9 @@ Five processes run in docker-compose: `api` (FastAPI), `worker` (queue consumer 
 7. `worker` runs the agent loop: the LLM chooses tools, the worker executes them, results go back to the LLM, repeat until a final reply (max 8 iterations).
 8. `worker` sends the reply through the WhatsApp send API and stores it in Postgres.
 
-### Outbound (proactive) flow
+### Outbound messages
 
-1. `scheduler` runs cron jobs (morning digest, deadline reminders).
-2. Each job selects due users and enqueues `send_proactive` jobs.
-3. `worker` builds the message and sends it, using a template if the user is outside the 24-hour window.
+The bot never messages first. Every outbound message answers an inbound one, so it is sent free-form inside the 24-hour window and no WhatsApp template is needed (see "WhatsApp 24-hour rule"). The one exception is the Notice ("Calendar connected."), sent right after the user clicks a link from a WhatsApp message.
 
 ### Account linking flow
 
@@ -137,13 +135,13 @@ All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every u
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `users` | `wa_phone` (unique), `timezone` (default `America/Chicago`), `digest_time` (default 08:00), `last_inbound_at` | `last_inbound_at` drives the 24-hour window check |
+| `users` | `wa_phone` (unique), `timezone` (default `America/Chicago`), `last_inbound_at` | `last_inbound_at` records when the 24-hour window opened |
 | `google_credentials` | `user_id` (unique), `refresh_token_enc`, `access_token_enc`, `expires_at`, `scopes` | Encrypted with Fernet using `TOKEN_ENCRYPTION_KEY` |
-| `messages` | `wa_message_id` (unique, nullable for outbound), `direction` (in/out), `type` (text/document/template), `body`, `media_id`, `status`, `reply_to_message_id` | Conversation memory and dedupe backstop |
+| `messages` | `wa_message_id` (unique, nullable for outbound), `direction` (in/out), `type` (text/document), `body`, `media_id`, `status`, `reply_to_message_id` | Conversation memory and dedupe backstop |
 | `pending_actions` | `action_type`, `payload` (JSONB), `expires_at`, `status` | Holds proposed changes awaiting "yes" (bulk adds, deletes, moves) |
 | `courses` | `code` (e.g. CS 429), `name`, `term`, `term_start_date`, `instructor` | One per syllabus |
 | `documents` | `course_id`, `filename`, `sha256`, `page_count`, `raw_text` | Original syllabus; `sha256` prevents re-ingesting the same file |
-| `deadlines` | `course_id`, `title`, `type` (exam/assignment/quiz/project/other), `due_at` (timestamptz), `source_text`, `confidence`, `calendar_event_id`, `reminded_at` | Structured extraction output |
+| `deadlines` | `course_id`, `title`, `type` (exam/assignment/quiz/project/other), `due_at` (timestamptz), `source_text`, `confidence`, `calendar_event_id` | Structured extraction output |
 | `grading_components` | `course_id`, `name`, `weight` (0–1), `drop_lowest` (int) | Weights should sum to 1.0 per course; flag if not |
 | `grades` | `course_id`, `component_id`, `label`, `score`, `max_score` | Reported by the user over chat |
 | `chunks` | `document_id`, `course_id`, `section`, `content`, `embedding` (vector), `tsv` (tsvector) | HNSW index on `embedding`, GIN index on `tsv` |
@@ -186,7 +184,7 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `get_grading_scheme` | `course_code` | Components and weights |
 | `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Stores a grade |
 | `calculate_needed_score` | `course_code`, `target_percent` | Deterministic Python math; the LLM never does the arithmetic |
-| `update_preferences` | `digest_time`?, `timezone`?, `reminder_days_before`? | User settings |
+| `update_preferences` | `timezone`? | User settings |
 
 ### Confirmation flow
 
@@ -230,26 +228,23 @@ Syllabi are short (5–15 pages), so the system uses two paths: structured extra
 4. Each result includes the course code and section name so the agent can cite them.
 5. Optional later improvement: add a reranker and measure whether it helps (see evals).
 
-## Scheduler and proactive messages
+## Housekeeping jobs and the 24-hour rule
 
-The `scheduler` process only decides who is due and enqueues jobs; the `worker` builds and sends messages. Run exactly one scheduler instance to avoid duplicate sends.
+There is no scheduler process and no proactive messaging: no morning digest, no deadline reminders, no re-link nudges. WhatsApp charges for template messages sent outside the 24-hour window, and this project is meant to cost nothing to run. The user asks ("what's due this week?") and the bot answers.
 
-### Jobs
+### Cron jobs (arq, inside the worker)
 
 | Job | Schedule | Logic |
 | --- | --- | --- |
-| Morning digest | Every 15 min | Users whose `digest_time` falls in this window (in their timezone) and who haven't received today's digest: today's events + deadlines in the next 3 days |
-| Deadline reminders | Hourly | Deadlines due in `reminder_days_before` (default 3 and 1 days) where `reminded_at` is not set for that offset |
-| Token refresh check | Daily | Flag users whose Google refresh token fails; message them a re-link URL |
+| Stranded-message sweep | Every 30 min | Re-enqueue messages stuck in `received` or stale `processing` (exists since #15) |
 | Pending action cleanup | Every 15 min | Expire `pending_actions` older than 15 minutes |
+| Past-term purge | Daily | Delete a Course's data 14 days after its term ends (ADR 0001). Nothing is sent; a due purge is mentioned in the user's next reply, where the user can say "keep" |
+
+A revoked or expired Google token is handled when the user next messages: the reply says so and carries a fresh re-link URL.
 
 ### WhatsApp 24-hour rule
 
-Free-form messages can only be sent within 24 hours of the user's last inbound message (`users.last_inbound_at`). Outside that window, the worker must send an approved template message instead.
-
-- Create two templates in Meta Business Manager early (approval can take time): `daily_digest` ("Good morning! You have {{1}} events and {{2}} deadlines coming up. Reply to see details.") and `deadline_reminder` ("Reminder: {{1}} for {{2}} is due {{3}}.").
-- `send_message(user, text, template_fallback)` checks the window and chooses free-form or template automatically.
-- When the user replies to a template, the window reopens and full details can be sent.
+Free-form messages can only be sent within 24 hours of the user's last inbound message. Every reply the bot sends answers an inbound message, so it is always inside the window and free. No templates are created or sent. If proactive messages are ever wanted, they would need approved templates, which Meta charges for outside the window; that would be a new decision.
 
 ## Repo structure, config, and deployment
 
@@ -262,8 +257,7 @@ course-assistant/
     agent/          # loop.py, prompts.py, tools/ (calendar.py, syllabus.py, grades.py, actions.py)
     ingestion/      # pdf.py, extract.py, chunk.py, embed.py
     integrations/   # whatsapp.py, google_calendar.py, llm.py
-    jobs/           # worker tasks: process_message.py, send_proactive.py
-    scheduler/      # main.py with APScheduler jobs
+    jobs/           # worker tasks: process_message.py
     db/             # models.py, session.py, crud.py
     core/           # config.py (pydantic-settings), security.py, logging.py, dates.py
   migrations/       # Alembic
@@ -296,9 +290,12 @@ course-assistant/
 
 ### Deployment
 
-- One Docker image; `api`, `worker`, and `scheduler` are the same image with different start commands.
-- Local development: `docker-compose up` plus a tunnel (ngrok or cloudflared) for the webhook URL.
-- Production: Fly.io or Railway with managed Postgres (pgvector enabled) and Redis. Run `alembic upgrade head` on release.
+- One Docker image; `api` and `worker` are the same image with different start commands.
+- Local development: `docker-compose up` plus a tunnel for the webhook URL.
+- Production (free): run the same `docker-compose` stack on the owner's PC and publish the `api` port with a tunnel that gives a **stable** HTTPS URL, such as Tailscale Funnel (free on the personal plan). The URL goes into `PUBLIC_BASE_URL`, the Meta webhook setting and the Google redirect URI, so it must not change between restarts. Quick tunnels with random URLs (trycloudflare, ngrok without a reserved domain) are fine for a one-off test but would need both settings updated on every restart. Run `alembic upgrade head` on start.
+- Keep the PC awake with Docker and the tunnel set to start at login. Postgres data lives in the `pgdata` volume; back it up, since there is no managed database.
+- While the PC is off nothing is received. Meta retries failed webhook deliveries for a while, and the sweep (#15) picks up anything stranded, but a reply sent more than 24 hours after the user's message is refused by WhatsApp (no templates), so a long outage can lose replies. Acceptable for a single-owner project.
+- If the project later needs an always-on host, a paid host (Fly.io, Railway) or an Oracle Cloud Always Free VM runs the same compose file.
 - Google OAuth app stays in "testing" mode with the developer and a few friends added as test users.
 - Scopes: `https://www.googleapis.com/auth/calendar.events` and `calendar.readonly` only.
 
@@ -336,14 +333,13 @@ Accept when: "add X Thursday 7–9pm", "what's on tomorrow?", "move X to Friday"
 
 Accept when: sending a real syllabus PDF yields an accurate deadline summary and calendar events after "yes"; policy questions return cited answers; the grade calculator matches hand-computed results.
 
-### Milestone 4: Proactive messages, evals, polish
+### Milestone 4: Housekeeping, evals, polish
 
-- [ ] Scheduler process with digest and reminder jobs
-- [ ] 24-hour window check with template fallback
+- [ ] Cron housekeeping jobs (pending-action expiry, past-term purge)
 - [ ] Eval datasets and scripts (next section) with results written to `evals/results/`
 - [ ] README with architecture diagram, setup steps, eval results, and a demo video link
 
-Accept when: digests and reminders arrive at the right local times without duplicates; all eval scripts run with one command and produce a results table.
+Accept when: expired pending actions and past-term data are cleaned up without double runs; all eval scripts run with one command and produce a results table.
 
 ## Testing and evals
 
@@ -372,21 +368,21 @@ Each eval script reads from `evals/datasets/`, writes a dated JSON and Markdown 
 ### Constraints
 
 - Security: verify every webhook; encrypt OAuth tokens at rest; scope every database query by `user_id`; never log message bodies or tokens at info level.
-- Cost: per-user rate limit; cap agent iterations at 8; cap PDF size and pages.
+- Cost: no proactive messages or templates (WhatsApp charges for them outside the 24-hour window); per-user rate limit; cap agent iterations at 8; cap PDF size and pages.
 - Correctness: the LLM never does arithmetic or date math; Python does.
 
 ### Risks and mitigations
 
 | Risk | Mitigation |
 | --- | --- |
-| Template approval delays block proactive messages | Submit templates in milestone 1; test proactive flow inside the 24-hour window meanwhile |
 | Wrong dates from relative syllabus wording | Python date resolution, confidence scores, user confirmation before calendar writes |
 | Duplicate or racing webhook deliveries | Two-layer dedupe, per-user lock, status machine on `messages` |
-| Google token expiry or revocation | Daily refresh check and re-link message |
+| Google token expiry or revocation | Detected when the user next messages; the reply carries a re-link URL |
 | Scope creep | Stretch goals only after milestone 4 passes |
 
 ### Non-goals for v1
 
+- Proactive messages: morning digests, deadline reminders, WhatsApp templates
 - iMessage or SMS support
 - Multi-user group chats
 - A web dashboard (only the OAuth pages)
