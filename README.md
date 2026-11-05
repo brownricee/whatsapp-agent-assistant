@@ -1,6 +1,6 @@
 # WhatsApp Course Assistant
 
-A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, tracks deadlines and grades, and sends proactive reminders.
+A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, and tracks deadlines and grades. It only replies to your messages and never sends reminders or digests, so it costs nothing in WhatsApp fees.
 
 > **Status:** Milestone 1 in progress (service scaffold, config, logging and CI are in; the webhook handshake and signature verification are in; inbound intake is next). Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
 > **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
@@ -15,11 +15,11 @@ This is a portfolio project meant to show production backend skills, not an LLM 
 - Send `CS429_syllabus.pdf` and the bot reports "Found 14 deadlines for CS 429. Add them all to your calendar?" and bulk-creates events after "yes".
 - "What's the late policy for CS 429?" is answered from the syllabus, citing the section.
 - "I got 90% on midterm 1 and 2, what do I need for an A?" is computed in Python from the stored grading scale and your reported scores.
-- 8:00 AM daily: a digest of today's events and upcoming deadlines.
+- "What's due this week?" lists upcoming deadlines on request. There are no automatic reminders or digests.
 
 ## Architecture
 
-Five processes run in docker-compose: `api`, `worker`, `scheduler`, `postgres`, `redis`. The API never calls the LLM; it only validates, dedupes, stores and enqueues.
+Four processes run in docker-compose: `api`, `worker`, `postgres`, `redis`. The API never calls the LLM; it only validates, dedupes, stores and enqueues.
 
 ```
 WhatsApp user
@@ -37,7 +37,6 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
                                      ├──▶ Google Calendar API
                                      └──▶ WhatsApp send API ──▶ user
 
-scheduler (APScheduler) ─ digest / reminders / purge ─▶ Redis ─▶ worker
 ```
 
 ### Key design points
@@ -47,7 +46,7 @@ scheduler (APScheduler) ─ digest / reminders / purge ─▶ Redis ─▶ worke
 - **Confirmation flow.** Deletes, moves of user-owned events and bulk changes (more than 3 events) go through a single open Pending Action that the user confirms with "yes".
 - **Syllabus ingestion.** Structured extraction (deadlines, grading components, grading scale) plus hybrid retrieval (vector + full-text, merged with reciprocal rank fusion) for policy questions.
 - **Past-term purge.** A Course's data is deleted 14 days after its term ends. There is no archive ([ADR 0001](docs/adr/0001-purge-past-term-data.md)).
-- **WhatsApp 24-hour rule.** Free-form replies inside the window, approved templates outside it.
+- **WhatsApp 24-hour rule.** The bot only replies to inbound messages, so every send is free-form inside the window and no paid templates are used.
 
 ## Tech stack
 
@@ -63,10 +62,10 @@ scheduler (APScheduler) ─ digest / reminders / purge ─▶ Redis ─▶ worke
 | Embeddings | Hosted API or `sentence-transformers` (dimension set in config) |
 | PDF parsing | PyMuPDF, with `pdfplumber` for tables |
 | Calendar | Google Calendar API v3, OAuth 2.0 offline access, primary calendar only |
-| Scheduling | APScheduler (single separate process) |
+| Scheduling | arq cron jobs in the worker (housekeeping only) |
 | Dates | `dateparser` + explicit timezones (default `America/Chicago`) |
 | Containers | Docker + docker-compose |
-| Deploy | Fly.io or Railway |
+| Deploy | Own PC with docker-compose + Tailscale Funnel (free); a paid host is optional |
 | Testing / CI | pytest, pytest-asyncio, respx; GitHub Actions (lint, types, tests) |
 
 ## Milestones
@@ -76,7 +75,7 @@ scheduler (APScheduler) ─ digest / reminders / purge ─▶ Redis ─▶ worke
 | 1 | Deployed echo bot and Google account linking | Specified ([#1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1)) |
 | 2 | Agent loop and calendar tools, pending actions | Planned |
 | 3 | Syllabus ingestion, RAG, grades | Planned |
-| 4 | Scheduler, reminders, templates, evals, polish | Planned |
+| 4 | Housekeeping jobs, evals, polish | Planned |
 
 ## Planned repo layout
 
@@ -87,7 +86,6 @@ app/
   ingestion/      # pdf, extraction, chunking, embedding
   integrations/   # whatsapp, google calendar, llm
   jobs/           # worker tasks
-  scheduler/      # APScheduler jobs
   db/             # models, sessions, queries
   core/           # config, security, logging, dates
 migrations/       # Alembic

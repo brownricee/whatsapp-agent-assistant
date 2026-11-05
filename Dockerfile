@@ -21,7 +21,7 @@ USER appuser
 
 EXPOSE 8000
 
-# The same image runs api, worker (arq app.worker.WorkerSettings) and scheduler (Milestone 4) with different commands.
+# The same image runs api and worker (arq app.worker.WorkerSettings) with different commands.
 # --no-access-log: request URLs carry OAuth codes and link tokens; we log one structured line per
 # webhook request ourselves.
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

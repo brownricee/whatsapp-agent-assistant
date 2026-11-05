@@ -1,11 +1,11 @@
 # WhatsApp Course Assistant
 
-A WhatsApp agent that manages a student's Google Calendar and coursework: it turns course syllabi into tracked deadlines and grading schemes, answers policy questions, and sends proactive reminders.
+A WhatsApp agent that manages a student's Google Calendar and coursework: it turns course syllabi into tracked deadlines and grading schemes, and answers policy questions. It never messages first.
 
 ## Language
 
 **Deadline**:
-A dated obligation for a course (exam, assignment, quiz, project), stored by the assistant and extracted from a Syllabus or entered by the user. It is the source of truth for reminders and digests.
+A dated obligation for a course (exam, assignment, quiz, project), stored by the assistant and extracted from a Syllabus or entered by the user. It is the source of truth for "what's due" answers.
 _Avoid_: Due date, task, assignment (that is a Deadline type)
 
 **Calendar Event**:
@@ -48,12 +48,8 @@ _Avoid_: Mark, result
 A hypothetical score used in a grade calculation. It is never stored.
 _Avoid_: Simulation, projection
 
-**Reminder**:
-A proactive message about an upcoming Deadline, sent once per offset (3 days and 1 day before). Deadlines due today appear in the morning digest instead.
-_Avoid_: Alert, notification
-
 **Notice**:
-A one-off WhatsApp message the assistant sends that answers no inbound message and is not a Reminder or digest, e.g. "Calendar connected." after Google sign-in. It is sent at most once.
+A one-off WhatsApp message the assistant sends that answers no inbound message e.g. "Calendar connected." after Google sign-in. It is sent at most once.
 _Avoid_: Notification, alert, system message
 
 ## Operating modes
