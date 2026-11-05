@@ -42,7 +42,8 @@ TEST_ENV: dict[str, str] = {
     "GOOGLE_CLIENT_ID": "test-client-id",
     "GOOGLE_CLIENT_SECRET": "test-client-secret",
     "GOOGLE_REDIRECT_URI": "https://example.test/auth/google/callback",
-    "TOKEN_ENCRYPTION_KEY": "test-encryption-key",
+    # A real Fernet key (TOKEN_ENCRYPTION_KEY must be one); used only in tests.
+    "TOKEN_ENCRYPTION_KEY": "Ir4CqGprdHPkb0VX_HEMauTme_3WLmQeHI2Oj0rjo20=",
     "LINK_SIGNING_SECRET": "test-link-signing-secret",
     "PUBLIC_BASE_URL": "https://example.test",
 }

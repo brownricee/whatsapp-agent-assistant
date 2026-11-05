@@ -27,6 +27,8 @@ class MessageStatus(StrEnum):
 
     Inbound: received -> processing -> replied (or failed).
     Outbound reply: sending (intent, committed before the WhatsApp send) -> sent.
+    Outbound notice (not a reply, e.g. "Calendar connected."): queued -> sending -> sent, or
+    queued -> failed when Graph refused it.
     """
 
     RECEIVED = "received"
@@ -35,6 +37,7 @@ class MessageStatus(StrEnum):
     FAILED = "failed"
     SENDING = "sending"
     SENT = "sent"
+    QUEUED = "queued"
 
 
 class _Common:

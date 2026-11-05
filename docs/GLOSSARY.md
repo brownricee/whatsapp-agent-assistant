@@ -52,6 +52,10 @@ _Avoid_: Simulation, projection
 A proactive message about an upcoming Deadline, sent once per offset (3 days and 1 day before). Deadlines due today appear in the morning digest instead.
 _Avoid_: Alert, notification
 
+**Notice**:
+A one-off WhatsApp message the assistant sends that answers no inbound message and is not a Reminder or digest, e.g. "Calendar connected." after Google sign-in. It is sent at most once.
+_Avoid_: Notification, alert, system message
+
 ## Operating modes
 
 **Test Mode**:

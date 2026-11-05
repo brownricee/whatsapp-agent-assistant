@@ -1,4 +1,4 @@
-"""The arq worker: consumes ``process_message`` (contract in ``app/queue.py``).
+"""The arq worker: consumes ``process_message`` and ``send_notice`` (contract in ``app/queue.py``).
 
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
@@ -31,10 +31,16 @@ While a job holds the lock, a background task renews its expiry every ``LOCK_TTL
 "Order received" is (``created_at``, ``id``), so two messages saved at the same instant still have
 an order.
 
+A second job, ``send_notice``, delivers an outbound notice that answers no inbound message (today
+only "Calendar connected.", queued by the OAuth callback): ``queued`` -> ``sending`` (committed
+before the send) -> ``sent``, or ``failed`` on a definite non-delivery. It takes no per-user lock.
+
 A cron job, ``sweep_stranded`` (every 30 s), recovers messages that have no live job: inbound
 messages ``received`` for longer than ``RECEIVED_STALE_SECONDS`` (the enqueue failed, or arq
 dropped the job after ``MAX_TRIES`` waits) and ``processing`` ones untouched for longer than
-``PROCESSING_STALE_SECONDS`` (the worker died). It re-enqueues them under the usual job id, so
+``PROCESSING_STALE_SECONDS`` (the worker died), plus outbound notices ``queued`` for longer than
+``RECEIVED_STALE_SECONDS`` (the callback's enqueue failed). It re-enqueues them under the usual
+job id, so
 arq refuses a duplicate of a job that is still queued or running. ``failed`` messages are left
 alone; a re-enqueued message with a ``sending`` intent is caught by the claim and never resent.
 """
@@ -60,8 +66,9 @@ from app.core.config import get_settings
 from app.core.link_token import sign_token
 from app.core.logging import configure_logging
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
+from app.google_link import link_prompt_key
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
-from app.queue import enqueue_process_message
+from app.queue import enqueue_process_message, enqueue_send_notice
 from app.user_lock import UserLock
 
 logger = logging.getLogger(__name__)
@@ -135,6 +142,91 @@ async def process_message(ctx: dict[str, Any], message_id: str) -> None:
         renewer.cancel()
         await asyncio.wait([renewer])  # let it stop; does not raise the task's cancellation
         await lock.release()
+
+
+async def send_notice(ctx: dict[str, Any], message_id: str) -> None:
+    """Deliver an outbound notice row (e.g. "Calendar connected.", queued by the OAuth callback).
+
+    At most once, like replies: the claim moves the row ``queued`` -> ``sending`` and commits
+    before the send, so a rerun finds nothing queued and never sends again. After the send the row
+    gets its ``wa_message_id`` and ``sent``. A definite non-delivery (Graph answered with an error
+    status) marks it ``failed``; a send that may have been delivered leaves it ``sending`` with a
+    warning. No per-user lock: a notice answers no inbound message, so it has no place in the
+    reply order.
+    """
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    whatsapp: WhatsAppClient = ctx["whatsapp"]
+    claimed = await _claim_notice(sessions, uuid.UUID(message_id))
+    if claimed is None:
+        logger.info("notice not queued; nothing to do", extra={"message_id": message_id})
+        return
+    user_id, notice_id = claimed.user_id, claimed.notice_id
+    try:
+        wa_message_id = await whatsapp.send_text(claimed.wa_phone, claimed.body)
+    except WhatsAppSendError as exc:
+        if exc.may_have_delivered:
+            logger.warning(
+                "notice send outcome unknown; not resending",
+                extra={"message_id": message_id, "error_class": exc.error_class},
+            )
+            return
+        async with sessions() as session, session.begin():
+            await _update_status(session, user_id, notice_id, MessageStatus.FAILED)
+        logger.error(
+            "notice send failed", extra={"message_id": message_id, "status_code": exc.status_code}
+        )
+        return
+    async with sessions() as session, session.begin():
+        await session.execute(
+            update(Message)
+            .where(Message.id == notice_id, Message.user_id == user_id)
+            .values(wa_message_id=wa_message_id, status=MessageStatus.SENT)
+        )
+    logger.info("notice sent", extra={"message_id": message_id})
+
+
+@dataclass(frozen=True)
+class _ClaimedNotice:
+    user_id: uuid.UUID
+    notice_id: uuid.UUID
+    wa_phone: str
+    body: str
+
+
+async def _claim_notice(
+    sessions: async_sessionmaker[AsyncSession], notice_id: uuid.UUID
+) -> _ClaimedNotice | None:
+    """Atomically move a ``queued`` notice to ``sending``; None when there is nothing to send.
+
+    Nothing to send means: not a queued outbound notice (unknown, or already claimed by an earlier
+    run), or a notice with no body, which is marked ``failed`` with an error instead of being sent
+    as an empty message. Like ``_claim``, the UPDATE is not scoped by ``user_id``: the job carries
+    only the message ID, so the owner comes from its RETURNING; every query after it is scoped.
+    """
+    async with sessions() as session, session.begin():
+        row = (
+            await session.execute(
+                update(Message)
+                .where(
+                    Message.id == notice_id,
+                    Message.direction == Direction.OUT,
+                    Message.status == MessageStatus.QUEUED,
+                )
+                .values(status=MessageStatus.SENDING)
+                .returning(Message.user_id, Message.body)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        user_id, body = row
+        if not body:
+            await _update_status(session, user_id, notice_id, MessageStatus.FAILED)
+            logger.error("notice has no body; not sending", extra={"message_id": str(notice_id)})
+            return None
+        wa_phone = (
+            await session.execute(select(User.wa_phone).where(User.id == user_id))
+        ).scalar_one()
+    return _ClaimedNotice(user_id, notice_id, wa_phone, body)
 
 
 async def _keep_renewed(lock: UserLock) -> None:
@@ -212,8 +304,10 @@ async def sweep_stranded(ctx: dict[str, Any]) -> None:
     Stranded: ``received`` for over ``RECEIVED_STALE_SECONDS``, or ``processing`` untouched for
     over ``PROCESSING_STALE_SECONDS``. ``failed`` is never swept. The deterministic job id makes
     arq refuse a duplicate of a live job, so a message that is merely waiting is not doubled.
-    Oldest first, at most ``SWEEP_BATCH`` per run. Like ``_owner_of``, this query is not scoped
-    by ``user_id``: it is a maintenance scan across users, and it reads only message ids.
+    Oldest first, at most ``SWEEP_BATCH`` per run. Outbound notices still ``queued`` after
+    ``RECEIVED_STALE_SECONDS`` (the callback's enqueue failed) are re-enqueued as ``send_notice``
+    the same way. Like ``_owner_of``, these queries are not scoped by ``user_id``: they are
+    maintenance scans across users, and they read only message ids.
     """
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
     redis: ArqRedis = ctx["redis"]
@@ -237,12 +331,28 @@ async def sweep_stranded(ctx: dict[str, Any]) -> None:
         .order_by(Message.created_at, Message.id)
         .limit(SWEEP_BATCH)
     )
+    stranded_notices = (
+        select(Message.id)
+        .where(
+            Message.direction == Direction.OUT,
+            Message.status == MessageStatus.QUEUED,
+            Message.created_at < received_before,
+        )
+        .order_by(Message.created_at, Message.id)
+        .limit(SWEEP_BATCH)
+    )
     async with sessions() as session:
         ids = (await session.execute(stranded)).scalars().all()
+        notice_ids = (await session.execute(stranded_notices)).scalars().all()
     for inbound_id in ids:
         await enqueue_process_message(redis, inbound_id)
-    if ids:
-        logger.info("swept stranded messages", extra={"count": len(ids)})
+    for notice_id in notice_ids:
+        await enqueue_send_notice(redis, notice_id)
+    if ids or notice_ids:
+        logger.info(
+            "swept stranded messages",
+            extra={"count": len(ids), "notice_count": len(notice_ids)},
+        )
 
 
 async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
@@ -257,7 +367,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     user_id = claimed.user_id
     body = _reply_text(claimed)
     redis: ArqRedis = ctx["redis"]
-    prompt_key = f"link_prompt:user:{user_id}"
+    prompt_key = link_prompt_key(user_id)
     prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
     if prompted:
         body = f"{body}\n\n{_link_prompt(user_id)}"
@@ -453,7 +563,7 @@ async def _update_status(
 
 
 class WorkerSettings:
-    functions = [process_message]
+    functions = [process_message, send_notice]
     cron_jobs = [cron(sweep_stranded, second={0, 30})]
     max_tries = MAX_TRIES
     # No job results are kept: nothing reads them, and a kept result would make arq refuse the
