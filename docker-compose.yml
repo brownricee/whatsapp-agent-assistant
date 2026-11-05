@@ -1,5 +1,4 @@
 # Local development. Setup: cp .env.example .env, fill it in, then `docker compose up --build`.
-# The scheduler (Milestone 4) joins this file when it is built.
 services:
   api:
     build: .
