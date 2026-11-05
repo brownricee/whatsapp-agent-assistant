@@ -1,4 +1,5 @@
-"""The stranded-message sweep and the ordering tiebreak (#15).
+"""The stranded-message sweep and the ordering tiebreak (#15), and the intake crash windows it
+recovers (#13).
 
 Messages arrive through the real webhook. A lost or dropped job is simulated against the real
 queue (deleting the job from Redis, or letting a real arq worker give up after its tries), the
@@ -16,15 +17,18 @@ from arq.constants import default_queue_name, job_key_prefix
 from arq.worker import Retry
 from sqlalchemy import Engine, text
 
+import app.intake as intake_module
 from app.worker import process_message, sweep_stranded
 from tests.support import (
     FIRST_TEXT,
     SECOND_TEXT,
     SEND_URL,
     Run,
+    load_fixture,
     receive_text,
     send_ok,
     sent_bodies,
+    sign,
 )
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner", "quick_retries")]
@@ -230,3 +234,93 @@ async def test_equal_created_at_is_ordered_by_id(
     assert send.call_count == 1
     assert _status(db, first) == "replied"
     assert _status(db, second) == "received"
+
+
+# Intake crash windows (#13). The row is committed but no job is enqueued; Meta's retry of the same
+# delivery is then a duplicate (Redis key or Postgres constraint) and enqueues nothing itself. The
+# sweep is what answers the message, exactly once.
+
+
+async def _deliver(client: httpx.AsyncClient) -> httpx.Response:
+    """POST the owner's text fixture, as Meta delivers (and retries) it."""
+    body = load_fixture("text_message.json")
+    return await client.post("/webhook", content=body, headers=sign(body))
+
+
+def _inbound_ids(db: Engine) -> list[uuid.UUID]:
+    with db.connect() as conn:
+        return list(conn.execute(text("SELECT id FROM messages WHERE direction = 'in'")).scalars())
+
+
+async def _lose_enqueue(*_: Any) -> None:
+    """The enqueue never happens, as if the process died right after the row commit."""
+
+
+async def _crash(*_: Any) -> None:
+    raise RuntimeError("simulated failure")
+
+
+async def test_a_crash_between_row_commit_and_enqueue_is_answered_once_after_meta_retries(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    run_worker: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    # As if the process died right after the commit: the row and the Redis key stay, no job.
+    with monkeypatch.context() as m:
+        m.setattr(intake_module, "enqueue_process_message", _lose_enqueue)
+        assert (await _deliver(client)).status_code == 200
+    [inbound_id] = _inbound_ids(db)
+    assert await _queued(redis_client) == 0
+
+    retry = await _deliver(client)  # Meta's retry: a duplicate, acknowledged, enqueues nothing
+
+    assert retry.status_code == 200
+    assert await _queued(redis_client) == 0
+    _age(db, inbound_id)
+    await sweep_stranded(worker_ctx)
+    assert await _queued(redis_client) == 1
+
+    late = await _deliver(client)  # another retry once the swept job is queued: still a no-op
+
+    assert late.status_code == 200
+    assert await _queued(redis_client) == 1
+    await run_worker()
+    assert sent_bodies(send) == [FIRST_TEXT]
+    assert _status(db, inbound_id) == "replied"
+    assert _inbound_ids(db) == [inbound_id]
+
+
+async def test_a_failed_discard_after_a_failed_enqueue_is_answered_once_after_meta_retries(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    run_worker: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    # The enqueue fails and so does the cleanup: the Redis key is released, the row is orphaned.
+    with monkeypatch.context() as m:
+        m.setattr(intake_module, "enqueue_process_message", _crash)
+        m.setattr(intake_module, "_discard", _crash)
+        with pytest.raises(RuntimeError):
+            await _deliver(client)
+    [inbound_id] = _inbound_ids(db)
+
+    retry = await _deliver(client)  # passes Redis, stopped by the Postgres constraint
+
+    assert retry.status_code == 200
+    assert await _queued(redis_client) == 0
+    _age(db, inbound_id)
+    await sweep_stranded(worker_ctx)
+    assert await _queued(redis_client) == 1
+    await run_worker()
+    assert sent_bodies(send) == [FIRST_TEXT]
+    assert _status(db, inbound_id) == "replied"
+    assert _inbound_ids(db) == [inbound_id]
