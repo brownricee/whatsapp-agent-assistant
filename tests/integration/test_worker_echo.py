@@ -379,3 +379,113 @@ async def test_replaying_a_non_text_payload_produces_no_second_reply(
     assert replay.status_code == 200
     assert send.call_count == 1
     assert len(_rows(db, "SELECT 1 FROM messages WHERE direction = 'out'")) == 1
+
+
+# --- send intent before the send (#14) -------------------------------------------------------
+
+
+def _delivered_then_crash(request: httpx.Request) -> httpx.Response:
+    """Meta took the message, then the worker died before it could record anything."""
+    raise RuntimeError("worker died after the send")
+
+
+async def test_retry_after_a_crash_between_send_and_commit_does_not_send_again(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    send = graph.post(SEND_URL).mock(side_effect=_delivered_then_crash)
+    message_id = await _receive_message(client, redis_client)
+    with pytest.raises(RuntimeError):
+        await process_message(worker_ctx, message_id)
+    send.mock(side_effect=None, return_value=httpx.Response(200, json=SEND_OK))
+    caplog.set_level(logging.WARNING)
+
+    await process_message(worker_ctx, message_id)
+
+    assert send.call_count == 1
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "failed"
+    assert any(
+        r.levelno == logging.WARNING and getattr(r, "message_id", None) == message_id
+        for r in caplog.records
+    )
+
+
+async def test_send_intent_is_committed_before_the_send(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    seen_during_send: list[Any] = []
+
+    def send_and_look(request: httpx.Request) -> httpx.Response:
+        seen_during_send.extend(
+            _rows(
+                db,
+                "SELECT o.status, o.wa_message_id, o.reply_to_message_id = i.id AS linked "
+                "FROM messages o JOIN messages i ON i.direction = 'in' "
+                "WHERE o.direction = 'out'",
+            )
+        )
+        return httpx.Response(200, json=SEND_OK)
+
+    graph.post(SEND_URL).mock(side_effect=send_and_look)
+    message_id = await _receive_message(client, redis_client)
+
+    await process_message(worker_ctx, message_id)
+
+    [intent] = seen_during_send
+    assert (intent.status, intent.wa_message_id, intent.linked) == ("sending", None, True)
+    [outbound] = _rows(db, "SELECT status, wa_message_id FROM messages WHERE direction = 'out'")
+    assert (outbound.status, outbound.wa_message_id) == ("sent", OUT_WAMID)
+
+
+async def test_a_retry_after_a_send_error_sends_and_records_one_reply(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(
+        side_effect=[
+            httpx.Response(500, json={"error": {"code": 1}}),
+            httpx.Response(200, json=SEND_OK),
+        ]
+    )
+    message_id = await _receive_message(client, redis_client)
+    await process_message(worker_ctx, message_id)
+
+    await process_message(worker_ctx, message_id)
+
+    assert send.call_count == 2
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "replied"
+    [outbound] = _rows(db, "SELECT status, wa_message_id FROM messages WHERE direction = 'out'")
+    assert (outbound.status, outbound.wa_message_id) == ("sent", OUT_WAMID)
+
+
+async def test_a_recorded_reply_heals_a_stuck_inbound_to_replied_without_sending(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_message(client, redis_client)
+    await process_message(worker_ctx, message_id)
+    with db.begin() as conn:  # as if the inbound status had never been committed
+        conn.execute(text("UPDATE messages SET status = 'processing' WHERE direction = 'in'"))
+
+    await process_message(worker_ctx, message_id)
+
+    assert send.call_count == 1
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "replied"

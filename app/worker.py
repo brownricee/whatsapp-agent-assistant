@@ -8,7 +8,15 @@ signed link to connect Google Calendar, at most once per ``LINK_PROMPT_WINDOW_SE
 key, released if the send fails). The job argument is only the internal message ID; everything else
 is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
-``reply_to_message_id``, so a retry never double-replies.
+``reply_to_message_id``.
+
+Replies are at-most-once. Before the WhatsApp send the job commits the outbound row as a send
+intent (status ``sending``); after the send, the row gets the returned ``wa_message_id`` and
+status ``sent`` in the same transaction that marks the inbound ``replied``. A send error deletes
+the intent and marks the inbound ``failed``. A retry that finds a ``sent`` reply heals the inbound
+to ``replied``; one that finds a ``sending`` intent (the worker died mid-send, so the reply may
+or may not have been delivered) never sends again: it marks the inbound ``failed`` and logs a
+warning. A crash can lose a reply but never duplicate it.
 
 Messages from one user are processed one at a time and in the order received: the job takes a
 per-user Redis lock (``LOCK_TTL_SECONDS`` expiry); when the lock is held, or an earlier message
@@ -24,7 +32,7 @@ from typing import Any
 import httpx
 from arq.connections import ArqRedis, RedisSettings
 from arq.worker import Retry
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -157,25 +165,37 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     if await _should_prompt_link(sessions, redis, user_id, prompt_key):
         body = f"{body}\n\n{_link_prompt(user_id)}"
 
+    # The send intent: committed before the send, so a retry after a crash can see it.
+    async with sessions() as session, session.begin():
+        intent = Message(
+            user_id=user_id,
+            direction=Direction.OUT,
+            type="text",
+            body=body,
+            status=MessageStatus.SENDING,
+            reply_to_message_id=inbound_id,
+        )
+        session.add(intent)
+    intent_id = intent.id
+
     try:
         wa_message_id = await whatsapp.send_text(claimed.wa_phone, body)
     except WhatsAppSendError as exc:
         await redis.delete(prompt_key)  # the user never saw the link; do not use up the window
-        await _set_status(sessions, user_id, inbound_id, MessageStatus.FAILED)
+        async with sessions() as session, session.begin():
+            # Nothing was sent: drop the intent so a later legitimate retry can send.
+            await session.execute(
+                delete(Message).where(Message.id == intent_id, Message.user_id == user_id)
+            )
+            await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
         logger.error("reply send failed", extra={"message_id": message_id, "error": str(exc)})
         return
 
     async with sessions() as session, session.begin():
-        session.add(
-            Message(
-                user_id=user_id,
-                wa_message_id=wa_message_id,
-                direction=Direction.OUT,
-                type="text",
-                body=body,
-                status=MessageStatus.REPLIED,
-                reply_to_message_id=inbound_id,
-            )
+        await session.execute(
+            update(Message)
+            .where(Message.id == intent_id, Message.user_id == user_id)
+            .values(wa_message_id=wa_message_id, status=MessageStatus.SENT)
         )
         await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
     logger.info("reply sent", extra={"message_id": message_id})
@@ -231,9 +251,12 @@ async def _claim(
 ) -> _Claimed | None:
     """Atomically move an inbound message to ``processing``; None when there is nothing to do.
 
-    Nothing to do means: unknown id, not an inbound message, already ``replied``, or a reply row
-    already exists (a crash between sending and recording the status), which is healed to
-    ``replied`` without sending.
+    Nothing to do means: unknown id, not an inbound message, already ``replied``, or an outbound
+    row already references it. A ``sent`` reply (a crash after recording the reply but before the
+    status commit, which cannot happen today since both share a transaction, kept as a heal) is
+    healed to ``replied``. A ``sending`` intent (the worker died between committing the intent and
+    recording the send) marks the inbound ``failed`` with a warning: the reply may already have
+    been delivered, so it is never sent again.
 
     Like ``_owner_of``, the claim UPDATE is not scoped by ``user_id``: the job carries only the
     message ID, so the owner comes from its RETURNING. Every other query is scoped.
@@ -254,14 +277,22 @@ async def _claim(
         if row is None:
             return None
         user_id, msg_type, body = row
-        already_sent = (
+        reply_status = (
             await session.execute(
-                select(Message.id).where(
+                select(Message.status).where(
                     Message.reply_to_message_id == inbound_id, Message.user_id == user_id
                 )
             )
-        ).first()
-        if already_sent is not None:
+        ).scalar_one_or_none()
+        if reply_status == MessageStatus.SENDING:
+            # A previous run died mid-send: the reply may have been delivered. Never resend.
+            await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
+            logger.warning(
+                "earlier send attempt did not finish; not resending",
+                extra={"message_id": str(inbound_id)},
+            )
+            return None
+        if reply_status is not None:
             await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
             return None
         wa_phone = (
@@ -278,16 +309,6 @@ async def _update_status(
         .where(Message.id == message_id, Message.user_id == user_id)
         .values(status=status)
     )
-
-
-async def _set_status(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: uuid.UUID,
-    message_id: uuid.UUID,
-    status: MessageStatus,
-) -> None:
-    async with sessions() as session, session.begin():
-        await _update_status(session, user_id, message_id, status)
 
 
 class WorkerSettings:

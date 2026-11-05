@@ -23,12 +23,18 @@ class Direction(StrEnum):
 
 
 class MessageStatus(StrEnum):
-    """received -> processing -> replied (or failed). Stored as these plain strings."""
+    """Stored as these plain strings.
+
+    Inbound: received -> processing -> replied (or failed).
+    Outbound reply: sending (intent, committed before the WhatsApp send) -> sent.
+    """
 
     RECEIVED = "received"
     PROCESSING = "processing"
     REPLIED = "replied"
     FAILED = "failed"
+    SENDING = "sending"
+    SENT = "sent"
 
 
 class _Common:
@@ -71,7 +77,16 @@ class GoogleCredential(_Common, Base):
 
 class Message(_Common, Base):
     __tablename__ = "messages"
-    __table_args__ = (Index("ix_messages_user_id_created_at", "user_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_messages_user_id_created_at", "user_id", "created_at"),
+        # At most one reply (or send intent) per inbound message (migration 0003).
+        Index(
+            "uq_messages_reply_to_message_id",
+            "reply_to_message_id",
+            unique=True,
+            postgresql_where=text("reply_to_message_id IS NOT NULL"),
+        ),
+    )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
