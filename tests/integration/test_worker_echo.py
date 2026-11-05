@@ -49,9 +49,11 @@ async def worker_ctx(redis_client: aioredis.Redis) -> AsyncIterator[dict[str, An
     await shutdown(ctx)
 
 
-async def _receive_text_message(client: httpx.AsyncClient, redis_client: aioredis.Redis) -> str:
-    """POST the signed text fixture; return the argument of the job the API enqueued."""
-    body = load_fixture("text_message.json")
+async def _receive_text_message(
+    client: httpx.AsyncClient, redis_client: aioredis.Redis, fixture: str = "text_message.json"
+) -> str:
+    """POST a signed fixture; return the argument of the job the API enqueued."""
+    body = load_fixture(fixture)
     response = await client.post("/webhook", content=body, headers=sign(body))
     assert response.status_code == 200
     arq = ArqRedis(connection_pool=redis_client.connection_pool)
@@ -288,3 +290,74 @@ async def test_two_quick_messages_are_echoed_in_the_order_sent_even_if_picked_up
         INBOUND_TEXT,
         "And what about next week?",
     ]
+
+
+# --- replies to non-text messages (#7) -------------------------------------------------------
+
+PDF_ACK = "Got your PDF. I can't read PDFs yet."
+UNSUPPORTED_REPLY = "I can handle text and PDFs"
+DOCUMENT_MEDIA_ID = "900000000000001"  # the media id in fixtures/document_message.json
+
+
+async def test_pdf_is_recorded_with_its_media_id_and_acknowledged_once(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_text_message(client, redis_client, "document_message.json")
+
+    await process_message(worker_ctx, message_id)
+
+    assert [json.loads(c.request.content)["text"]["body"] for c in send.calls] == [PDF_ACK]
+    [inbound] = _rows(db, "SELECT type, media_id, status FROM messages WHERE direction = 'in'")
+    assert (inbound.type, inbound.media_id, inbound.status) == (
+        "document",
+        DOCUMENT_MEDIA_ID,
+        "replied",
+    )
+    [outbound] = _rows(db, "SELECT body FROM messages WHERE direction = 'out'")
+    assert outbound.body == PDF_ACK
+
+
+async def test_unsupported_type_gets_the_capabilities_reply_once(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_text_message(client, redis_client, "unsupported_message.json")
+
+    await process_message(worker_ctx, message_id)
+
+    assert [json.loads(c.request.content)["text"]["body"] for c in send.calls] == [
+        UNSUPPORTED_REPLY
+    ]
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "replied"
+
+
+@pytest.mark.parametrize("fixture", ["document_message.json", "unsupported_message.json"])
+async def test_replaying_a_non_text_payload_produces_no_second_reply(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    fixture: str,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_text_message(client, redis_client, fixture)
+    await process_message(worker_ctx, message_id)
+
+    body = load_fixture(fixture)
+    replay = await client.post("/webhook", content=body, headers=sign(body))
+    await process_message(worker_ctx, message_id)
+
+    assert replay.status_code == 200
+    assert send.call_count == 1
+    assert len(_rows(db, "SELECT 1 FROM messages WHERE direction = 'out'")) == 1

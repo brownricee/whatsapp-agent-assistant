@@ -2,8 +2,9 @@
 
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
-For now the job echoes a text message back. The job argument is only the internal message ID;
-everything else is reloaded from Postgres. Idempotency comes from ``messages.status``
+For now the job echoes a text message back, acknowledges a PDF, and answers other types with
+what it can handle. The job argument is only the internal message ID; everything else is
+reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
 ``reply_to_message_id``, so a retry never double-replies.
 
@@ -30,6 +31,9 @@ from app.db.models import Direction, Message, MessageStatus, User
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 
 logger = logging.getLogger(__name__)
+
+PDF_ACK = "Got your PDF. I can't read PDFs yet."
+UNSUPPORTED_REPLY = "I can handle text and PDFs"
 
 LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
@@ -139,14 +143,8 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     if claimed is None:
         logger.info("message already replied; nothing to do", extra={"message_id": message_id})
         return
-    user_id, body = claimed.user_id, claimed.body
-
-    if claimed.type != "text" or body is None:
-        # Documents and unsupported types are handled by later tickets.
-        logger.info(
-            "message type not handled yet", extra={"message_id": message_id, "type": claimed.type}
-        )
-        return
+    user_id = claimed.user_id
+    body = _reply_text(claimed)
 
     try:
         wa_message_id = await whatsapp.send_text(claimed.wa_phone, body)
@@ -177,6 +175,15 @@ class _Claimed:
     wa_phone: str
     type: str
     body: str | None
+
+
+def _reply_text(claimed: _Claimed) -> str:
+    """Text messages are echoed; PDFs are acknowledged; anything else gets the capabilities line."""
+    if claimed.type == "text" and claimed.body is not None:
+        return claimed.body
+    if claimed.type == "document":
+        return PDF_ACK
+    return UNSUPPORTED_REPLY
 
 
 async def _claim(
