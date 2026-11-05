@@ -15,6 +15,7 @@ import pytest
 import redis.asyncio as aioredis
 import respx
 from arq.connections import ArqRedis
+from arq.worker import Retry
 from sqlalchemy import Engine, text
 
 from app.worker import WorkerSettings, process_message, shutdown, startup
@@ -40,9 +41,10 @@ def graph() -> Any:
 
 
 @pytest.fixture
-async def worker_ctx() -> AsyncIterator[dict[str, Any]]:
+async def worker_ctx(redis_client: aioredis.Redis) -> AsyncIterator[dict[str, Any]]:
     ctx: dict[str, Any] = {}
     await startup(ctx)
+    ctx["redis"] = ArqRedis(connection_pool=redis_client.connection_pool)  # arq provides this
     yield ctx
     await shutdown(ctx)
 
@@ -170,3 +172,114 @@ async def test_logs_contain_neither_the_message_body_nor_the_access_token(
     logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     assert INBOUND_TEXT not in logged
     assert "test-access-token" not in logged
+
+
+# --- per-user lock and ordering (#6) ---------------------------------------------------------
+
+
+def _lock_key(db: Engine) -> str:
+    [user] = _rows(db, "SELECT id FROM users")
+    return f"lock:user:{user.id}"
+
+
+async def _receive_second_text(client: httpx.AsyncClient, db: Engine, body_text: str) -> str:
+    """POST a second signed text from the owner; return its internal message id."""
+    payload = json.loads(load_fixture("text_message.json"))
+    message = payload["entry"][0]["changes"][0]["value"]["messages"][0]
+    message["id"] = "wamid.SECOND"
+    message["text"]["body"] = body_text
+    body = json.dumps(payload).encode()
+    response = await client.post("/webhook", content=body, headers=sign(body))
+    assert response.status_code == 200
+    [row] = _rows(db, "SELECT id FROM messages WHERE wa_message_id = 'wamid.SECOND'")
+    return str(row.id)
+
+
+async def test_job_that_finds_the_lock_held_is_retried_later_and_does_not_send(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_text_message(client, redis_client)
+    await redis_client.set(_lock_key(db), "someone-else", ex=120)
+
+    with pytest.raises(Retry) as retry:
+        await process_message(worker_ctx, message_id)
+
+    assert retry.value.defer_score is not None and retry.value.defer_score > 0
+    assert send.call_count == 0
+    assert await redis_client.get(_lock_key(db)) == b"someone-else"  # not ours to release
+    assert _rows(db, "SELECT status FROM messages")[0].status == "received"
+
+
+async def test_lock_is_released_after_success(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    message_id = await _receive_text_message(client, redis_client)
+
+    await process_message(worker_ctx, message_id)
+
+    assert await redis_client.exists(_lock_key(db)) == 0
+
+
+async def test_lock_is_released_after_failure(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    graph.post(SEND_URL).mock(return_value=httpx.Response(500, json={"error": {"code": 1}}))
+    message_id = await _receive_text_message(client, redis_client)
+
+    await process_message(worker_ctx, message_id)
+
+    assert await redis_client.exists(_lock_key(db)) == 0
+
+
+async def test_lock_is_released_when_the_job_crashes(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    graph.post(SEND_URL).mock(side_effect=httpx.ConnectError("boom"))
+    message_id = await _receive_text_message(client, redis_client)
+
+    with pytest.raises(httpx.ConnectError):
+        await process_message(worker_ctx, message_id)
+
+    assert await redis_client.exists(_lock_key(db)) == 0
+
+
+async def test_two_quick_messages_are_echoed_in_the_order_sent_even_if_picked_up_swapped(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+) -> None:
+    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    first = await _receive_text_message(client, redis_client)
+    second = await _receive_second_text(client, db, "And what about next week?")
+
+    # The worker picks the later message up first: it must wait for the earlier one.
+    with pytest.raises(Retry):
+        await process_message(worker_ctx, second)
+    assert send.call_count == 0
+    await process_message(worker_ctx, first)
+    await process_message(worker_ctx, second)
+
+    assert [json.loads(c.request.content)["text"]["body"] for c in send.calls] == [
+        INBOUND_TEXT,
+        "And what about next week?",
+    ]
