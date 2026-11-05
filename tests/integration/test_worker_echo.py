@@ -49,7 +49,7 @@ async def worker_ctx(redis_client: aioredis.Redis) -> AsyncIterator[dict[str, An
     await shutdown(ctx)
 
 
-async def _receive_text_message(
+async def _receive_message(
     client: httpx.AsyncClient, redis_client: aioredis.Redis, fixture: str = "text_message.json"
 ) -> str:
     """POST a signed fixture; return the argument of the job the API enqueued."""
@@ -78,7 +78,7 @@ async def test_owner_text_is_echoed_with_exactly_one_send(
     graph: Any,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
 
     await process_message(worker_ctx, message_id)
 
@@ -101,7 +101,7 @@ async def test_inbound_ends_replied_and_the_outbound_row_references_it(
     graph: Any,
 ) -> None:
     graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
     assert _rows(db, "SELECT status FROM messages")[0].status == "received"
 
     await process_message(worker_ctx, message_id)
@@ -130,7 +130,7 @@ async def test_send_failure_marks_the_message_failed_and_stores_no_reply(
     graph: Any,
 ) -> None:
     graph.post(SEND_URL).mock(return_value=httpx.Response(500, json={"error": {"code": 1}}))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
 
     await process_message(worker_ctx, message_id)
 
@@ -148,7 +148,7 @@ async def test_rerunning_the_job_for_a_replied_message_sends_nothing(
     graph: Any,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
     await process_message(worker_ctx, message_id)
 
     await process_message(worker_ctx, message_id)
@@ -166,7 +166,7 @@ async def test_logs_contain_neither_the_message_body_nor_the_access_token(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
     caplog.set_level(logging.DEBUG)
 
     await process_message(worker_ctx, message_id)
@@ -205,7 +205,7 @@ async def test_job_that_finds_the_lock_held_is_retried_later_and_does_not_send(
     graph: Any,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
     await redis_client.set(_lock_key(db), "someone-else", ex=120)
 
     with pytest.raises(Retry) as retry:
@@ -225,7 +225,7 @@ async def test_lock_is_released_after_success(
     graph: Any,
 ) -> None:
     graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
 
     await process_message(worker_ctx, message_id)
 
@@ -240,7 +240,7 @@ async def test_lock_is_released_after_failure(
     graph: Any,
 ) -> None:
     graph.post(SEND_URL).mock(return_value=httpx.Response(500, json={"error": {"code": 1}}))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
 
     await process_message(worker_ctx, message_id)
 
@@ -255,7 +255,7 @@ async def test_lock_is_released_when_the_job_crashes(
     graph: Any,
 ) -> None:
     graph.post(SEND_URL).mock(side_effect=RuntimeError("boom"))
-    message_id = await _receive_text_message(client, redis_client)
+    message_id = await _receive_message(client, redis_client)
 
     with pytest.raises(RuntimeError):
         await process_message(worker_ctx, message_id)
@@ -276,7 +276,7 @@ async def test_two_quick_messages_are_echoed_in_the_order_sent_even_if_picked_up
             httpx.Response(200, json={**SEND_OK, "messages": [{"id": "wamid.OUTBOUND2"}]}),
         ]
     )
-    first = await _receive_text_message(client, redis_client)
+    first = await _receive_message(client, redis_client)
     second = await _receive_second_text(client, db, "And what about next week?")
 
     # The worker picks the later message up first: it must wait for the earlier one.
@@ -307,7 +307,7 @@ async def test_pdf_is_recorded_with_its_media_id_and_acknowledged_once(
     graph: Any,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client, "document_message.json")
+    message_id = await _receive_message(client, redis_client, "document_message.json")
 
     await process_message(worker_ctx, message_id)
 
@@ -330,7 +330,7 @@ async def test_unsupported_type_gets_the_capabilities_reply_once(
     graph: Any,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client, "unsupported_message.json")
+    message_id = await _receive_message(client, redis_client, "unsupported_message.json")
 
     await process_message(worker_ctx, message_id)
 
@@ -351,7 +351,7 @@ async def test_replaying_a_non_text_payload_produces_no_second_reply(
     fixture: str,
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
-    message_id = await _receive_text_message(client, redis_client, fixture)
+    message_id = await _receive_message(client, redis_client, fixture)
     await process_message(worker_ctx, message_id)
 
     body = load_fixture(fixture)
