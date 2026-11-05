@@ -13,8 +13,11 @@ is reloaded from Postgres. Idempotency comes from ``messages.status``
 Messages from one user are processed one at a time and in the order received: the job takes a
 per-user Redis lock (``LOCK_TTL_SECONDS`` expiry); when the lock is held, or an earlier message
 from the same user is still waiting, the job is re-enqueued with a short delay instead of running.
+While a job holds the lock, a background task renews its expiry every ``LOCK_TTL_SECONDS / 3``
+(only while this job still owns it), so a slow job keeps the lock; renewal stops when the job ends.
 """
 
+import asyncio
 import logging
 import os
 import uuid
@@ -24,6 +27,7 @@ from typing import Any
 import httpx
 from arq.connections import ArqRedis, RedisSettings
 from arq.worker import Retry
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -52,6 +56,12 @@ MAX_TRIES = 60
 # Delete the lock only if we still own it (it may have expired and been taken by another job).
 _RELEASE_LOCK = """
 if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end
+return 0
+"""
+
+# Extend the lock's expiry (ARGV[2], in ms) only if we still own it.
+_RENEW_LOCK = """
+if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) end
 return 0
 """
 
@@ -90,13 +100,39 @@ async def process_message(ctx: dict[str, Any], message_id: str) -> None:
     if not await redis.set(lock_key, token, nx=True, ex=LOCK_TTL_SECONDS):
         logger.info("user is being processed; retrying later", extra={"message_id": message_id})
         raise Retry(defer=RETRY_DELAY_SECONDS)
+    renewer = asyncio.create_task(_renew_lock(redis, lock_key, token))
     try:
         if await _has_earlier_waiting(sessions, owner_id, inbound_id):
             logger.info("earlier message pending; retrying later", extra={"message_id": message_id})
             raise Retry(defer=RETRY_DELAY_SECONDS)
         await _process(ctx, inbound_id)
     finally:
+        renewer.cancel()
+        await asyncio.wait([renewer])  # let it stop; does not raise the task's cancellation
         await redis.eval(_RELEASE_LOCK, 1, lock_key, token)  # type: ignore[misc]
+
+
+async def _renew_lock(redis: ArqRedis, lock_key: str, token: str) -> None:
+    """Every ``LOCK_TTL_SECONDS / 3``, reset the lock's expiry if this job still owns it.
+
+    A lost lock (it expired and another job took it) is logged and renewal stops; the job carries
+    on, as it did before renewal existed. A Redis error is logged and the next renewal is tried.
+    """
+    while True:
+        await asyncio.sleep(LOCK_TTL_SECONDS / 3)
+        try:
+            renewed = await redis.eval(  # type: ignore[misc]
+                _RENEW_LOCK, 1, lock_key, token, str(int(LOCK_TTL_SECONDS * 1000))
+            )
+        except RedisError as exc:
+            logger.warning(
+                "per-user lock renewal failed",
+                extra={"lock_key": lock_key, "error": type(exc).__name__},
+            )
+            continue
+        if not renewed:
+            logger.warning("per-user lock lost while processing", extra={"lock_key": lock_key})
+            return
 
 
 async def _owner_of(
