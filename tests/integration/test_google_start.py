@@ -32,6 +32,8 @@ async def test_valid_token_redirects_to_google_consent(client: httpx.AsyncClient
     assert query["redirect_uri"] == ["https://example.test/auth/google/callback"]
     assert query["response_type"] == ["code"]
     assert query["access_type"] == ["offline"]
+    # Consent every time, so Google always returns a refresh token (also on re-linking).
+    assert query["prompt"] == ["consent"]
     assert set(query["scope"][0].split(" ")) == {
         "https://www.googleapis.com/auth/calendar.events",
         "https://www.googleapis.com/auth/calendar.readonly",

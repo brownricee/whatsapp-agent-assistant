@@ -21,6 +21,15 @@ OWNER = "15555550100"  # OWNER_WA_PHONE in tests/conftest.py
 FIRST_TEXT = "What is due this week?"  # the body of fixtures/text_message.json
 SECOND_TEXT = "And what about next week?"
 
+# Google's token endpoint and a successful answer from it (the OAuth callback's code exchange).
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_ACCESS_TOKEN = "ya29.access-token-from-google"
+GOOGLE_REFRESH_TOKEN = "1//refresh-token-from-google"
+GOOGLE_SCOPES_GRANTED = (
+    "https://www.googleapis.com/auth/calendar.events "
+    "https://www.googleapis.com/auth/calendar.readonly"
+)
+
 Run = Callable[[], Coroutine[Any, Any, Worker]]  # the run_worker fixture in tests/integration
 
 
@@ -79,3 +88,16 @@ async def receive_text(
 def sent_bodies(send: Any) -> list[str]:
     """The text bodies a respx route was called with, in order."""
     return [json.loads(c.request.content)["text"]["body"] for c in send.calls]
+
+
+def google_granted(**overrides: Any) -> httpx.Response:
+    """Google's answer to a successful code exchange; an override of None drops that field."""
+    body = {
+        "access_token": GOOGLE_ACCESS_TOKEN,
+        "refresh_token": GOOGLE_REFRESH_TOKEN,
+        "expires_in": 3599,
+        "scope": GOOGLE_SCOPES_GRANTED,
+        "token_type": "Bearer",
+        **overrides,
+    }
+    return httpx.Response(200, json={k: v for k, v in body.items() if v is not None})

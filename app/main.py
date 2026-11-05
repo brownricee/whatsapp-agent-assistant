@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -23,16 +24,19 @@ def create_app() -> FastAPI:
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
     )
     queue = create_queue(settings.redis_url)
+    http = httpx.AsyncClient(timeout=10.0)  # outbound calls, e.g. Google's token endpoint
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
+        await http.aclose()
         await queue.aclose()
         await engine.dispose()
 
     app = FastAPI(title="Course Assistant", lifespan=lifespan)
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
     app.state.queue = queue
+    app.state.http = http
     app.include_router(auth.router)
     app.include_router(health.router)
     app.include_router(webhook.router)

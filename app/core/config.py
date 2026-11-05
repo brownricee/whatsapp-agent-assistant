@@ -3,6 +3,8 @@ from functools import lru_cache
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.token_cipher import TokenCipher
+
 
 class Settings(BaseSettings):
     """All configuration, read from environment variables.
@@ -12,7 +14,8 @@ class Settings(BaseSettings):
     """
 
     # The process reads the real environment only. docker-compose injects ``.env`` itself.
-    model_config = SettingsConfigDict(extra="ignore")
+    # Validation errors name the variable but never echo its value: most of them are secrets.
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     # Infrastructure
     database_url: str
@@ -64,6 +67,13 @@ class Settings(BaseSettings):
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         if not raw.strip():
             raise ValueError("must not be blank")
+        return value
+
+    @field_validator("token_encryption_key")
+    @classmethod
+    def _must_be_a_fernet_key(cls, value: SecretStr) -> SecretStr:
+        """Fail at startup, not at the first OAuth callback, when the key is unusable."""
+        TokenCipher(value)  # raises ValueError, which never carries the key
         return value
 
 
