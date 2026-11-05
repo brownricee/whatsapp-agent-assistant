@@ -23,6 +23,15 @@ per-user Redis lock (``LOCK_TTL_SECONDS`` expiry); when the lock is held, or an 
 from the same user is still waiting, the job is re-enqueued with a short delay instead of running.
 While a job holds the lock, a background task renews its expiry every ``LOCK_TTL_SECONDS / 3``
 (only while this job still owns it), so a slow job keeps the lock; renewal stops when the job ends.
+"Order received" is (``created_at``, ``id``), so two messages saved at the same instant still have
+an order.
+
+A cron job, ``sweep_stranded`` (every 30 s), recovers messages that have no live job: inbound
+messages ``received`` for longer than ``RECEIVED_STALE_SECONDS`` (the enqueue failed, or arq
+dropped the job after ``MAX_TRIES`` waits) and ``processing`` ones untouched for longer than
+``PROCESSING_STALE_SECONDS`` (the worker died). It re-enqueues them under the usual job id, so
+arq refuses a duplicate of a job that is still queued or running. ``failed`` messages are left
+alone; a re-enqueued message with a ``sending`` intent is caught by the claim and never resent.
 """
 
 import asyncio
@@ -30,13 +39,15 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
 from arq.connections import ArqRedis, RedisSettings
+from arq.cron import cron
 from arq.worker import Retry
 from redis.exceptions import RedisError
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -44,6 +55,7 @@ from app.core.link_token import sign_token
 from app.core.logging import configure_logging
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
+from app.queue import enqueue_process_message
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +70,15 @@ LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
 # Each wait for the lock or an earlier message is one arq try, so this bounds the wait to roughly
 # MAX_TRIES * RETRY_DELAY_SECONDS (arq's default of 5 would give up after ~10 s). Past that the
-# job is dropped and the message stays ``received``.
+# job is dropped, the message stays ``received``, and ``sweep_stranded`` enqueues it again.
 MAX_TRIES = 60
+
+# The sweep re-enqueues an inbound message ``received`` for longer than this, or ``processing``
+# and untouched (``updated_at``) for longer than that. A message whose job is still queued or
+# running is safe either way: arq refuses the duplicate job id.
+RECEIVED_STALE_SECONDS = 60
+PROCESSING_STALE_SECONDS = LOCK_TTL_SECONDS
+SWEEP_BATCH = 100
 
 # Delete the lock only if we still own it (it may have expired and been taken by another job).
 _RELEASE_LOCK = """
@@ -164,25 +183,70 @@ async def _owner_of(
 async def _has_earlier_waiting(
     sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID, inbound_id: uuid.UUID
 ) -> bool:
-    """True when this user has an older inbound message still ``received`` (not yet picked up)."""
-    this_created_at = (
-        select(Message.created_at)
+    """True when this user has an older inbound message still ``received`` (not yet picked up).
+
+    Older means earlier by (``created_at``, ``id``): the id breaks a tie on ``created_at``.
+    """
+    this = (
+        select(Message.created_at, Message.id)
         .where(Message.id == inbound_id, Message.user_id == user_id)
-        .scalar_subquery()
+        .subquery()
     )
     async with sessions() as session:
         return (
             await session.execute(
                 select(Message.id)
+                .join(
+                    this,
+                    tuple_(Message.created_at, Message.id) < tuple_(this.c.created_at, this.c.id),
+                )
                 .where(
                     Message.user_id == user_id,
                     Message.direction == Direction.IN,
                     Message.status == MessageStatus.RECEIVED,
-                    Message.created_at < this_created_at,
                 )
                 .limit(1)
             )
         ).first() is not None
+
+
+async def sweep_stranded(ctx: dict[str, Any]) -> None:
+    """Re-enqueue inbound messages that look stranded (no live job); a cron job, every 30 s.
+
+    Stranded: ``received`` for over ``RECEIVED_STALE_SECONDS``, or ``processing`` untouched for
+    over ``PROCESSING_STALE_SECONDS``. ``failed`` is never swept. The deterministic job id makes
+    arq refuse a duplicate of a live job, so a message that is merely waiting is not doubled.
+    Oldest first, at most ``SWEEP_BATCH`` per run. Like ``_owner_of``, this query is not scoped
+    by ``user_id``: it is a maintenance scan across users, and it reads only message ids.
+    """
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    redis: ArqRedis = ctx["redis"]
+    received_before = func.now() - timedelta(seconds=RECEIVED_STALE_SECONDS)
+    processing_before = func.now() - timedelta(seconds=PROCESSING_STALE_SECONDS)
+    stranded = (
+        select(Message.id)
+        .where(
+            Message.direction == Direction.IN,
+            or_(
+                and_(
+                    Message.status == MessageStatus.RECEIVED,
+                    Message.created_at < received_before,
+                ),
+                and_(
+                    Message.status == MessageStatus.PROCESSING,
+                    Message.updated_at < processing_before,
+                ),
+            ),
+        )
+        .order_by(Message.created_at, Message.id)
+        .limit(SWEEP_BATCH)
+    )
+    async with sessions() as session:
+        ids = (await session.execute(stranded)).scalars().all()
+    for inbound_id in ids:
+        await enqueue_process_message(redis, inbound_id)
+    if ids:
+        logger.info("swept stranded messages", extra={"count": len(ids)})
 
 
 async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
@@ -349,7 +413,11 @@ async def _update_status(
 
 class WorkerSettings:
     functions = [process_message]
+    cron_jobs = [cron(sweep_stranded, second={0, 30})]
     max_tries = MAX_TRIES
+    # No job results are kept: nothing reads them, and a kept result would make arq refuse the
+    # sweep's re-enqueue under the same job id for as long as it is kept.
+    keep_result = 0
     on_startup = startup
     on_shutdown = shutdown
     # Read straight from the environment at import: arq needs this before ``startup`` runs.
