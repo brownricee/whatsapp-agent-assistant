@@ -1,12 +1,27 @@
 import hashlib
 import hmac
+import json
 import os
+import uuid
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
+from arq.worker import Worker
+from sqlalchemy import Engine, text
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TEST_APP_SECRET = "test-app-secret"  # matches WHATSAPP_APP_SECRET in tests/conftest.py
+
+# The Graph send endpoint for WHATSAPP_PHONE_NUMBER_ID in tests/conftest.py.
+SEND_URL = "https://graph.facebook.com/v21.0/1234567890/messages"
+OWNER = "15555550100"  # OWNER_WA_PHONE in tests/conftest.py
+FIRST_TEXT = "What is due this week?"  # the body of fixtures/text_message.json
+SECOND_TEXT = "And what about next week?"
+
+Run = Callable[[], Coroutine[Any, Any, Worker]]  # the run_worker fixture in tests/integration
 
 
 def load_fixture(name: str) -> bytes:
@@ -29,3 +44,38 @@ def require_or_skip(reason: str) -> None:
     if is_ci():
         pytest.fail(reason)
     pytest.skip(reason)
+
+
+def send_ok(wamid: str) -> httpx.Response:
+    """Graph's answer to a successful send of a message that got ``wamid``."""
+    return httpx.Response(
+        200,
+        json={
+            "messaging_product": "whatsapp",
+            "contacts": [{"input": OWNER, "wa_id": OWNER}],
+            "messages": [{"id": wamid}],
+        },
+    )
+
+
+async def receive_text(
+    client: httpx.AsyncClient, db: Engine, wamid: str, body_text: str
+) -> uuid.UUID:
+    """POST a signed text from the owner (the API enqueues its job); the inbound message id."""
+    payload = json.loads(load_fixture("text_message.json"))
+    message = payload["entry"][0]["changes"][0]["value"]["messages"][0]
+    message["id"] = wamid
+    message["text"]["body"] = body_text
+    body = json.dumps(payload).encode()
+    response = await client.post("/webhook", content=body, headers=sign(body))
+    assert response.status_code == 200
+    with db.connect() as conn:
+        inbound_id: uuid.UUID = conn.execute(
+            text("SELECT id FROM messages WHERE wa_message_id = :w"), {"w": wamid}
+        ).scalar_one()
+    return inbound_id
+
+
+def sent_bodies(send: Any) -> list[str]:
+    """The text bodies a respx route was called with, in order."""
+    return [json.loads(c.request.content)["text"]["body"] for c in send.calls]

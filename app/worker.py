@@ -5,26 +5,55 @@ Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 The job echoes a text message back, acknowledges a PDF (parsing comes later), and answers other
 types with what it can handle. While the user has no Google credentials, a reply also carries a
 signed link to connect Google Calendar, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis
-key, released if the send fails). The job argument is only the internal message ID; everything else
-is reloaded from Postgres. Idempotency comes from ``messages.status``
+key, released if the send definitely failed). The job argument is only the internal message ID;
+everything else is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
-``reply_to_message_id``, so a retry never double-replies.
+``reply_to_message_id``.
+
+Replies are at-most-once. Before the WhatsApp send the job commits the outbound row as a send
+intent (status ``sending``); after the send, the row gets the returned ``wa_message_id`` and
+status ``sent`` in the same transaction that marks the inbound ``replied``. A definite
+non-delivery (Graph answered with an error status) deletes the intent and marks the inbound
+``failed``. A send that may have been delivered (a timeout or transport error, or a 2xx without a
+message ID) keeps the intent ``sending``, marks the inbound ``failed`` and logs a warning. A retry
+that finds a ``sent`` reply heals the inbound to ``replied``; one that finds a ``sending`` intent
+(the reply may or may not have been delivered) never sends again: it marks the inbound
+``failed`` and logs a warning. If the intent insert hits the one-reply index (another job holding
+a lost lock got there first), the job backs off and leaves the message to that job. A crash can
+lose a reply but never duplicate it.
 
 Messages from one user are processed one at a time and in the order received: the job takes a
-per-user Redis lock (``LOCK_TTL_SECONDS`` expiry); when the lock is held, or an earlier message
-from the same user is still waiting, the job is re-enqueued with a short delay instead of running.
+per-user Redis lock (``app/user_lock.py``, ``LOCK_TTL_SECONDS`` expiry); when the lock is held, or
+an earlier message from the same user is still waiting, the job is re-enqueued with a short delay
+instead of running.
+While a job holds the lock, a background task renews its expiry every ``LOCK_TTL_SECONDS / 3``
+(only while this job still owns it), so a slow job keeps the lock; renewal stops when the job ends.
+"Order received" is (``created_at``, ``id``), so two messages saved at the same instant still have
+an order.
+
+A cron job, ``sweep_stranded`` (every 30 s), recovers messages that have no live job: inbound
+messages ``received`` for longer than ``RECEIVED_STALE_SECONDS`` (the enqueue failed, or arq
+dropped the job after ``MAX_TRIES`` waits) and ``processing`` ones untouched for longer than
+``PROCESSING_STALE_SECONDS`` (the worker died). It re-enqueues them under the usual job id, so
+arq refuses a duplicate of a job that is still queued or running. ``failed`` messages are left
+alone; a re-enqueued message with a ``sending`` intent is caught by the claim and never resent.
 """
 
+import asyncio
 import logging
 import os
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import httpx
 from arq.connections import ArqRedis, RedisSettings
+from arq.cron import cron
 from arq.worker import Retry
-from sqlalchemy import select, update
+from redis.exceptions import RedisError
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
@@ -32,6 +61,8 @@ from app.core.link_token import sign_token
 from app.core.logging import configure_logging
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
+from app.queue import enqueue_process_message
+from app.user_lock import UserLock
 
 logger = logging.getLogger(__name__)
 
@@ -46,14 +77,18 @@ LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
 # Each wait for the lock or an earlier message is one arq try, so this bounds the wait to roughly
 # MAX_TRIES * RETRY_DELAY_SECONDS (arq's default of 5 would give up after ~10 s). Past that the
-# job is dropped and the message stays ``received``.
+# job is dropped, the message stays ``received``, and ``sweep_stranded`` enqueues it again.
 MAX_TRIES = 60
 
-# Delete the lock only if we still own it (it may have expired and been taken by another job).
-_RELEASE_LOCK = """
-if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end
-return 0
-"""
+# The sweep re-enqueues an inbound message ``received`` for longer than this, or ``processing``
+# and untouched (``updated_at``) for longer than that. A message whose job is still queued or
+# running is safe either way: arq refuses the duplicate job id.
+RECEIVED_STALE_SECONDS = 60
+PROCESSING_STALE_SECONDS = LOCK_TTL_SECONDS
+SWEEP_BATCH = 100
+
+# The partial unique index from migration 0003: at most one outbound row per inbound message.
+ONE_REPLY_INDEX = "uq_messages_reply_to_message_id"
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -86,17 +121,41 @@ async def process_message(ctx: dict[str, Any], message_id: str) -> None:
         logger.info("message unknown; nothing to do", extra={"message_id": message_id})
         return
 
-    lock_key, token = f"lock:user:{owner_id}", uuid.uuid4().hex
-    if not await redis.set(lock_key, token, nx=True, ex=LOCK_TTL_SECONDS):
+    lock = UserLock(redis, owner_id, ttl_seconds=LOCK_TTL_SECONDS)
+    if not await lock.acquire():
         logger.info("user is being processed; retrying later", extra={"message_id": message_id})
         raise Retry(defer=RETRY_DELAY_SECONDS)
+    renewer = asyncio.create_task(_keep_renewed(lock))
     try:
         if await _has_earlier_waiting(sessions, owner_id, inbound_id):
             logger.info("earlier message pending; retrying later", extra={"message_id": message_id})
             raise Retry(defer=RETRY_DELAY_SECONDS)
         await _process(ctx, inbound_id)
     finally:
-        await redis.eval(_RELEASE_LOCK, 1, lock_key, token)  # type: ignore[misc]
+        renewer.cancel()
+        await asyncio.wait([renewer])  # let it stop; does not raise the task's cancellation
+        await lock.release()
+
+
+async def _keep_renewed(lock: UserLock) -> None:
+    """Every ``LOCK_TTL_SECONDS / 3``, reset the lock's expiry if this job still owns it.
+
+    A lost lock (it expired and another job took it) is logged and renewal stops; the job carries
+    on, as it did before renewal existed. A Redis error is logged and the next renewal is tried.
+    """
+    while True:
+        await asyncio.sleep(LOCK_TTL_SECONDS / 3)
+        try:
+            renewed = await lock.renew()
+        except RedisError as exc:
+            logger.warning(
+                "per-user lock renewal failed",
+                extra={"lock_key": lock.key, "error": type(exc).__name__},
+            )
+            continue
+        if not renewed:
+            logger.warning("per-user lock lost while processing", extra={"lock_key": lock.key})
+            return
 
 
 async def _owner_of(
@@ -104,8 +163,8 @@ async def _owner_of(
 ) -> uuid.UUID | None:
     """The user an inbound message belongs to; the job carries only the message ID.
 
-    Like the claim UPDATE, this is deliberately not scoped by ``user_id``: it is how the owner
-    is learned. Every query after it is scoped.
+    Like the claim UPDATE (and ``sweep_stranded``'s scan), this is deliberately not scoped by
+    ``user_id``: it is how the owner is learned. Every query in the job after it is scoped.
     """
     async with sessions() as session:
         return (
@@ -120,25 +179,70 @@ async def _owner_of(
 async def _has_earlier_waiting(
     sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID, inbound_id: uuid.UUID
 ) -> bool:
-    """True when this user has an older inbound message still ``received`` (not yet picked up)."""
-    this_created_at = (
-        select(Message.created_at)
+    """True when this user has an older inbound message still ``received`` (not yet picked up).
+
+    Older means earlier by (``created_at``, ``id``): the id breaks a tie on ``created_at``.
+    """
+    this = (
+        select(Message.created_at, Message.id)
         .where(Message.id == inbound_id, Message.user_id == user_id)
-        .scalar_subquery()
+        .subquery()
     )
     async with sessions() as session:
         return (
             await session.execute(
                 select(Message.id)
+                .join(
+                    this,
+                    tuple_(Message.created_at, Message.id) < tuple_(this.c.created_at, this.c.id),
+                )
                 .where(
                     Message.user_id == user_id,
                     Message.direction == Direction.IN,
                     Message.status == MessageStatus.RECEIVED,
-                    Message.created_at < this_created_at,
                 )
                 .limit(1)
             )
         ).first() is not None
+
+
+async def sweep_stranded(ctx: dict[str, Any]) -> None:
+    """Re-enqueue inbound messages that look stranded (no live job); a cron job, every 30 s.
+
+    Stranded: ``received`` for over ``RECEIVED_STALE_SECONDS``, or ``processing`` untouched for
+    over ``PROCESSING_STALE_SECONDS``. ``failed`` is never swept. The deterministic job id makes
+    arq refuse a duplicate of a live job, so a message that is merely waiting is not doubled.
+    Oldest first, at most ``SWEEP_BATCH`` per run. Like ``_owner_of``, this query is not scoped
+    by ``user_id``: it is a maintenance scan across users, and it reads only message ids.
+    """
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    redis: ArqRedis = ctx["redis"]
+    received_before = func.now() - timedelta(seconds=RECEIVED_STALE_SECONDS)
+    processing_before = func.now() - timedelta(seconds=PROCESSING_STALE_SECONDS)
+    stranded = (
+        select(Message.id)
+        .where(
+            Message.direction == Direction.IN,
+            or_(
+                and_(
+                    Message.status == MessageStatus.RECEIVED,
+                    Message.created_at < received_before,
+                ),
+                and_(
+                    Message.status == MessageStatus.PROCESSING,
+                    Message.updated_at < processing_before,
+                ),
+            ),
+        )
+        .order_by(Message.created_at, Message.id)
+        .limit(SWEEP_BATCH)
+    )
+    async with sessions() as session:
+        ids = (await session.execute(stranded)).scalars().all()
+    for inbound_id in ids:
+        await enqueue_process_message(redis, inbound_id)
+    if ids:
+        logger.info("swept stranded messages", extra={"count": len(ids)})
 
 
 async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
@@ -154,31 +258,87 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     body = _reply_text(claimed)
     redis: ArqRedis = ctx["redis"]
     prompt_key = f"link_prompt:user:{user_id}"
-    if await _should_prompt_link(sessions, redis, user_id, prompt_key):
+    prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
+    if prompted:
         body = f"{body}\n\n{_link_prompt(user_id)}"
+
+    # The send intent: committed before the send, so a retry after a crash can see it.
+    intent_id = await _insert_intent(sessions, user_id, inbound_id, body)
+    if intent_id is None:
+        # Another job (the per-user lock was lost) already holds this message's one reply slot.
+        # It owns the reply and the inbound status; this job sent nothing.
+        if prompted:
+            await redis.delete(prompt_key)
+        logger.warning(
+            "another job already holds this message's reply; not sending",
+            extra={"message_id": message_id},
+        )
+        return
 
     try:
         wa_message_id = await whatsapp.send_text(claimed.wa_phone, body)
     except WhatsAppSendError as exc:
-        await redis.delete(prompt_key)  # the user never saw the link; do not use up the window
-        await _set_status(sessions, user_id, inbound_id, MessageStatus.FAILED)
-        logger.error("reply send failed", extra={"message_id": message_id, "error": str(exc)})
+        if exc.may_have_delivered:
+            # Meta may have delivered it: keep the intent ``sending`` so it is never resent, and
+            # keep the link-prompt window (the user may have seen the link).
+            async with sessions() as session, session.begin():
+                await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
+            logger.warning(
+                "reply send outcome unknown; not resending",
+                extra={"message_id": message_id, "error_class": exc.error_class},
+            )
+            return
+        if prompted:
+            await redis.delete(prompt_key)  # the user never saw the link; do not use up the window
+        async with sessions() as session, session.begin():
+            # Graph refused it, so nothing was sent: drop the intent so a later retry can send.
+            await session.execute(
+                delete(Message).where(Message.id == intent_id, Message.user_id == user_id)
+            )
+            await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
+        logger.error(
+            "reply send failed", extra={"message_id": message_id, "status_code": exc.status_code}
+        )
         return
 
     async with sessions() as session, session.begin():
-        session.add(
-            Message(
-                user_id=user_id,
-                wa_message_id=wa_message_id,
-                direction=Direction.OUT,
-                type="text",
-                body=body,
-                status=MessageStatus.REPLIED,
-                reply_to_message_id=inbound_id,
-            )
+        await session.execute(
+            update(Message)
+            .where(Message.id == intent_id, Message.user_id == user_id)
+            .values(wa_message_id=wa_message_id, status=MessageStatus.SENT)
         )
         await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
     logger.info("reply sent", extra={"message_id": message_id})
+
+
+async def _insert_intent(
+    sessions: async_sessionmaker[AsyncSession],
+    user_id: uuid.UUID,
+    inbound_id: uuid.UUID,
+    body: str,
+) -> uuid.UUID | None:
+    """Commit the outbound send intent (``sending``); its id, or None if one already exists.
+
+    None means the one-reply index (``ONE_REPLY_INDEX``, migration 0003) refused the row: another
+    job committed its intent after this job's claim. Any other integrity error is raised.
+    """
+    try:
+        async with sessions() as session, session.begin():
+            intent = Message(
+                user_id=user_id,
+                direction=Direction.OUT,
+                type="text",
+                body=body,
+                status=MessageStatus.SENDING,
+                reply_to_message_id=inbound_id,
+            )
+            session.add(intent)
+    except IntegrityError as exc:
+        diag = getattr(exc.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) == ONE_REPLY_INDEX:
+            return None
+        raise
+    return intent.id
 
 
 async def _should_prompt_link(
@@ -231,12 +391,16 @@ async def _claim(
 ) -> _Claimed | None:
     """Atomically move an inbound message to ``processing``; None when there is nothing to do.
 
-    Nothing to do means: unknown id, not an inbound message, already ``replied``, or a reply row
-    already exists (a crash between sending and recording the status), which is healed to
-    ``replied`` without sending.
+    Nothing to do means: unknown id, not an inbound message, already ``replied``, or an outbound
+    row already references it. A ``sent`` reply (a crash after recording the reply but before the
+    status commit, which cannot happen today since both share a transaction, kept as a heal) is
+    healed to ``replied``. A ``sending`` intent (the worker died between committing the intent and
+    recording the send) marks the inbound ``failed`` with a warning: the reply may already have
+    been delivered, so it is never sent again.
 
-    Like ``_owner_of``, the claim UPDATE is not scoped by ``user_id``: the job carries only the
-    message ID, so the owner comes from its RETURNING. Every other query is scoped.
+    The claim UPDATE is not scoped by ``user_id``: the job carries only the message ID, so the
+    owner comes from its RETURNING. The unscoped queries are exactly this UPDATE, ``_owner_of``
+    and ``sweep_stranded``'s scan; every query in a job after the owner is known is scoped.
     """
     async with sessions() as session, session.begin():
         row = (
@@ -254,14 +418,22 @@ async def _claim(
         if row is None:
             return None
         user_id, msg_type, body = row
-        already_sent = (
+        reply_status = (
             await session.execute(
-                select(Message.id).where(
+                select(Message.status).where(
                     Message.reply_to_message_id == inbound_id, Message.user_id == user_id
                 )
             )
-        ).first()
-        if already_sent is not None:
+        ).scalar_one_or_none()
+        if reply_status == MessageStatus.SENDING:
+            # A previous run died mid-send: the reply may have been delivered. Never resend.
+            await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
+            logger.warning(
+                "earlier send attempt did not finish; not resending",
+                extra={"message_id": str(inbound_id)},
+            )
+            return None
+        if reply_status is not None:
             await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
             return None
         wa_phone = (
@@ -280,19 +452,13 @@ async def _update_status(
     )
 
 
-async def _set_status(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: uuid.UUID,
-    message_id: uuid.UUID,
-    status: MessageStatus,
-) -> None:
-    async with sessions() as session, session.begin():
-        await _update_status(session, user_id, message_id, status)
-
-
 class WorkerSettings:
     functions = [process_message]
+    cron_jobs = [cron(sweep_stranded, second={0, 30})]
     max_tries = MAX_TRIES
+    # No job results are kept: nothing reads them, and a kept result would make arq refuse the
+    # sweep's re-enqueue under the same job id for as long as it is kept.
+    keep_result = 0
     on_startup = startup
     on_shutdown = shutdown
     # Read straight from the environment at import: arq needs this before ``startup`` runs.

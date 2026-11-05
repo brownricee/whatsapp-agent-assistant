@@ -11,7 +11,22 @@ GRAPH_API_BASE = "https://graph.facebook.com/v21.0"
 
 
 class WhatsAppSendError(Exception):
-    """The send API refused or could not be reached. The message never carries the text sent."""
+    """The send did not produce a WhatsApp message ID. Never carries the text sent or the token.
+
+    ``may_have_delivered`` is False only for a definite non-delivery: Graph answered with an HTTP
+    error status (``status_code``). Anything else (a timeout or other transport error, where the
+    request may have reached Meta, or a 2xx whose body has no message ID) may have been delivered,
+    so the caller must not send it again. ``error_class`` names the underlying exception.
+    """
+
+    def __init__(
+        self, *, may_have_delivered: bool, error_class: str, status_code: int | None
+    ) -> None:
+        self.may_have_delivered = may_have_delivered
+        self.error_class = error_class
+        self.status_code = status_code
+        detail = f"status {status_code}" if status_code is not None else error_class
+        super().__init__(f"send failed ({detail}); may have delivered: {may_have_delivered}")
 
 
 class WhatsAppClient:
@@ -38,7 +53,21 @@ class WhatsAppClient:
             response.raise_for_status()
             wa_message_id = response.json()["messages"][0]["id"]
         except httpx.HTTPStatusError as exc:
-            raise WhatsAppSendError(f"send API returned {exc.response.status_code}") from None
-        except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
-            raise WhatsAppSendError(f"send failed: {type(exc).__name__}") from None
+            raise WhatsAppSendError(
+                may_have_delivered=False,
+                error_class=type(exc).__name__,
+                status_code=exc.response.status_code,
+            ) from None
+        except httpx.HTTPError as exc:
+            # The request may have reached Meta before the connection failed or timed out.
+            raise WhatsAppSendError(
+                may_have_delivered=True, error_class=type(exc).__name__, status_code=None
+            ) from None
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            # A 2xx without a usable message ID: Meta accepted the request.
+            raise WhatsAppSendError(
+                may_have_delivered=True,
+                error_class=type(exc).__name__,
+                status_code=response.status_code,
+            ) from None
         return str(wa_message_id)
