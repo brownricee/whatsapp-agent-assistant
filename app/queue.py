@@ -1,5 +1,8 @@
 """The job queue: the contract between the API (producer) and the worker (consumer, ticket #5).
 
+Two jobs: ``process_message`` (an inbound message to answer) and ``send_notice`` (an outbound
+notice to deliver, #9). Both follow the contract below; it is spelled out for the first.
+
 Built on arq (asyncio-native, Redis-backed). The whole producer-side interface is
 ``enqueue_process_message``. The consumer side must register a coroutine named
 ``process_message`` (see ``PROCESS_MESSAGE``):
@@ -22,6 +25,7 @@ from arq.connections import ArqRedis
 from redis.asyncio import ConnectionPool
 
 PROCESS_MESSAGE = "process_message"
+SEND_NOTICE = "send_notice"
 
 
 def create_queue(redis_url: str) -> ArqRedis:
@@ -36,3 +40,9 @@ async def enqueue_process_message(queue: ArqRedis, message_id: uuid.UUID) -> Non
     await queue.enqueue_job(
         PROCESS_MESSAGE, str(message_id), _job_id=f"{PROCESS_MESSAGE}:{message_id}"
     )
+
+
+async def enqueue_send_notice(queue: ArqRedis, message_id: uuid.UUID) -> None:
+    """Queue delivery of an outbound notice row (status ``queued``), same contract as above:
+    the argument is the ``messages.id``, the job id is ``send_notice:<message_id>``."""
+    await queue.enqueue_job(SEND_NOTICE, str(message_id), _job_id=f"{SEND_NOTICE}:{message_id}")

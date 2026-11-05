@@ -42,7 +42,7 @@ def test_secrets_do_not_appear_in_repr() -> None:
         "test-access-token",
         "test-app-secret",
         "test-client-secret",
-        "test-encryption-key",
+        "Ir4CqGprdHPkb0VX_HEMauTme_3WLmQeHI2Oj0rjo20=",
         "test-link-signing-secret",
     ):
         assert secret not in rendered
@@ -90,3 +90,15 @@ def test_blank_required_variable_fails_naming_it(
         Settings()
 
     assert name.lower() in str(excinfo.value).lower()
+
+
+def test_encryption_key_that_is_not_a_fernet_key_fails_naming_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOKEN_ENCRYPTION_KEY", "not-a-fernet-key")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "token_encryption_key" in str(excinfo.value).lower()
+    assert "not-a-fernet-key" not in str(excinfo.value)
