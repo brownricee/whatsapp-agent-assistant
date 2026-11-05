@@ -6,6 +6,10 @@ For now the job echoes a text message back. The job argument is only the interna
 everything else is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
 ``reply_to_message_id``, so a retry never double-replies.
+
+Messages from one user are processed one at a time and in the order received: the job takes a
+per-user Redis lock (``LOCK_TTL_SECONDS`` expiry); when the lock is held, or an earlier message
+from the same user is still waiting, the job is re-enqueued with a short delay instead of running.
 """
 
 import logging
@@ -15,7 +19,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-from arq.connections import RedisSettings
+from arq.connections import ArqRedis, RedisSettings
+from arq.worker import Retry
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -25,6 +30,18 @@ from app.db.models import Direction, Message, MessageStatus, User
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 
 logger = logging.getLogger(__name__)
+
+LOCK_TTL_SECONDS = 120
+RETRY_DELAY_SECONDS = 2
+# Each wait for the lock or an earlier message is one arq try; arq's default of 5 would drop a
+# message that waits behind a slow job.
+MAX_TRIES = 60
+
+# Delete the lock only if we still own it (it may have expired and been taken by another job).
+_RELEASE_LOCK = """
+if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) end
+return 0
+"""
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -49,8 +66,73 @@ async def shutdown(ctx: dict[str, Any]) -> None:
 
 async def process_message(ctx: dict[str, Any], message_id: str) -> None:
     sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
-    whatsapp: WhatsAppClient = ctx["whatsapp"]
+    redis: ArqRedis = ctx["redis"]
     inbound_id = uuid.UUID(message_id)
+
+    owner_id = await _owner_of(sessions, inbound_id)
+    if owner_id is None:
+        logger.info("message unknown; nothing to do", extra={"message_id": message_id})
+        return
+
+    lock_key, token = f"lock:user:{owner_id}", uuid.uuid4().hex
+    if not await redis.set(lock_key, token, nx=True, ex=LOCK_TTL_SECONDS):
+        logger.info("user is being processed; retrying later", extra={"message_id": message_id})
+        raise Retry(defer=RETRY_DELAY_SECONDS)
+    try:
+        if await _has_earlier_waiting(sessions, owner_id, inbound_id):
+            logger.info("earlier message pending; retrying later", extra={"message_id": message_id})
+            raise Retry(defer=RETRY_DELAY_SECONDS)
+        await _process(ctx, inbound_id)
+    finally:
+        await redis.eval(_RELEASE_LOCK, 1, lock_key, token)  # type: ignore[misc]
+
+
+async def _owner_of(
+    sessions: async_sessionmaker[AsyncSession], inbound_id: uuid.UUID
+) -> uuid.UUID | None:
+    """The user an inbound message belongs to; the job carries only the message ID.
+
+    Like the claim UPDATE, this is deliberately not scoped by ``user_id``: it is how the owner
+    is learned. Every query after it is scoped.
+    """
+    async with sessions() as session:
+        return (
+            await session.execute(
+                select(Message.user_id).where(
+                    Message.id == inbound_id, Message.direction == Direction.IN
+                )
+            )
+        ).scalar_one_or_none()
+
+
+async def _has_earlier_waiting(
+    sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID, inbound_id: uuid.UUID
+) -> bool:
+    """True when this user has an older inbound message still ``received`` (not yet picked up)."""
+    this_created_at = (
+        select(Message.created_at)
+        .where(Message.id == inbound_id, Message.user_id == user_id)
+        .scalar_subquery()
+    )
+    async with sessions() as session:
+        return (
+            await session.execute(
+                select(Message.id)
+                .where(
+                    Message.user_id == user_id,
+                    Message.direction == Direction.IN,
+                    Message.status == MessageStatus.RECEIVED,
+                    Message.created_at < this_created_at,
+                )
+                .limit(1)
+            )
+        ).first() is not None
+
+
+async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    whatsapp: WhatsAppClient = ctx["whatsapp"]
+    message_id = str(inbound_id)
 
     claimed = await _claim(sessions, inbound_id)
     if claimed is None:
@@ -164,6 +246,7 @@ async def _set_status(
 
 class WorkerSettings:
     functions = [process_message]
+    max_tries = MAX_TRIES
     on_startup = startup
     on_shutdown = shutdown
     # Read straight from the environment at import: arq needs this before ``startup`` runs.
