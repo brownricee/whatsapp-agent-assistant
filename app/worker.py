@@ -2,9 +2,9 @@
 
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
-For now the job echoes a text message back, acknowledges a PDF, and answers other types with
-what it can handle. The job argument is only the internal message ID; everything else is
-reloaded from Postgres. Idempotency comes from ``messages.status``
+The job echoes a text message back, acknowledges a PDF (parsing comes later), and answers other
+types with what it can handle. The job argument is only the internal message ID; everything else
+is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
 ``reply_to_message_id``, so a retry never double-replies.
 
@@ -178,7 +178,7 @@ class _Claimed:
 
 
 def _reply_text(claimed: _Claimed) -> str:
-    """Text messages are echoed; PDFs are acknowledged; anything else gets the capabilities line."""
+    """Text messages are echoed; PDFs are acknowledged; anything else gets UNSUPPORTED_REPLY."""
     if claimed.type == "text" and claimed.body is not None:
         return claimed.body
     if claimed.type == "document":
