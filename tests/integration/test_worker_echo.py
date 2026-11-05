@@ -5,8 +5,10 @@ argument are read back from the queue, then ``process_message`` is awaited in-pr
 worker's own startup/shutdown hooks, so no internal collaborator is replaced.
 """
 
+import asyncio
 import json
 import logging
+import uuid
 from typing import Any
 
 import httpx
@@ -441,3 +443,145 @@ async def test_a_recorded_reply_heals_a_stuck_inbound_to_replied_without_sending
     assert send.call_count == 1
     [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
     assert inbound.status == "replied"
+
+
+# --- review fixes: ambiguous send outcomes, the one-reply index, send-failure logs -----------
+
+# Outcomes where Meta may have delivered the reply: the request may have reached it, or it
+# answered 2xx without a usable message id.
+MAYBE_DELIVERED = [
+    pytest.param(httpx.ReadTimeout("timed out"), id="timeout"),
+    pytest.param(httpx.Response(200, json={"unexpected": True}), id="malformed-2xx"),
+]
+
+
+def _mock_outcome(route: Any, outcome: Any) -> None:
+    if isinstance(outcome, httpx.Response):
+        route.mock(return_value=outcome)
+    else:
+        route.mock(side_effect=outcome)
+
+
+@pytest.mark.parametrize("outcome", MAYBE_DELIVERED)
+async def test_a_send_that_may_have_been_delivered_keeps_its_intent_and_is_never_resent(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    caplog: pytest.LogCaptureFixture,
+    outcome: Any,
+) -> None:
+    send = graph.post(SEND_URL)
+    _mock_outcome(send, outcome)
+    message_id = await _receive_message(client, redis_client)
+    caplog.set_level(logging.WARNING)
+
+    await process_message(worker_ctx, message_id)
+
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "failed"
+    [intent] = _rows(db, "SELECT status, wa_message_id FROM messages WHERE direction = 'out'")
+    assert (intent.status, intent.wa_message_id) == ("sending", None)
+    assert any(
+        r.levelno == logging.WARNING and getattr(r, "message_id", None) == message_id
+        for r in caplog.records
+    )
+
+    send.mock(side_effect=None, return_value=send_ok(OUT_WAMID))
+    await process_message(worker_ctx, message_id)  # e.g. re-driven later
+
+    assert send.call_count == 1
+    assert len(_rows(db, "SELECT 1 FROM messages WHERE direction = 'out'")) == 1
+
+
+async def test_a_send_error_status_is_logged_by_status_code_only(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    graph.post(SEND_URL).mock(return_value=httpx.Response(503, json={"error": {"code": 1}}))
+    message_id = await _receive_message(client, redis_client)
+    caplog.set_level(logging.INFO, logger="app.worker")
+
+    await process_message(worker_ctx, message_id)
+
+    [failure] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert (getattr(failure, "message_id", None), getattr(failure, "status_code", None)) == (
+        message_id,
+        503,
+    )
+    assert not hasattr(failure, "error")
+
+
+async def test_a_possibly_delivered_send_is_logged_by_exception_class_only(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    graph.post(SEND_URL).mock(side_effect=httpx.ReadTimeout("upstream detail that is not ours"))
+    message_id = await _receive_message(client, redis_client)
+    caplog.set_level(logging.INFO, logger="app.worker")
+
+    await process_message(worker_ctx, message_id)
+
+    [failure] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert (getattr(failure, "message_id", None), getattr(failure, "error_class", None)) == (
+        message_id,
+        "ReadTimeout",
+    )
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert "upstream detail" not in logged
+
+
+async def test_a_second_intent_for_the_same_message_backs_off_without_crashing(
+    client: httpx.AsyncClient,
+    db: Engine,
+    redis_client: aioredis.Redis,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    linked_owner: uuid.UUID,
+) -> None:
+    """Another job (the per-user lock was lost) commits its intent between this job's claim and
+    its own intent insert: the one-reply index refuses the second intent."""
+    send = graph.post(SEND_URL).mock(return_value=send_ok(OUT_WAMID))
+    with db.begin() as conn:  # unlinked, so this job takes the link-prompt slot
+        conn.execute(text("DELETE FROM google_credentials"))
+    message_id = await _receive_message(client, redis_client)
+    prompt_key = f"link_prompt:user:{linked_owner}"
+
+    # Hold the job just after its claim: the link-prompt check reads google_credentials.
+    with db.connect() as blocker:
+        blocker.execute(text("LOCK TABLE google_credentials IN ACCESS EXCLUSIVE MODE"))
+        job = asyncio.create_task(process_message(worker_ctx, message_id))
+        for _ in range(1000):  # until the claim has committed
+            if _rows(db, "SELECT status FROM messages WHERE direction = 'in'")[0].status == (
+                "processing"
+            ):
+                break
+            await asyncio.sleep(0.01)
+        with db.begin() as conn:  # the other job's intent
+            conn.execute(
+                text(
+                    "INSERT INTO messages (user_id, direction, type, body, status, "
+                    "reply_to_message_id) SELECT user_id, 'out', 'text', 'theirs', 'sending', id "
+                    "FROM messages WHERE id = :id"
+                ),
+                {"id": message_id},
+            )
+        blocker.commit()  # releases the table lock
+
+    await job
+
+    assert send.call_count == 0
+    [outbound] = _rows(db, "SELECT body, status FROM messages WHERE direction = 'out'")
+    assert (outbound.body, outbound.status) == ("theirs", "sending")
+    [inbound] = _rows(db, "SELECT status FROM messages WHERE direction = 'in'")
+    assert inbound.status == "processing"  # the other job owns the reply
+    assert await redis_client.exists(prompt_key) == 0
