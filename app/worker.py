@@ -3,7 +3,9 @@
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
 The job echoes a text message back, acknowledges a PDF (parsing comes later), and answers other
-types with what it can handle. The job argument is only the internal message ID; everything else
+types with what it can handle. While the user has no Google credentials, a reply also carries a
+signed link to connect Google Calendar, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis
+key, released if the send fails). The job argument is only the internal message ID; everything else
 is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
 ``reply_to_message_id``, so a retry never double-replies.
@@ -26,14 +28,19 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import get_settings
+from app.core.link_token import sign_token
 from app.core.logging import configure_logging
-from app.db.models import Direction, Message, MessageStatus, User
+from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 
 logger = logging.getLogger(__name__)
 
 PDF_ACK = "Got your PDF. I can't read PDFs yet."
 UNSUPPORTED_REPLY = "I can handle text and PDFs"
+
+# While a user has no Google credentials, a reply carries a link at most once per this window.
+LINK_PROMPT_WINDOW_SECONDS = 3600
+LINK_PROMPT = "Link your Google Calendar (this link works for 15 minutes): {url}"
 
 LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
@@ -145,10 +152,15 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         return
     user_id = claimed.user_id
     body = _reply_text(claimed)
+    redis: ArqRedis = ctx["redis"]
+    prompt_key = f"link_prompt:user:{user_id}"
+    if await _should_prompt_link(sessions, redis, user_id, prompt_key):
+        body = f"{body}\n\n{_link_prompt(user_id)}"
 
     try:
         wa_message_id = await whatsapp.send_text(claimed.wa_phone, body)
     except WhatsAppSendError as exc:
+        await redis.delete(prompt_key)  # the user never saw the link; do not use up the window
         await _set_status(sessions, user_id, inbound_id, MessageStatus.FAILED)
         logger.error("reply send failed", extra={"message_id": message_id, "error": str(exc)})
         return
@@ -167,6 +179,34 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         )
         await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
     logger.info("reply sent", extra={"message_id": message_id})
+
+
+async def _should_prompt_link(
+    sessions: async_sessionmaker[AsyncSession],
+    redis: ArqRedis,
+    user_id: uuid.UUID,
+    prompt_key: str,
+) -> bool:
+    """True when the user has no Google credentials and has not been sent a link recently.
+
+    Taking the rate-limit slot is atomic (SET NX EX), so concurrent jobs cannot both prompt.
+    """
+    async with sessions() as session:
+        linked = (
+            await session.execute(
+                select(GoogleCredential.id).where(GoogleCredential.user_id == user_id)
+            )
+        ).first()
+    if linked is not None:
+        return False
+    return bool(await redis.set(prompt_key, "1", nx=True, ex=LINK_PROMPT_WINDOW_SECONDS))
+
+
+def _link_prompt(user_id: uuid.UUID) -> str:
+    settings = get_settings()
+    token = sign_token(user_id, "link", settings.link_signing_secret.get_secret_value())
+    base = settings.public_base_url.rstrip("/")
+    return LINK_PROMPT.format(url=f"{base}/auth/google/start?token={token}")
 
 
 @dataclass(frozen=True)

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api import health, webhook
+from app.api import auth, health, webhook
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.queue import create_queue
@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Course Assistant", lifespan=lifespan)
     app.state.sessions = async_sessionmaker(engine, expire_on_commit=False)
     app.state.queue = queue
+    app.include_router(auth.router)
     app.include_router(health.router)
     app.include_router(webhook.router)
     return app

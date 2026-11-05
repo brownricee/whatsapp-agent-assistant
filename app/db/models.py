@@ -52,6 +52,23 @@ class User(_Common, Base):
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class GoogleCredential(_Common, Base):
+    """Encrypted Google tokens (Fernet, ``TOKEN_ENCRYPTION_KEY``); one row per linked user."""
+
+    __tablename__ = "google_credentials"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    refresh_token_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    access_token_enc: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scopes: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class Message(_Common, Base):
     __tablename__ = "messages"
     __table_args__ = (Index("ix_messages_user_id_created_at", "user_id", "created_at"),)
