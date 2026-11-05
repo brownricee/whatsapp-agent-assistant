@@ -8,53 +8,26 @@ mocked (respx), as in test_worker_echo.
 import json
 import re
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
 import redis.asyncio as aioredis
-import respx
-from arq.connections import ArqRedis
 from sqlalchemy import Engine, text
 
 from app.core.link_token import verify_token
-from app.worker import process_message, shutdown, startup
-from tests.support import load_fixture, sign
+from app.worker import process_message
+from tests.support import FIRST_TEXT, SEND_URL, load_fixture, send_ok, sent_bodies, sign
 
 pytestmark = pytest.mark.services
 
-SEND_URL = "https://graph.facebook.com/v21.0/1234567890/messages"
-OWNER = "15555550100"
-INBOUND_TEXT = "What is due this week?"
+INBOUND_TEXT = FIRST_TEXT
 SIGNING_SECRET = "test-link-signing-secret"
 LINK_RE = re.compile(r"https://example\.test/auth/google/start\?token=(\S+)")
 
 
 def _send_ok(n: int) -> httpx.Response:
-    return httpx.Response(
-        200,
-        json={
-            "messaging_product": "whatsapp",
-            "contacts": [{"input": OWNER, "wa_id": OWNER}],
-            "messages": [{"id": f"wamid.OUT{n}"}],
-        },
-    )
-
-
-@pytest.fixture
-def graph() -> Any:
-    with respx.mock(assert_all_called=False) as mock:
-        yield mock
-
-
-@pytest.fixture
-async def worker_ctx(redis_client: aioredis.Redis) -> AsyncIterator[dict[str, Any]]:
-    ctx: dict[str, Any] = {}
-    await startup(ctx)
-    ctx["redis"] = ArqRedis(connection_pool=redis_client.connection_pool)
-    yield ctx
-    await shutdown(ctx)
+    return send_ok(f"wamid.OUT{n}")
 
 
 async def _send_text(client: httpx.AsyncClient, db: Engine, n: int) -> str:
@@ -68,10 +41,6 @@ async def _send_text(client: httpx.AsyncClient, db: Engine, n: int) -> str:
             text("SELECT id FROM messages WHERE wa_message_id = :w"), {"w": f"wamid.IN{n}"}
         ).scalar_one()
     return str(row)
-
-
-def _sent_bodies(send: Any) -> list[str]:
-    return [json.loads(c.request.content)["text"]["body"] for c in send.calls]
 
 
 def _user_id(db: Engine) -> uuid.UUID:
@@ -89,7 +58,7 @@ async def test_first_message_is_echoed_with_a_signed_link_for_the_user(
     send = graph.post(SEND_URL).mock(side_effect=[_send_ok(1)])
     await process_message(worker_ctx, await _send_text(client, db, 1))
 
-    [body] = _sent_bodies(send)
+    [body] = sent_bodies(send)
     assert body.startswith(INBOUND_TEXT)
     match = LINK_RE.search(body)
     assert match is not None
@@ -107,7 +76,7 @@ async def test_second_message_soon_after_gets_the_echo_without_another_link(
     await process_message(worker_ctx, await _send_text(client, db, 1))
     await process_message(worker_ctx, await _send_text(client, db, 2))
 
-    first, second = _sent_bodies(send)
+    first, second = sent_bodies(send)
     assert LINK_RE.search(first) is not None
     assert second == INBOUND_TEXT
 
@@ -128,7 +97,7 @@ async def test_reminder_with_a_fresh_link_once_the_rate_limit_window_has_passed(
 
     await process_message(worker_ctx, await _send_text(client, db, 2))
 
-    bodies = _sent_bodies(send)
+    bodies = sent_bodies(send)
     reminder = LINK_RE.search(bodies[1])
     assert reminder is not None
     assert verify_token(reminder.group(1), "link", SIGNING_SECRET) == _user_id(db)
@@ -154,7 +123,7 @@ async def test_no_link_once_credentials_are_stored(
 
     await process_message(worker_ctx, message_id)
 
-    assert _sent_bodies(send) == [INBOUND_TEXT]
+    assert sent_bodies(send) == [INBOUND_TEXT]
 
 
 async def test_failed_send_does_not_use_up_the_rate_limit_window(
@@ -171,4 +140,4 @@ async def test_failed_send_does_not_use_up_the_rate_limit_window(
 
     await process_message(worker_ctx, await _send_text(client, db, 2))
 
-    assert all(LINK_RE.search(b) for b in _sent_bodies(send))
+    assert all(LINK_RE.search(b) for b in sent_bodies(send))
