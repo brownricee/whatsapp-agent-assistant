@@ -252,10 +252,10 @@ async def test_lock_is_released_when_the_job_crashes(
     worker_ctx: dict[str, Any],
     graph: Any,
 ) -> None:
-    graph.post(SEND_URL).mock(side_effect=httpx.ConnectError("boom"))
+    graph.post(SEND_URL).mock(side_effect=RuntimeError("boom"))
     message_id = await _receive_text_message(client, redis_client)
 
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(RuntimeError):
         await process_message(worker_ctx, message_id)
 
     assert await redis_client.exists(_lock_key(db)) == 0
@@ -268,7 +268,12 @@ async def test_two_quick_messages_are_echoed_in_the_order_sent_even_if_picked_up
     worker_ctx: dict[str, Any],
     graph: Any,
 ) -> None:
-    send = graph.post(SEND_URL).mock(return_value=httpx.Response(200, json=SEND_OK))
+    send = graph.post(SEND_URL).mock(
+        side_effect=[
+            httpx.Response(200, json=SEND_OK),
+            httpx.Response(200, json={**SEND_OK, "messages": [{"id": "wamid.OUTBOUND2"}]}),
+        ]
+    )
     first = await _receive_text_message(client, redis_client)
     second = await _receive_second_text(client, db, "And what about next week?")
 
