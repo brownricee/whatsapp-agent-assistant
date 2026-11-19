@@ -170,3 +170,10 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **The Notice ("Calendar connected.") is unaffected.** It is sent right after the user clicks a link from a WhatsApp message, so the window is open (see the #9 entry).
 - **Hosting is the owner's own PC (free), not Fly.io or Railway (#10).** The same docker-compose stack runs locally, published through a tunnel with a stable URL (Tailscale Funnel; Cloudflare named tunnels need a paid domain, and random-URL quick tunnels would break the Meta and Google settings on each restart). Cost: the PC must be on, messages sent while it is off are received late (Meta retries, the sweep recovers them), and a reply more than 24 hours after the user's message is refused by WhatsApp. SPEC deployment section updated. **For review:** confirm Funnel's current free-plan limits when setting it up.
 - **Wording history.** Before this change the `deadline_reminder` text was reworked to fit Meta's rules (two variables, none at the end). That is moot now; if proactive messages ever return they need a new decision.
+
+### Deployment on the owner PC (#10)
+
+- **Migrations run in compose, not the image.** The api command is `python -m alembic upgrade head && exec uvicorn ...`; the worker `depends_on` the api being healthy, so only one process migrates and the worker never sees an old schema. The Dockerfile CMD is unchanged (plain uvicorn).
+- **All four services use `restart: unless-stopped`**, so they return after a reboot once Docker Desktop starts at login.
+- **Tunnel:** Tailscale Funnel (`tailscale funnel --bg 8000`) gives a stable URL that persists across restarts. Steps and the Postgres backup are in the README.
+- **`httpx` is a runtime dependency.** `app/` imports it (WhatsApp and Google calls) but it was only in the `dev` extras, so the image, which installs just `dependencies`, crashed on start. Moved it to `dependencies` (same range). Found on the first deploy (#10).

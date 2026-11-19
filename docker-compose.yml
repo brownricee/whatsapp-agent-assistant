@@ -1,7 +1,14 @@
-# Local development. Setup: cp .env.example .env, fill it in, then `docker compose up --build`.
+# Local development and the owner-PC deployment. Setup: cp .env.example .env, fill it in, then `docker compose up --build`.
 services:
   api:
     build: .
+    restart: unless-stopped
+    # Migrations run on every start; the worker waits for this service to be healthy, so it never
+    # sees an unmigrated database. Same flags as the Dockerfile CMD.
+    command:
+      - sh
+      - -c
+      - python -m alembic upgrade head && exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port 8000 --no-access-log
     env_file: .env
     environment:
       # Inside the compose network the services are reachable by name, not localhost.
@@ -26,18 +33,22 @@ services:
 
   worker:
     build: .
+    restart: unless-stopped
     command: ["arq", "app.worker.WorkerSettings"]
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://course:course@postgres:5432/course
       REDIS_URL: redis://redis:6379/0
     depends_on:
+      api:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
 
   postgres:
+    restart: unless-stopped
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: course
@@ -54,6 +65,7 @@ services:
       retries: 10
 
   redis:
+    restart: unless-stopped
     image: redis:7-alpine
     ports:
       - "6379:6379"
