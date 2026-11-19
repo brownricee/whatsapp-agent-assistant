@@ -177,3 +177,13 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **All four services use `restart: unless-stopped`**, so they return after a reboot once Docker Desktop starts at login.
 - **Tunnel:** Tailscale Funnel (`tailscale funnel --bg 8000`) gives a stable URL that persists across restarts. Steps and the Postgres backup are in the README.
 - **`httpx` is a runtime dependency.** `app/` imports it (WhatsApp and Google calls) but it was only in the `dev` extras, so the image, which installs just `dependencies`, crashed on start. Moved it to `dependencies` (same range). Found on the first deploy (#10).
+
+## Milestone 2
+
+### Dates module (#22)
+
+- **`app/core/dates.py` is pure and takes `now` and the user's `ZoneInfo`.** `resolve_datetime` takes an ISO local datetime (no offset) or a phrase; `resolve_range` takes a named span; `add_duration` adds wall-clock time. Anything unresolvable raises `DateResolutionError`.
+- **`dateparser` is a new dependency (in the spec's stack).** It parses phrases ("Thursday 7pm", "Oct 30 at 2pm", "tomorrow"). It is called with a naive local "now" as `RELATIVE_BASE`, so the timezone is applied by our own `localize()`, not by dateparser. `types-dateparser` is a dev dependency for mypy strict. `tzdata` is a runtime dependency so `zoneinfo` works on Windows and slim images.
+- **Hand-rolled on top of dateparser:** named ranges (today, tomorrow, this/next week Mon–Sun, this/next weekend Sat–Sun, morning 8–12 / afternoon 12–17 / evening 17–22), and the "today's weekday counts if the time is still ahead" rule, because dateparser always jumps a week ahead for today's weekday. The weekday fix applies only to a bare weekday with an optional clock time.
+- **Ranges are half-open** (`end` is excluded), and a day or date with no time is the whole day. A phrase with no time of day resolves to midnight in `resolve_datetime`.
+- **DST:** a time in a spring-forward gap moves to the first valid time (02:30 becomes 03:00). A fall-back ambiguous time takes the first occurrence. Durations are wall-clock, so "+1 day" keeps the same clock time over a 23- or 25-hour day.
