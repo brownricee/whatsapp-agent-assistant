@@ -114,6 +114,27 @@ ruff check . && ruff format --check . && mypy && pytest
 
 Tests that need real Postgres and Redis are marked `services`. They skip when the services are unreachable and fail when `CI=true`. To run them locally, start both (`docker compose up postgres redis`) and point `DATABASE_URL` and `REDIS_URL` at them.
 
+## Deploying on your own PC (free)
+
+The same compose stack runs on the owner's PC, published through Tailscale Funnel (a stable free HTTPS URL). Secrets live only in `.env`, which is never committed.
+
+1. Install Docker Desktop (WSL 2) and turn on "Start Docker Desktop when you sign in".
+2. Install Tailscale, log in, enable MagicDNS and HTTPS certificates in the admin console, then run `tailscale funnel --bg 8000`. The config persists across reboots; check it with `tailscale funnel status`. Set the PC's sleep timeout to Never.
+3. `cp .env.example .env` and fill it in. `PUBLIC_BASE_URL` is the Funnel URL; `GOOGLE_REDIRECT_URI` is `<url>/auth/google/callback`. Generate `TOKEN_ENCRYPTION_KEY` and `LINK_SIGNING_SECRET` with the commands in `.env.example`.
+4. `docker compose up -d --build`. Migrations run on every api start, and all services restart automatically (`restart: unless-stopped`). Check `https://<your-url>/healthz`.
+5. Meta: WhatsApp > Configuration, callback URL `<url>/webhook`, verify token = `WHATSAPP_VERIFY_TOKEN`, subscribe to `messages`.
+6. Google Cloud: enable the Calendar API, keep the consent screen in Testing with the owner as a test user, create a Web client with redirect URI `<url>/auth/google/callback`.
+
+The PC must be on. Messages sent while it is off are received late (Meta retries and the sweep recovers them), and WhatsApp refuses a reply sent more than 24 hours after the user's message.
+
+### Backing up Postgres
+
+```
+docker compose exec -T postgres pg_dump -U course course > backup-$(date +%F).sql
+```
+
+Restore into a fresh stack with `docker compose exec -T postgres psql -U course course < backup.sql`. The data lives in the `pgdata` Docker volume, so `docker compose down` keeps it but `docker compose down -v` deletes it.
+
 Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 
 ## Testing and evals
