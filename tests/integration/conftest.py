@@ -16,26 +16,35 @@ import respx
 from arq.connections import ArqRedis
 from arq.constants import default_queue_name, job_key_prefix
 from arq.worker import Worker
+from pydantic import SecretStr
 from sqlalchemy import Engine, text
 
 import app.worker as worker_module
+from app.core.token_cipher import TokenCipher
 from app.worker import WorkerSettings, shutdown, startup
-from tests.support import OWNER, Run
+from tests.fakes import FakeCalendar, ScriptedAnthropic
+from tests.support import GOOGLE_ACCESS_TOKEN, OWNER, TEST_TOKEN_ENCRYPTION_KEY, Run
 
 
 @pytest.fixture
 def linked_owner(db: Engine) -> uuid.UUID:
-    """The owner, with Google credentials so replies carry no link prompt; the user id."""
+    """The owner, linked to Google: real encrypted tokens, so the agent can call Calendar."""
+    cipher = TokenCipher(SecretStr(TEST_TOKEN_ENCRYPTION_KEY))
     with db.begin() as conn:
         user_id: uuid.UUID = conn.execute(
             text("INSERT INTO users (wa_phone) VALUES (:p) RETURNING id"), {"p": OWNER}
         ).scalar_one()
         conn.execute(
             text(
-                "INSERT INTO google_credentials (user_id, refresh_token_enc, scopes) "
-                "VALUES (:u, 'enc', 'calendar')"
+                "INSERT INTO google_credentials "
+                "(user_id, refresh_token_enc, access_token_enc, expires_at, scopes) "
+                "VALUES (:u, :r, :a, now() + interval '1 hour', 'calendar')"
             ),
-            {"u": user_id},
+            {
+                "u": user_id,
+                "r": cipher.encrypt("refresh-token"),
+                "a": cipher.encrypt(GOOGLE_ACCESS_TOKEN),
+            },
         )
     return user_id
 
@@ -61,6 +70,27 @@ def graph() -> Any:
     """External HTTP, mocked: the Graph API and Google's token endpoint. Nothing else is."""
     with respx.mock(assert_all_called=False) as mock:
         yield mock
+
+
+@pytest.fixture
+def model(graph: Any) -> ScriptedAnthropic:
+    """The Anthropic Messages API, scripted by the test; records every request."""
+    return ScriptedAnthropic(graph)
+
+
+@pytest.fixture
+def calendar(graph: Any) -> FakeCalendar:
+    """The owner's primary Google Calendar, in memory, behind the ``linked_owner`` token."""
+    return FakeCalendar(graph, GOOGLE_ACCESS_TOKEN)
+
+
+@pytest.fixture
+def echoing_model(model: ScriptedAnthropic, calendar: FakeCalendar) -> ScriptedAnthropic:
+    """A model that answers every message with the user's own text, and an empty calendar: for
+    tests of the worker's claim, lock, sweep and send behaviour, where the reply is not the point.
+    """
+    model.echo()
+    return model
 
 
 @pytest.fixture

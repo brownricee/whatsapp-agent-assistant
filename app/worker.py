@@ -2,10 +2,12 @@
 
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
-The job echoes a text message back, acknowledges a PDF (parsing comes later), and answers other
-types with what it can handle. While the user has no Google credentials, a reply also carries a
-signed link to connect Google Calendar, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis
-key, released if the send definitely failed). The job argument is only the internal message ID;
+The job answers a text message from a linked user with the agent (``app/agent``: the reply text
+is all the agent produces), acknowledges a PDF (parsing comes later), and answers other types with
+what it can handle. A text from a user with no Google credentials gets ``CONNECT_REPLY`` with a
+fresh signed link every time and no LLM call. A PDF or unsupported-type reply from an unlinked user
+also carries a signed link, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis key, released
+if the send definitely failed). The job argument is only the internal message ID;
 everything else is reloaded from Postgres. Idempotency comes from ``messages.status``
 (received -> processing -> replied, or failed) and from the outbound row's
 ``reply_to_message_id``.
@@ -50,9 +52,10 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anthropic
 import httpx
 from arq.connections import ArqRedis, RedisSettings
 from arq.cron import cron
@@ -62,9 +65,11 @@ from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.agent.service import agent_reply
 from app.core.config import get_settings
 from app.core.link_token import sign_token
 from app.core.logging import configure_logging
+from app.core.token_cipher import TokenCipher
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.google_link import link_prompt_key
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
@@ -79,6 +84,14 @@ UNSUPPORTED_REPLY = "I can handle text and PDFs"
 # While a user has no Google credentials, a reply carries a link at most once per this window.
 LINK_PROMPT_WINDOW_SECONDS = 3600
 LINK_PROMPT = "Link your Google Calendar (this link works for 15 minutes): {url}"
+# A text from a user with no Google credentials: no agent run, a fresh link every time.
+CONNECT_REPLY = (
+    "Connect Google Calendar first, then ask me again. This link works for 15 minutes: {url}"
+)
+
+# One model call may take this long; the SDK retries a failed one twice, so a run can take a few
+# multiples of it. Kept well under LOCK_TTL_SECONDS * 3 per call; the lock is renewed meanwhile.
+LLM_TIMEOUT_SECONDS = 30.0
 
 LOCK_TTL_SECONDS = 120
 RETRY_DELAY_SECONDS = 2
@@ -101,6 +114,11 @@ ONE_REPLY_INDEX = "uq_messages_reply_to_message_id"
 async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
+    # The API process never calls the LLM, so only the worker insists on the key.
+    api_key = settings.anthropic_api_key.get_secret_value().strip()
+    if not api_key:
+        logger.error("ANTHROPIC_API_KEY is required for the worker")
+        raise RuntimeError("ANTHROPIC_API_KEY is required for the worker")
     ctx["engine"] = create_async_engine(
         settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
     )
@@ -111,6 +129,9 @@ async def startup(ctx: dict[str, Any]) -> None:
         phone_number_id=settings.whatsapp_phone_number_id,
         access_token=settings.whatsapp_access_token,
     )
+    ctx["llm"] = anthropic.AsyncAnthropic(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS)
+    ctx["cipher"] = TokenCipher(settings.token_encryption_key)
+    ctx["clock"] = lambda: datetime.now(UTC)  # tests replace it to fix "now"
 
 
 async def shutdown(ctx: dict[str, Any]) -> None:
@@ -365,12 +386,29 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         logger.info("message already replied; nothing to do", extra={"message_id": message_id})
         return
     user_id = claimed.user_id
-    body = _reply_text(claimed)
     redis: ArqRedis = ctx["redis"]
     prompt_key = link_prompt_key(user_id)
-    prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
-    if prompted:
-        body = f"{body}\n\n{_link_prompt(user_id)}"
+    prompted = False
+    if claimed.type == "text" and claimed.body is not None:
+        if await _is_linked(sessions, user_id):
+            body = await agent_reply(
+                sessions=sessions,
+                http=ctx["http"],
+                llm=ctx["llm"],
+                cipher=ctx["cipher"],
+                user_id=user_id,
+                inbound_message_id=inbound_id,
+                text=claimed.body,
+                now=ctx["clock"](),
+            )
+        else:
+            # No agent, no LLM call: a fresh signed link every time (no rate-limit window).
+            body = CONNECT_REPLY.format(url=_link_url(user_id))
+    else:
+        body = _reply_text(claimed)
+        prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
+        if prompted:
+            body = f"{body}\n\n{_link_prompt(user_id)}"
 
     # The send intent: committed before the send, so a retry after a crash can see it.
     intent_id = await _insert_intent(sessions, user_id, inbound_id, body)
@@ -461,22 +499,29 @@ async def _should_prompt_link(
 
     Taking the rate-limit slot is atomic (SET NX EX), so concurrent jobs cannot both prompt.
     """
-    async with sessions() as session:
-        linked = (
-            await session.execute(
-                select(GoogleCredential.id).where(GoogleCredential.user_id == user_id)
-            )
-        ).first()
-    if linked is not None:
+    if await _is_linked(sessions, user_id):
         return False
     return bool(await redis.set(prompt_key, "1", nx=True, ex=LINK_PROMPT_WINDOW_SECONDS))
 
 
-def _link_prompt(user_id: uuid.UUID) -> str:
+async def _is_linked(sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID) -> bool:
+    async with sessions() as session:
+        return (
+            await session.execute(
+                select(GoogleCredential.id).where(GoogleCredential.user_id == user_id)
+            )
+        ).first() is not None
+
+
+def _link_url(user_id: uuid.UUID) -> str:
     settings = get_settings()
     token = sign_token(user_id, "link", settings.link_signing_secret.get_secret_value())
     base = settings.public_base_url.rstrip("/")
-    return LINK_PROMPT.format(url=f"{base}/auth/google/start?token={token}")
+    return f"{base}/auth/google/start?token={token}"
+
+
+def _link_prompt(user_id: uuid.UUID) -> str:
+    return LINK_PROMPT.format(url=_link_url(user_id))
 
 
 @dataclass(frozen=True)
@@ -488,9 +533,7 @@ class _Claimed:
 
 
 def _reply_text(claimed: _Claimed) -> str:
-    """Text messages are echoed; PDFs are acknowledged; anything else gets UNSUPPORTED_REPLY."""
-    if claimed.type == "text" and claimed.body is not None:
-        return claimed.body
+    """Non-text replies: PDFs are acknowledged; anything else gets UNSUPPORTED_REPLY."""
     if claimed.type == "document":
         return PDF_ACK
     return UNSUPPORTED_REPLY

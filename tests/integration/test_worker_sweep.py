@@ -31,7 +31,10 @@ from tests.support import (
     sign,
 )
 
-pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner", "quick_retries")]
+pytestmark = [
+    pytest.mark.services,
+    pytest.mark.usefixtures("linked_owner", "quick_retries", "echoing_model"),
+]
 
 
 async def _lose_job(redis_client: aioredis.Redis, inbound_id: uuid.UUID) -> None:
