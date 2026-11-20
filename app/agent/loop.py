@@ -1,12 +1,16 @@
 """The tool-calling loop, hand-written on Anthropic's native tool use.
 
-Each iteration sends the system prompt, the conversation so far and every tool schema. Tool calls
-are run and their results appended, then the model is called again. The loop ends on a final text
-reply, or after ``MAX_ITERATIONS`` model calls with the fixed ``FALLBACK_REPLY``. An Anthropic
-error or timeout ends it with the fallback too. Nothing the user or a tool said is logged.
+Each iteration sends the system prompt, the history, the conversation so far and every tool
+schema. Tool calls are run and their results appended, then the model is called again. The loop
+ends on a final text reply, or after ``MAX_ITERATIONS`` model calls with the fixed
+``FALLBACK_REPLY``. An Anthropic error or timeout ends it with the fallback too. The returned
+``AgentResult`` records the calls, usage and any error; the caller stores and logs it. Nothing
+the user or a tool said is logged here.
 """
 
 import logging
+import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import anthropic
@@ -19,6 +23,26 @@ logger = logging.getLogger(__name__)
 MAX_ITERATIONS = 8
 MAX_TOKENS = 1024
 FALLBACK_REPLY = "Sorry, I couldn't finish that. Please try again."
+# How much of a tool result is kept in the run record (the model saw all of it).
+RESULT_PREVIEW_CHARS = 200
+
+# ``AgentResult.error`` for the runs that ended in the fallback without an exception.
+ERROR_ITERATION_CAP = "iteration_cap"
+ERROR_EMPTY_REPLY = "empty_reply"
+
+
+@dataclass
+class AgentResult:
+    """The reply text and what the run cost, for the ``agent_runs`` row and the log line."""
+
+    reply: str = FALLBACK_REPLY
+    iterations: int = 0
+    # {name, input, ok, result (shortened), latency_ms} per tool call, in order.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    latency_ms: int = 0
+    error: str | None = None  # None for a run that ended in a real reply
 
 
 async def run_agent(
@@ -26,14 +50,35 @@ async def run_agent(
     client: anthropic.AsyncAnthropic,
     model: str,
     system: str,
+    history: list[dict[str, Any]],
     user_text: str,
     registry: ToolRegistry,
     ctx: ToolContext,
-) -> str:
-    """The agent's reply text for one user message."""
-    messages: list[dict[str, Any]] = [{"role": "user", "content": user_text}]
+) -> AgentResult:
+    """Run the agent for one user message. ``history`` is earlier text turns, oldest first."""
+    started = time.monotonic()
+    result = AgentResult()
+    try:
+        await _loop(client, model, system, history, user_text, registry, ctx, result)
+    finally:
+        result.latency_ms = int((time.monotonic() - started) * 1000)
+    return result
+
+
+async def _loop(
+    client: anthropic.AsyncAnthropic,
+    model: str,
+    system: str,
+    history: list[dict[str, Any]],
+    user_text: str,
+    registry: ToolRegistry,
+    ctx: ToolContext,
+    result: AgentResult,
+) -> None:
+    messages: list[dict[str, Any]] = [*history, {"role": "user", "content": user_text}]
     schemas = registry.schemas()
     for iteration in range(1, MAX_ITERATIONS + 1):
+        result.iterations = iteration
         try:
             response = await client.messages.create(
                 model=model,
@@ -47,20 +92,18 @@ async def run_agent(
                 "agent model call failed",
                 extra={"iteration": iteration, "error": type(exc).__name__},
             )
-            return FALLBACK_REPLY
-        logger.info(
-            "agent model call",
-            extra={
-                "iteration": iteration,
-                "input_usage": response.usage.input_tokens,
-                "output_usage": response.usage.output_tokens,
-                "stop_reason": response.stop_reason,
-            },
-        )
+            result.error = type(exc).__name__
+            return
+        result.input_tokens += response.usage.input_tokens
+        result.output_tokens += response.usage.output_tokens
         calls = [block for block in response.content if block.type == "tool_use"]
         if not calls:
             text = "\n".join(b.text for b in response.content if b.type == "text").strip()
-            return text or FALLBACK_REPLY
+            if text:
+                result.reply = text
+            else:
+                result.error = ERROR_EMPTY_REPLY
+            return
         # Replay exactly what the model said (its text and its calls), with only the fields the
         # API accepts back, not whatever extras the SDK objects carry.
         replay: list[dict[str, Any]] = []
@@ -74,16 +117,25 @@ async def run_agent(
         messages.append({"role": "assistant", "content": replay})
         results: list[dict[str, Any]] = []
         for call in calls:
-            result = await registry.run(call.name, call.input, ctx)
-            logger.info("agent tool call", extra={"tool": call.name, "is_error": result.is_error})
+            call_started = time.monotonic()
+            outcome = await registry.run(call.name, call.input, ctx)
+            result.tool_calls.append(
+                {
+                    "name": call.name,
+                    "input": call.input,
+                    "ok": not outcome.is_error,
+                    "result": outcome.content[:RESULT_PREVIEW_CHARS],
+                    "latency_ms": int((time.monotonic() - call_started) * 1000),
+                }
+            )
             results.append(
                 {
                     "type": "tool_result",
                     "tool_use_id": call.id,
-                    "content": result.content,
-                    "is_error": result.is_error,
+                    "content": outcome.content,
+                    "is_error": outcome.is_error,
                 }
             )
         messages.append({"role": "user", "content": results})
     logger.warning("agent hit the iteration cap", extra={"max_iterations": MAX_ITERATIONS})
-    return FALLBACK_REPLY
+    result.error = ERROR_ITERATION_CAP

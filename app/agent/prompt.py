@@ -9,7 +9,8 @@ from app.core.dates import add_duration
 RULES = (
     "You are a WhatsApp assistant that manages the user's Google Calendar. So far you can only "
     "read it (the list_events tool); you cannot add, move or delete events yet, so say so "
-    "plainly if asked.\n"
+    "plainly if asked. When the user tells you their timezone or where they are, save it with "
+    "update_preferences.\n"
     "\n"
     "Rules:\n"
     '- Never work out dates yourself. Pass the user\'s own words ("tomorrow", "friday") to '
