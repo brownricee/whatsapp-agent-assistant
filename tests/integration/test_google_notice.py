@@ -77,6 +77,7 @@ async def test_replies_after_linking_carry_no_link(
     owner: uuid.UUID,
     graph: Any,
     run_queued: RunQueued,
+    echoing_model: Any,
 ) -> None:
     graph.post(GOOGLE_TOKEN_URL).mock(return_value=google_granted())
     send = graph.post(SEND_URL).mock(side_effect=[send_ok("wamid.NOTICE1"), send_ok("wamid.OUT1")])
@@ -98,7 +99,7 @@ async def test_after_declining_the_next_message_brings_a_fresh_link(
 ) -> None:
     send = graph.post(SEND_URL).mock(side_effect=[send_ok("wamid.OUT1"), send_ok("wamid.OUT2")])
     await receive_text(client, db, "wamid.IN1", FIRST_TEXT)
-    await run_queued()  # the first reply carries a link and starts the one-hour reminder window
+    await run_queued()  # an unlinked user's text always gets a fresh link
 
     await sign_in(client, owner, error="access_denied")
     await receive_text(client, db, "wamid.IN2", FIRST_TEXT)
@@ -106,7 +107,7 @@ async def test_after_declining_the_next_message_brings_a_fresh_link(
 
     first, second = sent_bodies(send)
     assert LINK in first
-    assert LINK in second  # within the hour, but the owner is not left without a way to retry
+    assert LINK in second  # every text from an unlinked user brings a link
 
 
 async def test_a_notice_is_sent_once_even_if_its_job_runs_again(

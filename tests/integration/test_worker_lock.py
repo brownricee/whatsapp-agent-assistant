@@ -26,7 +26,10 @@ from tests.support import (
     sent_bodies,
 )
 
-pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner", "quick_retries")]
+pytestmark = [
+    pytest.mark.services,
+    pytest.mark.usefixtures("linked_owner", "quick_retries", "echoing_model"),
+]
 
 
 def _rows(db: Engine, sql: str) -> list[Any]:
@@ -48,8 +51,9 @@ async def test_a_job_that_finds_the_lock_held_is_rescheduled_by_arq_and_complete
 ) -> None:
     send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
     await receive_text(client, db, "wamid.IN1", FIRST_TEXT)
-    # Another job holds the user's lock for a moment, so the first try must Retry.
-    await redis_client.set(_lock_key(db), "someone-else", px=300)
+    # Another job holds the user's lock for a moment, so the first try must Retry. The hold must
+    # outlast the worker's startup (it builds the LLM client), or no try would find it held.
+    await redis_client.set(_lock_key(db), "someone-else", px=1500)
 
     worker = await run_worker()
 

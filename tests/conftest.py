@@ -23,7 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.main import create_app
-from tests.support import require_or_skip
+from tests.support import TEST_TOKEN_ENCRYPTION_KEY, require_or_skip
 
 ROOT = Path(__file__).parent.parent
 
@@ -43,7 +43,8 @@ TEST_ENV: dict[str, str] = {
     "GOOGLE_CLIENT_SECRET": "test-client-secret",
     "GOOGLE_REDIRECT_URI": "https://example.test/auth/google/callback",
     # A real Fernet key (TOKEN_ENCRYPTION_KEY must be one); used only in tests.
-    "TOKEN_ENCRYPTION_KEY": "Ir4CqGprdHPkb0VX_HEMauTme_3WLmQeHI2Oj0rjo20=",
+    "TOKEN_ENCRYPTION_KEY": TEST_TOKEN_ENCRYPTION_KEY,
+    "ANTHROPIC_API_KEY": "test-anthropic-key",
     "LINK_SIGNING_SECRET": "test-link-signing-secret",
     "PUBLIC_BASE_URL": "https://example.test",
 }

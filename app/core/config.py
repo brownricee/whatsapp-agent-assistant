@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     token_encryption_key: SecretStr
     link_signing_secret: SecretStr
 
-    # LLM and embeddings (unused until Milestone 2 and 3)
+    # LLM (the worker, Milestone 2) and embeddings (Milestone 3)
     anthropic_api_key: SecretStr = SecretStr("")
     llm_model: str = "claude-sonnet-5-5"
     embedding_model: str = ""

@@ -1,6 +1,8 @@
-"""The echo end to end: signed webhook POST -> queued job -> worker job run inline -> send.
+"""The worker's claim, send and reply bookkeeping end to end: signed webhook POST -> queued job ->
+worker job run inline -> send. The agent is in the path, but a model that echoes the user's text
+keeps the reply content out of the way (the agent itself is tested in test_worker_agent).
 
-Only the Graph API is mocked (respx). The job is the one the webhook really enqueued: its name and
+Only external HTTP is mocked (respx). The job is the one the webhook really enqueued: its name and
 argument are read back from the queue, then ``process_message`` is awaited in-process with the
 worker's own startup/shutdown hooks, so no internal collaborator is replaced.
 """
@@ -33,7 +35,10 @@ from tests.support import (
 
 # The owner is linked: these tests are about replies, not the Google link prompt (see
 # test_google_link_prompt), so no link is appended to any reply.
-pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
+pytestmark = [
+    pytest.mark.services,
+    pytest.mark.usefixtures("linked_owner", "echoing_model"),
+]
 
 INBOUND_TEXT = FIRST_TEXT
 OUT_WAMID = "wamid.OUTBOUND1"
