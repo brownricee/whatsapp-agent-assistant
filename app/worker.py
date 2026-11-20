@@ -399,7 +399,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         if not await _is_linked(sessions, user_id):
             # No agent, no LLM call: a fresh signed link every time (no rate-limit window).
             body = CONNECT_REPLY.format(url=_link_url(user_id))
-        elif not await _within_rate_limit(redis, user_id, inbound_id):
+        elif not await _count_against_rate_limit(redis, user_id, inbound_id):
             body = RATE_LIMIT_REPLY
         else:
             body = await agent_reply(
@@ -512,7 +512,9 @@ async def _should_prompt_link(
     return bool(await redis.set(prompt_key, "1", nx=True, ex=LINK_PROMPT_WINDOW_SECONDS))
 
 
-async def _within_rate_limit(redis: ArqRedis, user_id: uuid.UUID, inbound_id: uuid.UUID) -> bool:
+async def _count_against_rate_limit(
+    redis: ArqRedis, user_id: uuid.UUID, inbound_id: uuid.UUID
+) -> bool:
     """Count this message against the user's agent limit; False when they are over it.
 
     Called inside the per-user lock, so one user's messages are counted one at a time.
