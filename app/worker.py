@@ -3,8 +3,10 @@
 Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 
 The job answers a text message from a linked user with the agent (``app/agent``: the reply text
-is all the agent produces), acknowledges a PDF (parsing comes later), and answers other types with
-what it can handle. A text from a user with no Google credentials gets ``CONNECT_REPLY`` with a
+is all the agent produces; a user over the rate limit (``RATE_LIMIT_MESSAGES`` per
+``RATE_LIMIT_WINDOW_SECONDS``, counted inside the per-user lock) gets ``RATE_LIMIT_REPLY`` and no
+LLM call), acknowledges a PDF (parsing comes later), and answers other types with what it can
+handle. A text from a user with no Google credentials gets ``CONNECT_REPLY`` with a
 fresh signed link every time and no LLM call. A PDF or unsupported-type reply from an unlinked user
 also carries a signed link, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis key, released
 if the send definitely failed). The job argument is only the internal message ID;
@@ -74,6 +76,7 @@ from app.db.models import Direction, GoogleCredential, Message, MessageStatus, U
 from app.google_link import link_prompt_key
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 from app.queue import enqueue_process_message, enqueue_send_notice
+from app.rate_limit import allow_message
 from app.user_lock import UserLock
 
 logger = logging.getLogger(__name__)
@@ -88,6 +91,9 @@ LINK_PROMPT = "Link your Google Calendar (this link works for 15 minutes): {url}
 CONNECT_REPLY = (
     "Connect Google Calendar first, then ask me again. This link works for 15 minutes: {url}"
 )
+
+# The fixed reply when a user is over the agent's rate limit (no LLM call is made).
+RATE_LIMIT_REPLY = "You're sending messages too fast. Please wait a few minutes and try again."
 
 # One model call may take this long; the SDK retries a failed one twice, so a run can take a few
 # multiples of it. Kept well under LOCK_TTL_SECONDS * 3 per call; the lock is renewed meanwhile.
@@ -390,7 +396,12 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     prompt_key = link_prompt_key(user_id)
     prompted = False
     if claimed.type == "text" and claimed.body is not None:
-        if await _is_linked(sessions, user_id):
+        if not await _is_linked(sessions, user_id):
+            # No agent, no LLM call: a fresh signed link every time (no rate-limit window).
+            body = CONNECT_REPLY.format(url=_link_url(user_id))
+        elif not await _count_against_rate_limit(redis, user_id, inbound_id):
+            body = RATE_LIMIT_REPLY
+        else:
             body = await agent_reply(
                 sessions=sessions,
                 http=ctx["http"],
@@ -401,9 +412,6 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
                 text=claimed.body,
                 now=ctx["clock"](),
             )
-        else:
-            # No agent, no LLM call: a fresh signed link every time (no rate-limit window).
-            body = CONNECT_REPLY.format(url=_link_url(user_id))
     else:
         body = _reply_text(claimed)
         prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
@@ -502,6 +510,29 @@ async def _should_prompt_link(
     if await _is_linked(sessions, user_id):
         return False
     return bool(await redis.set(prompt_key, "1", nx=True, ex=LINK_PROMPT_WINDOW_SECONDS))
+
+
+async def _count_against_rate_limit(
+    redis: ArqRedis, user_id: uuid.UUID, inbound_id: uuid.UUID
+) -> bool:
+    """Count this message against the user's agent limit; False when they are over it.
+
+    Called inside the per-user lock, so one user's messages are counted one at a time.
+    """
+    settings = get_settings()
+    allowed = await allow_message(
+        redis,
+        user_id,
+        inbound_id,
+        limit=settings.rate_limit_messages,
+        window_seconds=settings.rate_limit_window_seconds,
+    )
+    if not allowed:
+        logger.warning(
+            "user over the rate limit; no agent run",
+            extra={"message_id": str(inbound_id), "user_id": str(user_id)},
+        )
+    return allowed
 
 
 async def _is_linked(sessions: async_sessionmaker[AsyncSession], user_id: uuid.UUID) -> bool:

@@ -145,7 +145,7 @@ All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every u
 | `grading_components` | `course_id`, `name`, `weight` (0–1), `drop_lowest` (int) | Weights should sum to 1.0 per course; flag if not |
 | `grades` | `course_id`, `component_id`, `label`, `score`, `max_score` | Reported by the user over chat |
 | `chunks` | `document_id`, `course_id`, `section`, `content`, `embedding` (vector), `tsv` (tsvector) | HNSW index on `embedding`, GIN index on `tsv` |
-| `agent_runs` | `message_id`, `model`, `tool_calls` (JSONB), `input_tokens`, `output_tokens`, `latency_ms`, `error` | Observability and eval data |
+| `agent_runs` | `user_id`, `message_id`, `model`, `iterations`, `tool_calls` (JSONB: name, input, ok, short result, latency), `input_tokens`, `output_tokens`, `latency_ms`, `error` | Observability and eval data; one row per run, including fallback and failed runs |
 
 ## Agent loop and tools
 

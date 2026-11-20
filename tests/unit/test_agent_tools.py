@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from app.agent.calendar_tools import default_registry
+from app.agent.registry import default_registry
 from app.worker import startup
 
 
