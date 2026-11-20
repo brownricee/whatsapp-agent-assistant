@@ -17,6 +17,8 @@ TEST_APP_SECRET = "test-app-secret"  # matches WHATSAPP_APP_SECRET in tests/conf
 
 # The Graph send endpoint for WHATSAPP_PHONE_NUMBER_ID in tests/conftest.py.
 SEND_URL = "https://graph.facebook.com/v21.0/1234567890/messages"
+# A real Fernet key (TOKEN_ENCRYPTION_KEY must be one); used only in tests.
+TEST_TOKEN_ENCRYPTION_KEY = "Ir4CqGprdHPkb0VX_HEMauTme_3WLmQeHI2Oj0rjo20="
 OWNER = "15555550100"  # OWNER_WA_PHONE in tests/conftest.py
 FIRST_TEXT = "What is due this week?"  # the body of fixtures/text_message.json
 SECOND_TEXT = "And what about next week?"
