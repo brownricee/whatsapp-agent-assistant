@@ -5,11 +5,11 @@ Every table has a UUID ``id`` and ``created_at`` / ``updated_at``. Every user-ow
 """
 
 import uuid
-from datetime import datetime, time
+from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, Time, func, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -57,7 +57,6 @@ class User(_Common, Base):
 
     wa_phone: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     timezone: Mapped[str] = mapped_column(String, server_default="America/Chicago", nullable=False)
-    digest_time: Mapped[time] = mapped_column(Time, server_default="08:00", nullable=False)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -108,3 +107,33 @@ class Message(_Common, Base):
     reply_to_message_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
     )
+
+
+class AgentRun(_Common, Base):
+    """One agent run for one inbound message: success, fallback or failure.
+
+    ``tool_calls`` is a list of ``{name, input, ok, result, latency_ms}`` (``result`` shortened).
+    It holds user content, so it lives in the database only and is never logged.
+    """
+
+    __tablename__ = "agent_runs"
+    __table_args__ = (
+        Index("ix_agent_runs_user_id_created_at", "user_id", "created_at"),
+        Index("ix_agent_runs_message_id", "message_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    model: Mapped[str] = mapped_column(String, nullable=False)
+    iterations: Mapped[int] = mapped_column(Integer, nullable=False)
+    tool_calls: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    error: Mapped[str | None] = mapped_column(String)
