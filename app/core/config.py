@@ -23,6 +23,10 @@ class Settings(BaseSettings):
     public_base_url: str
     log_level: str = "INFO"
     default_timezone: str = "America/Chicago"
+    # The agent runs for at most this many messages per user in a rolling window (Test Mode keeps
+    # LLM spend bounded; over the limit the user gets a fixed reply and no LLM call is made).
+    rate_limit_messages: int = 20
+    rate_limit_window_seconds: int = 600
 
     # WhatsApp Cloud API
     whatsapp_access_token: SecretStr

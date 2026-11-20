@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-from app.agent.tools import Tool, ToolContext, ToolError, ToolRegistry
+from app.agent.tools import Tool, ToolContext, ToolError
 from app.core.dates import DateRange, DateResolutionError, resolve_range
 from app.integrations.google_calendar import CalendarClient, CalendarError, CalendarEvent
 
@@ -116,10 +116,6 @@ LIST_EVENTS = Tool(
     input_model=ListEventsInput,
     handler=list_events,
 )
-
-
-def default_registry() -> ToolRegistry:
-    return ToolRegistry([LIST_EVENTS])
 
 
 async def todays_events(

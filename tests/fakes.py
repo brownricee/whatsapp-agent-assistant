@@ -79,7 +79,7 @@ class ScriptedAnthropic:
         self.requests.append(body)
         self.headers.append(request.headers)
         if self._echo:
-            status, payload = say(body["messages"][0]["content"])
+            status, payload = say(body["messages"][-1]["content"])
         elif self._script:
             status, payload = self._script.pop(0)
         elif self._repeat is not None:
