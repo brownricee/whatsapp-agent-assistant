@@ -1,0 +1,171 @@
+"""External services as fakes behind respx: the Anthropic Messages API and Google Calendar.
+
+Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
+the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
+every request body; ``FakeCalendar`` is a stateful in-memory calendar (events list for now; later
+tickets extend it with writes and FreeBusy).
+"""
+
+import json
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+
+import httpx
+
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+
+Reply = tuple[int, dict[str, Any]]  # an HTTP status and its JSON body
+
+
+def _message(content: list[dict[str, Any]], stop_reason: str) -> Reply:
+    return 200, {
+        "id": "msg_test",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-test",
+        "content": content,
+        "stop_reason": stop_reason,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }
+
+
+def say(text: str) -> Reply:
+    """The model's final text reply."""
+    return _message([{"type": "text", "text": text}], "end_turn")
+
+
+def call_tool(name: str, tool_input: dict[str, Any], tool_id: str = "toolu_1") -> Reply:
+    """The model asking for one tool call."""
+    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
+    return _message([block], "tool_use")
+
+
+def anthropic_error(status: int = 500) -> Reply:
+    return status, {"type": "error", "error": {"type": "api_error", "message": "boom"}}
+
+
+def tool_result(request: dict[str, Any], index: int = 0) -> dict[str, Any]:
+    """The JSON a tool returned, as the model saw it in the last user message of ``request``."""
+    block = request["messages"][-1]["content"][index]
+    assert block["type"] == "tool_result"
+    result: dict[str, Any] = json.loads(block["content"])
+    return result
+
+
+class ScriptedAnthropic:
+    """The Messages API: replies come from a script in order; every request body is recorded."""
+
+    def __init__(self, mock: Any) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.headers: list[httpx.Headers] = []
+        self._script: list[Reply] = []
+        self._repeat: Reply | None = None
+        self._echo = False
+        mock.post(ANTHROPIC_URL).mock(side_effect=self._respond)
+
+    def script(self, replies: list[Reply], *, then_forever: Reply | None = None) -> None:
+        """The next replies, in order; after them ``then_forever`` repeats (default: fail)."""
+        self._script = list(replies)
+        self._repeat = then_forever
+
+    def echo(self) -> None:
+        """Reply to every request with the text of the user's message, whatever it is."""
+        self._echo = True
+
+    def _respond(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.requests.append(body)
+        self.headers.append(request.headers)
+        if self._echo:
+            status, payload = say(body["messages"][0]["content"])
+        elif self._script:
+            status, payload = self._script.pop(0)
+        elif self._repeat is not None:
+            status, payload = self._repeat
+        else:
+            raise AssertionError("the agent made an Anthropic request the script has no reply for")
+        return httpx.Response(status, json=payload)
+
+
+def _event_time(value: dict[str, str], zone_of: datetime) -> datetime:
+    if "dateTime" in value:
+        return datetime.fromisoformat(value["dateTime"])
+    return datetime.combine(date.fromisoformat(value["date"]), time(0), tzinfo=zone_of.tzinfo)
+
+
+class FakeCalendar:
+    """An in-memory primary calendar answering ``events.list`` the way Google does.
+
+    It insists on ``singleEvents=true`` and ``orderBy=startTime`` and on the bearer token, returns
+    only events overlapping ``[timeMin, timeMax)``, and records every requested range.
+    """
+
+    def __init__(self, mock: Any, access_token: str) -> None:
+        self.events: list[dict[str, Any]] = []
+        self.ranges: list[tuple[str, str]] = []
+        self.fail_with: int | None = None
+        self._access_token = access_token
+        mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
+
+    def add_event(
+        self,
+        event_id: str,
+        summary: str,
+        start: datetime,
+        end: datetime,
+        *,
+        location: str | None = None,
+        recurring_event_id: str | None = None,
+    ) -> None:
+        event: dict[str, Any] = {
+            "id": event_id,
+            "summary": summary,
+            "start": {"dateTime": start.isoformat(), "timeZone": "America/Chicago"},
+            "end": {"dateTime": end.isoformat(), "timeZone": "America/Chicago"},
+        }
+        if location:
+            event["location"] = location
+        if recurring_event_id:
+            event["recurringEventId"] = recurring_event_id
+        self.events.append(event)
+
+    def add_all_day(self, event_id: str, summary: str, day: date) -> None:
+        self.events.append(
+            {
+                "id": event_id,
+                "summary": summary,
+                "start": {"date": day.isoformat()},
+                "end": {"date": (day + timedelta(days=1)).isoformat()},  # exclusive, as in Google
+            }
+        )
+
+    def add_weekly(
+        self, base_id: str, summary: str, start: datetime, end: datetime, *, weeks: int
+    ) -> None:
+        """A weekly series, stored as the single occurrences ``singleEvents=true`` would return."""
+        for n in range(weeks):
+            shift = timedelta(weeks=n)
+            self.add_event(
+                f"{base_id}_{n}", summary, start + shift, end + shift, recurring_event_id=base_id
+            )
+
+    def _list(self, request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        assert request.headers["Authorization"] == f"Bearer {self._access_token}"
+        assert params["singleEvents"] == "true"
+        assert params["orderBy"] == "startTime"
+        self.ranges.append((params["timeMin"], params["timeMax"]))
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        time_min = datetime.fromisoformat(params["timeMin"])
+        time_max = datetime.fromisoformat(params["timeMax"])
+        found = [
+            e
+            for e in self.events
+            if _event_time(e["start"], time_min) < time_max
+            and _event_time(e["end"], time_min) > time_min
+        ]
+        found.sort(key=lambda e: _event_time(e["start"], time_min).astimezone(UTC))
+        return httpx.Response(200, json={"kind": "calendar#events", "items": found})

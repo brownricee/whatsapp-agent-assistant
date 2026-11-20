@@ -78,6 +78,7 @@ def configure_logging(level: str = "INFO") -> None:
     root.addHandler(handler)
     root.setLevel(level.upper())
 
-    # These log full request URLs, which can carry OAuth codes and link tokens.
-    for noisy in ("httpx", "httpcore"):
+    # These log full request URLs, which can carry OAuth codes and link tokens; the Anthropic SDK
+    # logs whole request bodies (the user's message and the system prompt) when debugging.
+    for noisy in ("httpx", "httpcore", "anthropic"):
         logging.getLogger(noisy).setLevel(logging.WARNING)

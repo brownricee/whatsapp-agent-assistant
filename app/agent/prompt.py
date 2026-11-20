@@ -1,0 +1,57 @@
+"""The system prompt: the user's "now", a date table, today's events and the rules."""
+
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from app.core.dates import add_duration
+
+RULES = (
+    "You are a WhatsApp assistant that manages the user's Google Calendar. So far you can only "
+    "read it (the list_events tool); you cannot add, move or delete events yet, so say so "
+    "plainly if asked.\n"
+    "\n"
+    "Rules:\n"
+    '- Never work out dates yourself. Pass the user\'s own words ("tomorrow", "friday") to '
+    "the tools; the server resolves them. The date table below is only for reading dates back "
+    "to the user.\n"
+    '- Always state absolute dates back to the user ("Friday, Nov 20"), not just '
+    '"tomorrow".\n'
+    "- Never invent events. Only report what a tool returned. If a tool returns an error, say "
+    "what could not be done; if Google Calendar is unreachable, say so.\n"
+    "- If nothing is scheduled, say plainly that nothing is on the calendar for that day.\n"
+    '- Mention all-day events and label them "all day". List events in time order.\n'
+    "- If the request is ambiguous, ask a short question instead of guessing.\n"
+    "- Reply in short plain text suitable for WhatsApp: no markdown, no tables, about 8 lines "
+    "at most."
+)
+
+
+def _span(event: dict[str, Any]) -> str:
+    return "all day" if event["all_day"] else str(event["time"])
+
+
+def build_system_prompt(
+    *, now: datetime, tz: ZoneInfo, todays_events: list[dict[str, Any]] | None
+) -> str:
+    """``todays_events`` are described events (see ``describe_event``); None leaves the summary
+    out, because Calendar could not be read."""
+    local = now.astimezone(tz)
+    today = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    days = [add_duration(today, timedelta(days=n)) for n in range(14)]
+    table = "\n".join(
+        f"{day:%Y-%m-%d} {day:%A}{' (today)' if n == 0 else ''}" for n, day in enumerate(days)
+    )
+    parts = [
+        RULES,
+        f"Current date and time: {local:%A}, {local:%B} {local.day}, {local.year}, "
+        f"{local:%H:%M} ({tz.key}).",
+        f"The next 14 days:\n{table}",
+    ]
+    if todays_events is not None:
+        if todays_events:
+            lines = "\n".join(f"- {_span(e)}: {e['title']}" for e in todays_events)
+            parts.append(f"Today's calendar:\n{lines}")
+        else:
+            parts.append("Today's calendar: nothing scheduled.")
+    return "\n\n".join(parts)
