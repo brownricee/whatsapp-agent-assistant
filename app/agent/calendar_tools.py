@@ -58,6 +58,7 @@ def describe_event(event: CalendarEvent, tz: ZoneInfo) -> dict[str, Any]:
             "end": last.isoformat(),
         }
     described["recurring"] = event.recurring
+    described["bot_created"] = event.bot_created
     if event.location:
         described["location"] = event.location
     return described
