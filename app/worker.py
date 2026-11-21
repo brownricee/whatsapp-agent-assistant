@@ -74,6 +74,7 @@ from app.core.logging import configure_logging
 from app.core.token_cipher import TokenCipher
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.google_link import link_prompt_key
+from app.integrations.google_calendar import GoogleAccessLost
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 from app.queue import enqueue_process_message, enqueue_send_notice
 from app.rate_limit import allow_message
@@ -90,6 +91,12 @@ LINK_PROMPT = "Link your Google Calendar (this link works for 15 minutes): {url}
 # A text from a user with no Google credentials: no agent run, a fresh link every time.
 CONNECT_REPLY = (
     "Connect Google Calendar first, then ask me again. This link works for 15 minutes: {url}"
+)
+
+# Google refused the user's grant (revoked): their credentials were deleted, they must link again.
+ACCESS_LOST_REPLY = (
+    "Google access was lost, so I can't see your calendar. Link it again, then ask me again. "
+    "This link works for 15 minutes: {url}"
 )
 
 # The fixed reply when a user is over the agent's rate limit (no LLM call is made).
@@ -402,16 +409,23 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         elif not await _count_against_rate_limit(redis, user_id, inbound_id):
             body = RATE_LIMIT_REPLY
         else:
-            body = await agent_reply(
-                sessions=sessions,
-                http=ctx["http"],
-                llm=ctx["llm"],
-                cipher=ctx["cipher"],
-                user_id=user_id,
-                inbound_message_id=inbound_id,
-                text=claimed.body,
-                now=ctx["clock"](),
-            )
+            try:
+                body = await agent_reply(
+                    sessions=sessions,
+                    http=ctx["http"],
+                    llm=ctx["llm"],
+                    cipher=ctx["cipher"],
+                    user_id=user_id,
+                    inbound_message_id=inbound_id,
+                    text=claimed.body,
+                    now=ctx["clock"](),
+                )
+            except GoogleAccessLost:
+                # The credentials are gone, so the user is unlinked again: say so, with a link.
+                logger.warning(
+                    "google access lost; credentials deleted", extra={"user_id": str(user_id)}
+                )
+                body = ACCESS_LOST_REPLY.format(url=_link_url(user_id))
     else:
         body = _reply_text(claimed)
         prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
