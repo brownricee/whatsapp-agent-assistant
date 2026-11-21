@@ -6,121 +6,26 @@ action out, but never in the run that proposed it, and never once it has expired
 ``cancel_action`` drops it. An open row is good for ``EXPIRY``; past that it is set to ``expired``
 whenever it is read (``open_action``, confirm or cancel).
 
-Each action type has a payload model (what the model passes), a ``prepare`` step (the stored
-snapshot and the summary shown to the user) and an ``execute`` step. The first is
-``delete_event``: there is deliberately no direct delete tool.
+The action types (``delete_event``, ``update_event``, ``bulk_create_events``) are in
+``action_types``: each validates its payload, prepares a snapshot and summary, and executes.
 """
 
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.event_text import clock_label, day_label
+from app.agent.action_types import ACTION_TYPES, MAX_BULK_EVENTS, Refused
+from app.agent.event_text import clock_label
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.db.models import PendingAction, PendingActionStatus
-from app.user_calendar import Event
 
 EXPIRY = timedelta(minutes=15)
 EXPIRY_TEXT = f"{EXPIRY // timedelta(minutes=1)} minutes"
-
-
-# --- Action types -------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Prepared:
-    payload: dict[str, Any]  # stored on the row: what execute needs, plus a snapshot
-    summary: str  # what will happen, for the user, e.g. "Delete Dentist on Friday, ..."
-
-
-@dataclass(frozen=True)
-class Outcome:
-    ok: bool  # executed; False: failed for good (the row ends ``failed``)
-    result: dict[str, Any]  # stored on the row and shown to the model
-
-
-@dataclass(frozen=True)
-class ActionType[P: BaseModel]:
-    name: str
-    payload_model: type[P]
-    prepare: Callable[[ToolContext, P], Awaitable[Prepared]]
-    execute: Callable[[ToolContext, dict[str, Any]], Awaitable[Outcome]]
-
-
-class DeleteEventPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str = Field(min_length=1)
-
-
-class DeleteEventSnapshot(BaseModel):
-    event_id: str
-    title: str
-    start: datetime
-    end: datetime
-    all_day: bool
-
-
-def _event_when(event: Event) -> str:
-    day = day_label(event.start.date())
-    if event.all_day:
-        return f"{day} (all day)"
-    return f"{day}, {clock_label(event.start)} - {clock_label(event.end)}"
-
-
-async def _prepare_delete(ctx: ToolContext, payload: DeleteEventPayload) -> Prepared:
-    event = await ctx.calendar.event(payload.event_id)
-    if event is None:
-        raise ToolError(
-            "There is no event with that id. Find it with search_events or list_events and use "
-            "the id they return; do not guess."
-        )
-    snapshot = DeleteEventSnapshot(
-        event_id=event.id,
-        title=event.title,
-        start=event.start,
-        end=event.end,
-        all_day=event.all_day,
-    )
-    kind = "recurring event occurrence" if event.recurring else "event"
-    owner = "added by you" if event.bot_created else "the user's own"
-    return Prepared(
-        payload=snapshot.model_dump(mode="json"),
-        summary=f"Delete {event.title} on {_event_when(event)} ({kind}, {owner})",
-    )
-
-
-async def _execute_delete(ctx: ToolContext, payload: dict[str, Any]) -> Outcome:
-    snapshot = DeleteEventSnapshot.model_validate(payload)
-    if await ctx.calendar.delete(snapshot.event_id):
-        return Outcome(True, {"deleted": snapshot.title})
-    return Outcome(
-        False,
-        {
-            "error": "event_gone",
-            "note": (
-                f"{snapshot.title} was already gone from the calendar (deleted or moved "
-                "elsewhere), so nothing was deleted. Tell the user."
-            ),
-        },
-    )
-
-
-DELETE_EVENT = ActionType(
-    name="delete_event",
-    payload_model=DeleteEventPayload,
-    prepare=_prepare_delete,
-    execute=_execute_delete,
-)
-
-ACTION_TYPES: dict[str, ActionType[Any]] = {DELETE_EVENT.name: DELETE_EVENT}
 
 
 # --- Reading ------------------------------------------------------------------------------------
@@ -215,13 +120,23 @@ def _not_done(action: PendingAction, flag: str, note: str | None = None) -> dict
 
 
 class ProposeActionInput(BaseModel):
-    action_type: Literal["delete_event"] = Field(
-        description="What to do. delete_event deletes one calendar event."
+    action_type: Literal["delete_event", "update_event", "bulk_create_events"] = Field(
+        description=(
+            "What to do. delete_event deletes one event; update_event moves or edits one of the "
+            "user's own events; bulk_create_events adds more than 3 events at once."
+        )
     )
     payload: dict[str, Any] = Field(
         description=(
-            'The action\'s data. delete_event: {"event_id": "<id>"} with the id search_events or '
-            "list_events returned for the event."
+            'The action\'s data. delete_event: {"event_id": "<id>"}. update_event: {"event_id": '
+            '"<id>"} plus only what changes, with the update_event tool\'s fields (start, end, '
+            'title, location, description, allow_conflicts). bulk_create_events: {"events": '
+            '[{"title": ..., "start": ..., "end": ..., "repeat_weekly": n}, ...]}: start and end '
+            "in the user's words with the day, as for create_event; repeat_weekly (default 1) "
+            "repeats an item that many weeks in a row, so 'Tue and Thu 7-9pm for 3 weeks' is two "
+            "items ('Tuesday 7pm' to 'Tuesday 9pm', and Thursday) with repeat_weekly 3. 2 to "
+            f"{MAX_BULK_EVENTS} events in all; location and description optional. Ids come from "
+            "search_events or list_events."
         )
     )
 
@@ -235,7 +150,10 @@ async def propose_action(ctx: ToolContext, args: ProposeActionInput) -> dict[str
             f"{'.'.join(str(p) for p in e['loc']) or 'payload'}: {e['msg']}" for e in exc.errors()
         )
         raise ToolError(f"Invalid payload for {action_type.name}: {problems}") from None
-    prepared = await action_type.prepare(ctx, payload)
+    try:
+        prepared = await action_type.prepare(ctx, payload)
+    except Refused as refused:
+        return refused.result
     superseded = await ctx.session.execute(
         update(PendingAction)
         .where(
@@ -322,8 +240,10 @@ async def cancel_action(ctx: ToolContext, args: CancelActionInput) -> dict[str, 
 PROPOSE_ACTION = Tool(
     name="propose_action",
     description=(
-        "Store a change that needs the user's yes first as the open pending action; the only way "
-        "to delete an event (bot-created or not). Supersedes any other open one and "
+        "Store a change that needs the user's yes first as the open pending action: the only way "
+        "to delete an event (bot-created or not), to move or edit one of the user's own events, "
+        "or to add more than 3 events at once. A move onto a conflict is not stored: the "
+        "conflicts come back with proposed false. Supersedes any other open one and "
         "returns a summary to show the user with a yes-or-no question. Nothing changes until "
         "confirm_action runs on the user's yes in a later message."
     ),

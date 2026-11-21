@@ -108,7 +108,8 @@ class FakeCalendar:
     ``[timeMin, timeMax)``, filters on ``q`` (case-insensitive substring of the title or
     description), returns at most ``maxResults`` with a ``nextPageToken`` when more matched, and
     records every requested range and ``q``. ``calendars.get('primary')`` answers with
-    ``time_zone`` (the User Timezone); ``fail_with`` fails every route.
+    ``time_zone`` (the User Timezone); ``fail_with`` fails every route and ``failing_inserts``
+    fails chosen ``events.insert`` calls.
     """
 
     def __init__(self, mock: Any, access_token: str) -> None:
@@ -119,6 +120,8 @@ class FakeCalendar:
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
+        self.insert_attempts = 0  # events.insert calls, failed ones included
+        self.failing_inserts: set[int] = set()  # attempt numbers (1-based) answered with a 500
         self.patches: list[tuple[str, dict[str, Any]]] = []  # (id, body) of every events.patch
         self.time_zone = "America/Chicago"  # the primary calendar's timeZone
         self.deletes: list[str] = []  # the event id of every events.delete, in order
@@ -250,6 +253,9 @@ class FakeCalendar:
             return denied
         if self.fail_with is not None:
             return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        self.insert_attempts += 1
+        if self.insert_attempts in self.failing_inserts:
+            return httpx.Response(500, json={"error": {"code": 500}})
         body = json.loads(request.content)
         self.inserts.append(body)
         event = {**body, "id": f"created_{len(self.inserts)}"}
