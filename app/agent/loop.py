@@ -17,6 +17,7 @@ import anthropic
 import httpx
 
 from app.agent.tools import ToolContext, ToolRegistry
+from app.integrations.google_calendar import GoogleAccessLost
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ RESULT_PREVIEW_CHARS = 200
 # ``AgentResult.error`` for the runs that ended in the fallback without an exception.
 ERROR_ITERATION_CAP = "iteration_cap"
 ERROR_EMPTY_REPLY = "empty_reply"
+ERROR_ACCESS_LOST = "google_access_lost"  # the run ended on ``GoogleAccessLost``
 
 
 @dataclass
@@ -60,6 +62,8 @@ async def run_agent(
     result = AgentResult()
     try:
         await _loop(client, model, system, history, user_text, registry, ctx, result)
+    except GoogleAccessLost:
+        result.error = ERROR_ACCESS_LOST  # the caller records the run, then ends it
     finally:
         result.latency_ms = int((time.monotonic() - started) * 1000)
     return result

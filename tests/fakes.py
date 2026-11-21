@@ -98,6 +98,14 @@ def _event_time(value: dict[str, str], zone_of: datetime) -> datetime:
     return datetime.combine(date.fromisoformat(value["date"]), time(0), tzinfo=zone_of.tzinfo)
 
 
+def _ignored_by_free_busy(event: dict[str, Any]) -> bool:
+    """FreeBusy skips events shown as Free and ones the calendar owner declined."""
+    declined = any(
+        a.get("self") and a.get("responseStatus") == "declined" for a in event.get("attendees", [])
+    )
+    return event.get("transparency") == "transparent" or declined
+
+
 class FakeCalendar:
     """An in-memory primary calendar answering ``events.list`` and ``freeBusy`` the way Google does.
 
@@ -132,6 +140,8 @@ class FakeCalendar:
         description: str | None = None,
         recurring_event_id: str | None = None,
         bot_created: bool = False,
+        transparent: bool = False,
+        declined: bool = False,
     ) -> None:
         event: dict[str, Any] = {
             "id": event_id,
@@ -145,6 +155,10 @@ class FakeCalendar:
             event["description"] = description
         if recurring_event_id:
             event["recurringEventId"] = recurring_event_id
+        if transparent:
+            event["transparency"] = "transparent"  # shown as Free
+        if declined:
+            event["attendees"] = [{"self": True, "responseStatus": "declined"}]
         if bot_created:
             event["extendedProperties"] = {"private": {"botCreated": "true"}}
         self.events.append(event)
@@ -200,6 +214,7 @@ class FakeCalendar:
                 "end": _event_time(e["end"], time_min).isoformat(),
             }
             for e in self._overlapping(time_min, time_max)
+            if not _ignored_by_free_busy(e)
         ]
         return httpx.Response(200, json={"calendars": {"primary": {"busy": busy}}})
 
