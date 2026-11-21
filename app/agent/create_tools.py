@@ -1,0 +1,109 @@
+"""The ``create_event`` tool: one event per call, never a double-booking by accident."""
+
+from datetime import timedelta
+from typing import Any
+
+from pydantic import BaseModel, Field, model_validator
+
+from app.agent.calendar_tools import calendar_unreachable, describe_event, sort_events
+from app.agent.tools import Tool, ToolContext, ToolError
+from app.core.dates import DateResolutionError, add_duration, resolve_datetime
+from app.integrations.google_calendar import CalendarError
+
+DEFAULT_DURATION = timedelta(hours=1)
+
+ONE_EVENT_PER_CALL = (
+    "create_event makes one event per call (one event per call, no lists). For several events "
+    "tell the user bulk adds are not available yet."
+)
+
+
+class CreateEventInput(BaseModel):
+    title: str = Field(description="The event's title, e.g. 'CS 429 study session'.")
+    start: str = Field(
+        description=(
+            "When it starts, in the user's own words with the day and the time, resolved by the "
+            "server in the user's timezone: 'Thursday 7pm', 'tomorrow 3pm', 'Oct 30 9am', or an "
+            "ISO local time like 2026-10-30T19:00 (no offset). Do not work out dates yourself."
+        )
+    )
+    end: str | None = Field(
+        default=None,
+        description=(
+            "When it ends, same format as start and including the day ('Thursday 9pm', not "
+            "'9pm'). Leave out if the user gave only a start: the event is then 1 hour long."
+        ),
+    )
+    description: str | None = Field(default=None, description="Optional notes for the event.")
+    location: str | None = Field(default=None, description="Optional place.")
+    allow_conflicts: bool = Field(
+        default=False,
+        description=(
+            "Leave false. Set true only after the user has been shown the conflict and has "
+            "explicitly asked to book it anyway."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _single_event(cls, data: Any) -> Any:
+        if isinstance(data, dict) and any(isinstance(v, list) for v in data.values()):
+            raise ValueError(ONE_EVENT_PER_CALL)
+        return data
+
+
+async def create_event(ctx: ToolContext, args: CreateEventInput) -> dict[str, Any]:
+    title = args.title.strip()
+    if not title:
+        raise ToolError("The event has no title. Ask the user what to call it.")
+    try:
+        start = resolve_datetime(args.start, now=ctx.now, tz=ctx.tz)
+        end = resolve_datetime(args.end, now=ctx.now, tz=ctx.tz) if args.end else None
+    except DateResolutionError as exc:
+        raise ToolError(f"{exc}. Ask the user when they mean; do not guess.") from None
+    assumed: str | None = None
+    if end is None:
+        end = add_duration(start, DEFAULT_DURATION)
+        assumed = "No end time was given, so the event is assumed to last 1 hour. Say so."
+    if end <= start:
+        raise ToolError("The event ends before it starts. Ask the user when it should end.")
+
+    try:
+        if not args.allow_conflicts:
+            clashing = (await ctx.calendar.list_events(start, end)).events
+            if clashing:
+                return {
+                    "created": False,
+                    "conflicts": [describe_event(e, ctx.tz) for e in sort_events(clashing, ctx.tz)],
+                    "note": (
+                        "Nothing was created. Name the conflicting events and ask whether to "
+                        "book it anyway."
+                    ),
+                }
+        event = await ctx.calendar.insert_event(
+            title=title,
+            start=start,
+            end=end,
+            description=args.description,
+            location=args.location,
+        )
+    except CalendarError as exc:
+        raise calendar_unreachable(exc) from None
+    result: dict[str, Any] = {"created": True, "event": describe_event(event, ctx.tz)}
+    if assumed:
+        result["assumed"] = assumed
+    return result
+
+
+CREATE_EVENT = Tool(
+    name="create_event",
+    description=(
+        "Add one event to the user's Google Calendar (primary). First checks the time for "
+        "overlapping events: if any exist it creates nothing and returns them as conflicts. "
+        "With only a start the event is 1 hour long and the result says so. Creates exactly one "
+        "event per call. allow_conflicts=true books over a conflict, only after the user has seen "
+        "it and explicitly asked."
+    ),
+    input_model=CreateEventInput,
+    handler=create_event,
+)

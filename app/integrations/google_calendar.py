@@ -1,10 +1,12 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-Two calls: ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
-occurrences) ordered by start, optionally filtered by ``q``; and ``freeBusy`` for the busy
-intervals of a range. The access token comes from a ``TokenSource``, which keeps
-it fresh; a 401 triggers one refresh and one retry. The token only ever appears in the
-Authorization header, and no error raised here carries it or any event content.
+Three calls: ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
+occurrences) ordered by start, optionally filtered by ``q``; ``freeBusy`` for the busy intervals
+of a range; and ``events.insert``. Every event the bot inserts carries a private extended property
+(``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a user-owned one.
+The access token comes from a ``TokenSource``, which keeps it fresh; a 401 triggers one refresh and
+one retry. The token only ever appears in the Authorization header, and no error raised here
+carries it or any event content.
 """
 
 from collections.abc import Awaitable, Callable
@@ -17,6 +19,7 @@ import httpx
 CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
 FREEBUSY_URL = f"{CALENDAR_API_BASE}/freeBusy"
 MAX_EVENTS = 100
+BOT_CREATED_PROPERTY = "botCreated"  # private extended property, value "true"
 
 
 class CalendarError(Exception):
@@ -58,6 +61,7 @@ class CalendarEvent:
     all_day: bool
     recurring: bool
     location: str | None
+    bot_created: bool = False  # carries the bot's private marker: a Bot-created Event
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,8 @@ def _parse_event(raw: dict[str, Any]) -> CalendarEvent:
         all_day=not isinstance(start, datetime),
         recurring="recurringEventId" in raw,
         location=raw.get("location"),
+        bot_created=raw.get("extendedProperties", {}).get("private", {}).get(BOT_CREATED_PROPERTY)
+        == "true",
     )
 
 
@@ -153,6 +159,36 @@ class CalendarClient:
                 FREEBUSY_URL, headers={"Authorization": f"Bearer {token}"}, json=payload
             ),
             parse,
+        )
+
+    async def insert_event(
+        self,
+        *,
+        title: str,
+        start: datetime,
+        end: datetime,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> CalendarEvent:
+        """Create one event on the primary calendar (aware datetimes), marked as bot-created.
+        The new event as Google stored it."""
+        payload: dict[str, Any] = {
+            "summary": title,
+            "start": {"dateTime": start.isoformat()},
+            "end": {"dateTime": end.isoformat()},
+            "extendedProperties": {"private": {BOT_CREATED_PROPERTY: "true"}},
+        }
+        if description:
+            payload["description"] = description
+        if location:
+            payload["location"] = location
+        return await self._call(
+            lambda token: self._http.post(
+                f"{CALENDAR_API_BASE}/calendars/primary/events",
+                headers={"Authorization": f"Bearer {token}"},
+                json=payload,
+            ),
+            _parse_event,
         )
 
     async def _call[T](
