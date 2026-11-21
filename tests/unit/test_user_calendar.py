@@ -66,6 +66,14 @@ async def test_opening_settles_on_the_primary_calendars_timezone(
     assert user_calendar.tz == ZoneInfo("America/New_York")
 
 
+async def test_whitespace_around_the_zone_google_gives_is_ignored(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.time_zone = " America/New_York\n"
+
+    assert (await _open(http, fallback=LONDON)).tz == ZoneInfo("America/New_York")
+
+
 @pytest.mark.parametrize("unusable", ["Mars/Olympus", ""])
 async def test_a_zone_google_gives_that_is_not_a_usable_iana_name_means_the_fallback(
     unusable: str, http: httpx.AsyncClient, calendar: FakeCalendar
@@ -190,13 +198,13 @@ async def test_more_events_than_google_returns_in_one_page_is_reported_as_trunca
     friday = DateRange(at(20, 0), at(21, 0))
 
     listed = await user_calendar.events(friday)
-    clashing = await user_calendar.conflicts(friday)
+    conflicts = await user_calendar.conflicts(friday)
     free = await user_calendar.free_time(
         friday, min_duration=timedelta(minutes=30), earliest_hour=8, latest_hour=22
     )
 
     assert len(listed.events) == 100
-    assert (listed.truncated, clashing.truncated, free.truncated) == (True, True, True)
+    assert (listed.truncated, conflicts.truncated, free.truncated) == (True, True, True)
 
 
 async def test_insert_adds_one_bot_created_event_and_returns_it_in_the_user_timezone(

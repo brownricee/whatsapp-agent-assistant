@@ -1,5 +1,6 @@
 """Every registered tool is a valid Anthropic tool definition, requests a tool cannot act on are
-refused before Calendar is asked, and the worker needs its API key."""
+refused before Calendar is asked, a truncated calendar read is never mistaken for a complete one,
+and the worker needs its API key."""
 
 import json
 import re
@@ -13,10 +14,42 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.registry import default_registry
 from app.agent.tools import ToolContext
-from app.user_calendar import UserCalendar
+from app.user_calendar import Events, FreeTime, UserCalendar
 from app.worker import startup
 
 CHICAGO = ZoneInfo("America/Chicago")
+NOW = datetime(2026, 11, 19, 10, 0, tzinfo=CHICAGO)
+
+
+class StubCalendar:
+    """Stands in for UserCalendar at the tools' seam: every read finds nothing, with Google's page
+    cut short when ``truncated``; reads are counted and any insert fails the tool."""
+
+    def __init__(self, *, truncated: bool = False) -> None:
+        self.tz = CHICAGO
+        self.truncated = truncated
+        self.reads = 0
+
+    async def conflicts(self, span: Any) -> Events:
+        self.reads += 1
+        return Events([], self.truncated)
+
+    async def free_time(self, span: Any, **hours: Any) -> FreeTime:
+        self.reads += 1
+        return FreeTime([], [], self.truncated)
+
+    async def insert(self, **fields: Any) -> Any:
+        raise AssertionError("nothing should be booked")
+
+
+def _ctx(calendar: Any) -> ToolContext:
+    return ToolContext(
+        user_id=uuid.uuid4(),
+        session=cast(AsyncSession, None),
+        calendar=cast(UserCalendar, calendar),
+        now=NOW,
+        inbound_message_id=uuid.uuid4(),
+    )
 
 
 def test_every_registered_tool_produces_a_valid_tool_schema() -> None:
@@ -59,19 +92,37 @@ def test_every_registered_tool_produces_a_valid_tool_schema() -> None:
 async def test_requests_a_tool_cannot_act_on_are_refused_without_asking_calendar(
     tool: str, args: dict[str, Any], says: str
 ) -> None:
-    ctx = ToolContext(
-        user_id=uuid.uuid4(),
-        session=cast(AsyncSession, None),
-        calendar=cast(UserCalendar, None),  # any Calendar call would fail the tool unexpectedly
-        now=datetime(2026, 11, 19, 10, 0, tzinfo=CHICAGO),
-        tz=CHICAGO,
-        inbound_message_id=uuid.uuid4(),
-    )
+    calendar = StubCalendar()
 
-    result = await default_registry().run(tool, args, ctx)
+    result = await default_registry().run(tool, args, _ctx(calendar))
 
     assert result.is_error
     assert says in json.loads(result.content)["error"]
+    assert calendar.reads == 0
+
+
+async def test_find_free_time_says_its_answer_may_be_incomplete_when_truncated() -> None:
+    result = await default_registry().run(
+        "find_free_time", {"when": "friday"}, _ctx(StubCalendar(truncated=True))
+    )
+
+    found = json.loads(result.content)
+    assert not result.is_error
+    assert found["truncated"] is True
+    assert "may be incomplete" in found["note"]
+
+
+async def test_create_event_books_nothing_when_a_truncated_check_found_no_conflicts() -> None:
+    calendar = StubCalendar(truncated=True)
+
+    result = await default_registry().run(
+        "create_event", {"title": "Study", "start": "Friday 3pm"}, _ctx(calendar)
+    )
+
+    found = json.loads(result.content)
+    assert not result.is_error
+    assert (found["created"], found["truncated"], found["conflicts"]) == (False, True, [])
+    assert "could not be checked for conflicts" in found["note"]
 
 
 async def test_the_worker_refuses_to_start_without_an_anthropic_api_key(

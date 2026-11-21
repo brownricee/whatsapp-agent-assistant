@@ -21,7 +21,7 @@ A Calendar Event counts as busy unless it is shown as Free or the user declined 
 _Avoid_: Blocked, occupied
 
 **Conflict**:
-A Busy Calendar Event that overlaps a time the user wants to book or move something to.
+A Busy Calendar Event that overlaps a time the user wants to book or move something to, or that falls inside the hours the user asks to be free in (the Conflicts in the way of "am I free Friday after 3?").
 _Avoid_: Clash, overlap, double-booking
 
 **User Timezone**:

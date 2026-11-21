@@ -190,8 +190,8 @@ async def agent_reply(
         try:
             calendar = await _open_calendar(session, user_id, client)
             tz = calendar.tz
-            local_now = now.astimezone(tz)
-            todays = await _todays_events(calendar, local_now)
+            user_now = now.astimezone(tz)
+            todays = await _todays_events(calendar, user_now)
         except GoogleAccessLost:
             _record_run(
                 session,
@@ -206,11 +206,10 @@ async def agent_reply(
             user_id=user_id,
             session=session,
             calendar=calendar,
-            now=local_now,
-            tz=tz,
+            now=user_now,
             inbound_message_id=inbound_message_id,
         )
-        system = build_system_prompt(now=local_now, tz=tz, todays_events=todays)
+        system = build_system_prompt(now=user_now, tz=tz, todays_events=todays)
         result = await run_agent(
             client=llm,
             model=model,

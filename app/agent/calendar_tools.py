@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.agent.event_text import describe_events, span_text
+from app.agent.event_text import describe_events, describe_range
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.core.dates import DateRange, DateResolutionError, add_duration, resolve_range
 
@@ -47,7 +47,7 @@ async def list_events(ctx: ToolContext, args: ListEventsInput) -> dict[str, Any]
     span = resolve_span(ctx, args.when, args.through)
     found = await ctx.calendar.events(span)
     return {
-        "range": span_text(span),
+        "range": describe_range(span),
         "count": len(found.events),
         "truncated": found.truncated,
         "events": describe_events(found.events),
@@ -99,7 +99,7 @@ async def search_events(ctx: ToolContext, args: SearchEventsInput) -> dict[str, 
     found = await ctx.calendar.events(span, query=args.query.strip())
     return {
         "query": args.query.strip(),
-        "range": span_text(span),
+        "range": describe_range(span),
         "count": len(found.events),
         "truncated": found.truncated,
         "events": describe_events(found.events),

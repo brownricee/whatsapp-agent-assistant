@@ -1,4 +1,4 @@
-"""The ``create_event`` tool: one event per call, never a double-booking by accident."""
+"""The ``create_event`` tool: one event per call, never booked over a Conflict by accident."""
 
 from datetime import timedelta
 from typing import Any
@@ -14,6 +14,11 @@ DEFAULT_DURATION = timedelta(hours=1)
 ONE_EVENT_PER_CALL = (
     "create_event makes one event per call (one event per call, no lists). For several events "
     "tell the user bulk adds are not available yet."
+)
+
+CHECK_INCOMPLETE_NOTE = (
+    "Nothing was created: the calendar has more events around this time than could be read at "
+    "once, so it could not be checked for conflicts. Say so, and ask whether to book it anyway."
 )
 
 
@@ -38,8 +43,8 @@ class CreateEventInput(BaseModel):
     allow_conflicts: bool = Field(
         default=False,
         description=(
-            "Leave false. Set true only after the user has been shown the conflict and has "
-            "explicitly asked to book it anyway."
+            "Leave false. Set true only after the user has been shown the conflict (or told the "
+            "conflict check was incomplete) and has explicitly asked to book it anyway."
         ),
     )
 
@@ -68,15 +73,22 @@ async def create_event(ctx: ToolContext, args: CreateEventInput) -> dict[str, An
         raise ToolError("The event ends before it starts. Ask the user when it should end.")
 
     if not args.allow_conflicts:
-        clashing = await ctx.calendar.conflicts(DateRange(start, end))
-        if clashing.events:
+        conflicts = await ctx.calendar.conflicts(DateRange(start, end))
+        if conflicts.events:
             return {
                 "created": False,
-                "conflicts": describe_events(clashing.events),
+                "conflicts": describe_events(conflicts.events),
                 "note": (
                     "Nothing was created. Name the conflicting events and ask whether to "
                     "book it anyway."
                 ),
+            }
+        if conflicts.truncated:  # a Busy event may be on the page Google did not return
+            return {
+                "created": False,
+                "conflicts": [],
+                "truncated": True,
+                "note": CHECK_INCOMPLETE_NOTE,
             }
     event = await ctx.calendar.insert(
         title=title,
@@ -96,7 +108,8 @@ CREATE_EVENT = Tool(
     description=(
         "Add one event to the user's Google Calendar (primary). First checks the time for "
         "overlapping busy events (ones shown as Free or declined do not count): if any exist it "
-        "creates nothing and returns them as conflicts. "
+        "creates nothing and returns them as conflicts; truncated means the check was incomplete "
+        "and nothing was created. "
         "With only a start the event is 1 hour long and the result says so. Creates exactly one "
         "event per call. allow_conflicts=true books over a conflict, only after the user has seen "
         "it and explicitly asked."
