@@ -110,7 +110,8 @@ async def find_free_time(ctx: ToolContext, args: FindFreeTimeInput) -> dict[str,
     in_the_way = [
         e
         for e in sort_events(found.events, ctx.tz)
-        if any((i := _as_interval(e, ctx.tz)).start < w.end and i.end > w.start for w in windows)
+        if not (e.transparent or e.declined)  # FreeBusy does not count these, so neither do we
+        and any((i := _as_interval(e, ctx.tz)).start < w.end and i.end > w.start for w in windows)
     ]
     return {
         "range": {"start": span.start.isoformat(), "end_exclusive": span.end.isoformat()},

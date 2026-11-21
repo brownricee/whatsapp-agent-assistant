@@ -17,7 +17,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.calendar_tools import todays_events
-from app.agent.loop import AgentResult, run_agent
+from app.agent.loop import ERROR_ACCESS_LOST, AgentResult, run_agent
 from app.agent.prompt import build_system_prompt
 from app.agent.registry import default_registry
 from app.agent.tools import ToolContext
@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, Direction, Message, MessageStatus, User
 from app.google_access import StoredGoogleToken
-from app.integrations.google_calendar import CalendarClient
+from app.integrations.google_calendar import CalendarClient, GoogleAccessLost
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +148,8 @@ async def agent_reply(
     """Run the agent for a linked user's text message; the reply, capped to WhatsApp's length.
 
     Raises ``GoogleAccessLost`` when Google no longer honours the user's grant (the credentials
-    are already deleted); the run ends there, with no ``agent_runs`` row.
+    are already deleted); the run ends there, after its ``agent_runs`` row (error
+    ``google_access_lost``) is written.
     """
     async with sessions() as session:
         tz = await _user_timezone(session, user_id)
@@ -174,12 +175,20 @@ async def agent_reply(
             tz=tz,
             inbound_message_id=inbound_message_id,
         )
-        system = build_system_prompt(
-            now=local_now,
-            tz=tz,
-            todays_events=await todays_events(calendar, now=local_now, tz=tz),
-        )
         model = get_settings().llm_model
+        try:
+            todays = await todays_events(calendar, now=local_now, tz=tz)
+        except GoogleAccessLost:
+            _record_run(
+                session,
+                user_id=user_id,
+                inbound_message_id=inbound_message_id,
+                model=model,
+                result=AgentResult(error=ERROR_ACCESS_LOST),
+            )
+            await session.commit()
+            raise
+        system = build_system_prompt(now=local_now, tz=tz, todays_events=todays)
         result = await run_agent(
             client=llm,
             model=model,
@@ -197,4 +206,6 @@ async def agent_reply(
             result=result,
         )
         await session.commit()
+    if result.error == ERROR_ACCESS_LOST:
+        raise GoogleAccessLost
     return cap_reply(result.reply)
