@@ -76,7 +76,7 @@ def _event_when(event: Event) -> str:
 
 
 async def _prepare_delete(ctx: ToolContext, payload: DeleteEventPayload) -> Prepared:
-    event = await ctx.calendar.get(payload.event_id)
+    event = await ctx.calendar.event(payload.event_id)
     if event is None:
         raise ToolError(
             "There is no event with that id. Find it with search_events or list_events and use "

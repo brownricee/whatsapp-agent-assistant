@@ -1,9 +1,10 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-Three calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
+Six calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
 ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
 occurrences) ordered by start, optionally filtered by ``q``; ``events.get``; ``events.insert``;
-and ``events.delete``. It is
+``events.patch``, which on an occurrence's id changes only that occurrence; and
+``events.delete``. It is
 ``UserCalendar``'s private adapter to Google. Every event the bot inserts carries a private
 extended property (``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a
 user-owned one.
@@ -34,10 +35,6 @@ class CalendarError(Exception):
     def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(reason)
-
-
-class EventNotFound(CalendarError):  # noqa: N818 - a state, like GoogleAccessLost
-    """Google has no such event (404), or it was deleted (410 Gone)."""
 
 
 class GoogleAccessLost(Exception):  # noqa: N818 - a state, not an error class of its own
@@ -194,31 +191,64 @@ class CalendarClient:
             _parse_event,
         )
 
-    async def get_event(self, event_id: str) -> CalendarEvent:
-        """One event by id. ``EventNotFound`` when Google has none, or only a cancelled one."""
+    async def get_event(self, event_id: str) -> CalendarEvent | None:
+        """One event by id (an occurrence's id for one occurrence); None if there is none."""
+        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        try:
+            return await self._call(
+                lambda token: self._http.get(url, headers={"Authorization": f"Bearer {token}"}),
+                _parse_event,
+            )
+        except CalendarError as exc:
+            if exc.reason in ("HTTP 404", "HTTP 410"):  # never existed, or deleted
+                return None
+            raise
 
-        def parse(body: dict[str, Any]) -> CalendarEvent:
-            if body.get("status") == "cancelled":
-                raise EventNotFound("cancelled")
-            return _parse_event(body)
-
+    async def patch_event(
+        self,
+        event_id: str,
+        *,
+        title: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> CalendarEvent:
+        """Change the given fields of one event (aware datetimes); the rest, the bot's marker
+        among them, stay as they are. The event as Google stored it."""
+        payload: dict[str, Any] = {}
+        if title is not None:
+            payload["summary"] = title
+        if start is not None:
+            payload["start"] = {"dateTime": start.isoformat()}
+        if end is not None:
+            payload["end"] = {"dateTime": end.isoformat()}
+        if description is not None:
+            payload["description"] = description
+        if location is not None:
+            payload["location"] = location
+        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
         return await self._call(
-            lambda token: self._http.get(
-                f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}",
-                headers={"Authorization": f"Bearer {token}"},
+            lambda token: self._http.patch(
+                url, headers={"Authorization": f"Bearer {token}"}, json=payload
             ),
-            parse,
+            _parse_event,
         )
 
-    async def delete_event(self, event_id: str) -> None:
-        """Delete one event. ``EventNotFound`` when it is not there (or was already deleted)."""
-        await self._call(
-            lambda token: self._http.delete(
-                f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}",
-                headers={"Authorization": f"Bearer {token}"},
-            ),
-            lambda body: None,
-        )
+    async def delete_event(self, event_id: str) -> bool:
+        """Delete one event (an occurrence's id deletes only that occurrence): True if deleted,
+        False if there was none (never existed, or already deleted)."""
+        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        try:
+            await self._call(
+                lambda token: self._http.delete(url, headers={"Authorization": f"Bearer {token}"}),
+                lambda body: None,
+            )
+        except CalendarError as exc:
+            if exc.reason in ("HTTP 404", "HTTP 410"):
+                return False
+            raise
+        return True
 
     async def _call[T](
         self,
@@ -233,8 +263,6 @@ class CalendarClient:
             if response.status_code == 401:
                 # The token may have been revoked or expired early: refresh once, retry once.
                 response = await send(await self._tokens.refresh())
-            if response.status_code in (404, 410):
-                raise EventNotFound(f"HTTP {response.status_code}")
             response.raise_for_status()
             return parse(response.json() if response.content else {})
         except httpx.HTTPStatusError as exc:
