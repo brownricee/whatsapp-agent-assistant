@@ -1,4 +1,6 @@
-"""The User Timezone comes from the primary Google Calendar on every message (#40).
+"""The User Timezone comes from the primary Google Calendar on every message (#40), and the run
+stores it; the stored copy is the fallback UserCalendar is opened with. How UserCalendar settles
+on a zone is tested in ``tests/unit/test_user_calendar.py``.
 
 Same setup as ``test_worker_agent.py``: real Postgres and Redis, a scripted Anthropic API and a
 fake Google Calendar. The clock is fixed: Thursday 2026-11-19, 16:00 UTC (10:00 in Chicago,
@@ -79,26 +81,6 @@ async def test_when_google_cannot_be_reached_the_stored_timezone_is_used_and_kep
     await _ask(client, db, worker_ctx)
 
     assert "Thursday, November 19, 2026, 16:00 (Europe/London)" in model.requests[0]["system"]
-    assert _stored_timezone(db) == "Europe/London"
-
-
-async def test_an_invalid_zone_from_google_falls_back_to_the_stored_one(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    _store_timezone(db, "Europe/London")
-    calendar.time_zone = "Mars/Olympus"
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script([say("hi")])
-
-    await _ask(client, db, worker_ctx)
-
-    assert "(Europe/London)" in model.requests[0]["system"]
-    assert calendar.ranges[0] == ("2026-11-19T00:00:00+00:00", "2026-11-20T00:00:00+00:00")
     assert _stored_timezone(db) == "Europe/London"
 
 

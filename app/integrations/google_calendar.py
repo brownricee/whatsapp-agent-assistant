@@ -1,10 +1,11 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-Four calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
+Three calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
 ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
-occurrences) ordered by start, optionally filtered by ``q``; ``freeBusy`` for the busy intervals
-of a range; and ``events.insert``. Every event the bot inserts carries a private extended property
-(``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a user-owned one.
+occurrences) ordered by start, optionally filtered by ``q``; and ``events.insert``. It is
+``UserCalendar``'s private adapter to Google. Every event the bot inserts carries a private
+extended property (``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a
+user-owned one.
 The access token comes from a ``TokenSource``, which keeps it fresh; a 401 triggers one refresh and
 one retry. The token only ever appears in the Authorization header, and no error raised here
 carries it or any event content.
@@ -18,7 +19,6 @@ from typing import Any, Protocol
 import httpx
 
 CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
-FREEBUSY_URL = f"{CALENDAR_API_BASE}/freeBusy"
 MAX_EVENTS = 100
 BOT_CREATED_PROPERTY = "botCreated"  # private extended property, value "true"
 
@@ -63,7 +63,7 @@ class CalendarEvent:
     recurring: bool
     location: str | None
     bot_created: bool = False  # carries the bot's private marker: a Bot-created Event
-    # FreeBusy ignores events shown as Free and ones the owner declined; these mirror that.
+    # What the Busy rule needs: shown as Free, or declined by the calendar's owner.
     transparent: bool = False
     declined: bool = False
 
@@ -154,36 +154,6 @@ class CalendarClient:
                 f"{CALENDAR_API_BASE}/calendars/primary/events",
                 headers={"Authorization": f"Bearer {token}"},
                 params=params,
-            ),
-            parse,
-        )
-
-    async def free_busy(
-        self, time_min: datetime, time_max: datetime
-    ) -> list[tuple[datetime, datetime]]:
-        """The busy intervals (aware datetimes) of ``[time_min, time_max)`` on the primary
-        calendar, in start order. Callers must not assume Google merged them."""
-        payload = {
-            "timeMin": time_min.isoformat(),
-            "timeMax": time_max.isoformat(),
-            "items": [{"id": "primary"}],
-        }
-
-        def parse(body: dict[str, Any]) -> list[tuple[datetime, datetime]]:
-            calendar = body["calendars"]["primary"]
-            if calendar.get("errors"):
-                raise ValueError("freeBusy reported an error for the calendar")
-            busy = [
-                (datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"]))
-                for b in calendar.get("busy", [])
-            ]
-            if any(start.tzinfo is None or end.tzinfo is None for start, end in busy):
-                raise ValueError("busy time has no offset")
-            return sorted(busy)
-
-        return await self._call(
-            lambda token: self._http.post(
-                FREEBUSY_URL, headers={"Authorization": f"Bearer {token}"}, json=payload
             ),
             parse,
         )

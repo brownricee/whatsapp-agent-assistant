@@ -58,11 +58,12 @@ async def test_whats_on_tomorrow_lists_the_seeded_events_from_the_calendar(
     model: ScriptedAnthropic,
     calendar: FakeCalendar,
 ) -> None:
-    calendar.add_event("e1", "CS 429 lecture", at(20, 9), at(20, 10, 15), location="GDC 2.216")
-    calendar.add_event("e2", "Dentist", at(20, 14), at(20, 15))
+    calendar.add_weekly("lecture", "CS 429 lecture", at(13, 9), at(13, 10, 15), weeks=3)
+    calendar.add_event("e2", "Dentist", at(20, 14), at(20, 15), location="Main St")
+    calendar.add_all_day("bday", "Alex's birthday", date(2026, 11, 20))
     calendar.add_event("e3", "Not tomorrow", at(21, 9), at(21, 10))
     send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "Friday, Nov 20: 9:00-10:15am CS 429 lecture (GDC 2.216); 2-3pm Dentist."
+    reply = "Friday, Nov 20: Alex's birthday (all day); 9:00-10:15am CS 429 lecture; 2-3pm Dentist."
     model.script([call_tool("list_events", {"when": "tomorrow"}), say(reply)])
 
     await _ask(client, db, worker_ctx)
@@ -70,64 +71,34 @@ async def test_whats_on_tomorrow_lists_the_seeded_events_from_the_calendar(
     assert sent_bodies(send) == [reply]
     assert ("2026-11-20T00:00:00-06:00", "2026-11-21T00:00:00-06:00") in calendar.ranges
     result = tool_result(model.requests[1])
-    assert [(e["title"], e["start"]) for e in result["events"]] == [
-        ("CS 429 lecture", "2026-11-20T09:00:00-06:00"),
-        ("Dentist", "2026-11-20T14:00:00-06:00"),
-    ]
-    assert result["events"][0]["location"] == "GDC 2.216"
+    birthday, lecture, dentist = result["events"]
+    assert birthday == {
+        "title": "Alex's birthday",
+        "all_day": True,
+        "date": "Friday, Nov 20, 2026",
+        "start": "2026-11-20",
+        "end": "2026-11-20",
+        "recurring": False,
+        "bot_created": False,
+    }
+    assert lecture == {
+        "title": "CS 429 lecture",
+        "all_day": False,
+        "date": "Friday, Nov 20, 2026",
+        "start": "2026-11-20T09:00:00-06:00",
+        "end": "2026-11-20T10:15:00-06:00",
+        "time": "9:00 AM - 10:15 AM",
+        "recurring": True,
+        "bot_created": False,
+    }
+    assert (dentist["title"], dentist["location"]) == ("Dentist", "Main St")
+    assert (result["count"], result["truncated"]) == (3, False)
     assert result["range"] == {
         "start": "2026-11-20T00:00:00-06:00",
         "end_exclusive": "2026-11-21T00:00:00-06:00",
     }
     assert model.requests[0]["model"] == "claude-sonnet-5-5"
     assert model.headers[0]["x-api-key"] == "test-anthropic-key"
-
-
-async def test_all_day_and_recurring_events_reach_the_model_correctly(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("one-off", "Coffee with Sam", at(20, 15), at(20, 16))
-    calendar.add_weekly("lecture", "CS 429 lecture", at(13, 11), at(13, 12, 15), weeks=3)
-    calendar.add_all_day("bday", "Alex's birthday", date(2026, 11, 20))
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script([call_tool("list_events", {"when": "tomorrow"}), say("ok")])
-
-    await _ask(client, db, worker_ctx)
-
-    events = tool_result(model.requests[1])["events"]
-    assert [(e["title"], e["all_day"], e["recurring"]) for e in events] == [
-        ("Alex's birthday", True, False),  # all-day first, flagged
-        ("CS 429 lecture", False, True),  # only tomorrow's occurrence of the series
-        ("Coffee with Sam", False, False),
-    ]
-    assert (events[0]["start"], events[0]["end"]) == ("2026-11-20", "2026-11-20")
-    assert events[0]["date"] == "Friday, Nov 20, 2026"
-    assert "time" not in events[0]
-    assert events[1]["time"] == "11:00 AM - 12:15 PM"
-
-
-async def test_an_empty_range_gives_an_empty_result_and_the_scripted_nothing_on_reply(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "Nothing on your calendar for Friday, Nov 20, 2026."
-    model.script([call_tool("list_events", {"when": "tomorrow"}), say(reply)])
-
-    await _ask(client, db, worker_ctx)
-
-    result = tool_result(model.requests[1])
-    assert (result["count"], result["events"]) == (0, [])
-    assert sent_bodies(send) == [reply]
 
 
 async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_rules(

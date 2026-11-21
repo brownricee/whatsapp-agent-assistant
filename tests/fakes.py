@@ -3,8 +3,8 @@
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
-timezone, events list with ``q`` search, FreeBusy and insert; later tickets extend it with more
-writes).
+timezone, events list with ``q`` search and ``maxResults``, and insert; later tickets extend it with
+more writes).
 """
 
 import json
@@ -18,7 +18,6 @@ from tests.support import GOOGLE_TOKEN_URL
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 CALENDAR_PRIMARY_URL = "https://www.googleapis.com/calendar/v3/calendars/primary"
 CALENDAR_EVENTS_URL = f"{CALENDAR_PRIMARY_URL}/events"
-CALENDAR_FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 
 Reply = tuple[int, dict[str, Any]]  # an HTTP status and its JSON body
 
@@ -100,22 +99,14 @@ def _event_time(value: dict[str, str], zone_of: datetime) -> datetime:
     return datetime.combine(date.fromisoformat(value["date"]), time(0), tzinfo=zone_of.tzinfo)
 
 
-def _ignored_by_free_busy(event: dict[str, Any]) -> bool:
-    """FreeBusy skips events shown as Free and ones the calendar owner declined."""
-    declined = any(
-        a.get("self") and a.get("responseStatus") == "declined" for a in event.get("attendees", [])
-    )
-    return event.get("transparency") == "transparent" or declined
-
-
 class FakeCalendar:
-    """An in-memory primary calendar answering ``events.list`` and ``freeBusy`` the way Google does.
+    """An in-memory primary calendar answering ``events.list`` the way Google does.
 
     It insists on ``singleEvents=true`` and ``orderBy=startTime``, answers 401 to any bearer token
     but ``access_token`` (so a test can expire it), returns only events overlapping
     ``[timeMin, timeMax)``, filters on ``q`` (case-insensitive substring of the title or
-    description), and records every requested range and ``q``. FreeBusy reports every event as busy
-    (all-day events from midnight to midnight), unmerged. ``calendars.get('primary')`` answers with
+    description), returns at most ``maxResults`` with a ``nextPageToken`` when more matched, and
+    records every requested range and ``q``. ``calendars.get('primary')`` answers with
     ``time_zone`` (the User Timezone); ``fail_with`` fails every route.
     """
 
@@ -123,7 +114,6 @@ class FakeCalendar:
         self.events: list[dict[str, Any]] = []
         self.ranges: list[tuple[str, str]] = []  # every events.list range
         self.queries: list[str | None] = []  # the ``q`` of every events.list, in order
-        self.freebusy_ranges: list[tuple[str, str]] = []
         self.fail_with: int | None = None
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
@@ -132,7 +122,6 @@ class FakeCalendar:
         mock.get(CALENDAR_PRIMARY_URL).mock(side_effect=self._get_primary)
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
         mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
-        mock.post(CALENDAR_FREEBUSY_URL).mock(side_effect=self._free_busy)
 
     def add_event(
         self,
@@ -229,26 +218,6 @@ class FakeCalendar:
             },
         )
 
-    def _free_busy(self, request: httpx.Request) -> httpx.Response:
-        if (denied := self._unauthorized(request)) is not None:
-            return denied
-        body = json.loads(request.content)
-        assert body["items"] == [{"id": "primary"}]
-        self.freebusy_ranges.append((body["timeMin"], body["timeMax"]))
-        if self.fail_with is not None:
-            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
-        time_min = datetime.fromisoformat(body["timeMin"])
-        time_max = datetime.fromisoformat(body["timeMax"])
-        busy = [
-            {
-                "start": _event_time(e["start"], time_min).isoformat(),
-                "end": _event_time(e["end"], time_min).isoformat(),
-            }
-            for e in self._overlapping(time_min, time_max)
-            if not _ignored_by_free_busy(e)
-        ]
-        return httpx.Response(200, json={"calendars": {"primary": {"busy": busy}}})
-
     def _insert(self, request: httpx.Request) -> httpx.Response:
         if (denied := self._unauthorized(request)) is not None:
             return denied
@@ -281,7 +250,10 @@ class FakeCalendar:
                 if needle in e["summary"].lower() or needle in e.get("description", "").lower()
             ]
         found.sort(key=lambda e: _event_time(e["start"], time_min).astimezone(UTC))
-        return httpx.Response(200, json={"kind": "calendar#events", "items": found})
+        page: dict[str, Any] = {"kind": "calendar#events", "items": found}
+        if len(found) > (limit := int(params["maxResults"])):
+            page = {**page, "items": found[:limit], "nextPageToken": "page-2"}
+        return httpx.Response(200, json=page)
 
 
 class FakeGoogleTokens:

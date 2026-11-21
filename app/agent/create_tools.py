@@ -5,10 +5,9 @@ from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.agent.calendar_tools import calendar_unreachable, describe_event, sort_events
+from app.agent.event_text import describe_event, describe_events
 from app.agent.tools import Tool, ToolContext, ToolError
-from app.core.dates import DateResolutionError, add_duration, resolve_datetime
-from app.integrations.google_calendar import CalendarError
+from app.core.dates import DateRange, DateResolutionError, add_duration, resolve_datetime
 
 DEFAULT_DURATION = timedelta(hours=1)
 
@@ -68,32 +67,25 @@ async def create_event(ctx: ToolContext, args: CreateEventInput) -> dict[str, An
     if end <= start:
         raise ToolError("The event ends before it starts. Ask the user when it should end.")
 
-    try:
-        if not args.allow_conflicts:
-            clashing = [
-                e
-                for e in (await ctx.calendar.list_events(start, end)).events
-                if not (e.transparent or e.declined)  # only Busy events are Conflicts
-            ]
-            if clashing:
-                return {
-                    "created": False,
-                    "conflicts": [describe_event(e, ctx.tz) for e in sort_events(clashing, ctx.tz)],
-                    "note": (
-                        "Nothing was created. Name the conflicting events and ask whether to "
-                        "book it anyway."
-                    ),
-                }
-        event = await ctx.calendar.insert_event(
-            title=title,
-            start=start,
-            end=end,
-            description=args.description,
-            location=args.location,
-        )
-    except CalendarError as exc:
-        raise calendar_unreachable(exc) from None
-    result: dict[str, Any] = {"created": True, "event": describe_event(event, ctx.tz)}
+    if not args.allow_conflicts:
+        clashing = await ctx.calendar.conflicts(DateRange(start, end))
+        if clashing.events:
+            return {
+                "created": False,
+                "conflicts": describe_events(clashing.events),
+                "note": (
+                    "Nothing was created. Name the conflicting events and ask whether to "
+                    "book it anyway."
+                ),
+            }
+    event = await ctx.calendar.insert(
+        title=title,
+        start=start,
+        end=end,
+        description=args.description,
+        location=args.location,
+    )
+    result: dict[str, Any] = {"created": True, "event": describe_event(event)}
     if assumed:
         result["assumed"] = assumed
     return result
