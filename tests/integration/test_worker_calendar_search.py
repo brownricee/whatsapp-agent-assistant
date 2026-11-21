@@ -175,6 +175,29 @@ async def test_am_i_free_friday_after_3_says_no_and_names_the_conflict(
     ]
 
 
+async def test_find_free_time_ignores_free_marked_and_declined_events_like_freebusy_does(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    calendar.add_event("fyi", "Office hours (FYI)", at(20, 16), at(20, 17), transparent=True)
+    calendar.add_event("no", "Optional sync", at(20, 18), at(20, 19), declined=True)
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("find_free_time", {"when": "friday", "earliest_hour": 15}), say("ok")])
+
+    await _ask(client, db, worker_ctx, "am I free Friday after 3?")
+
+    result = tool_result(model.requests[1])
+    assert result["free_throughout"] is True
+    assert result["conflicts"] == []
+    assert [(s["start"], s["end"]) for s in result["free_slots"]] == [
+        ("2026-11-20T15:00:00-06:00", "2026-11-20T22:00:00-06:00")
+    ]
+
+
 async def test_find_me_2_free_hours_this_weekend_returns_slots_inside_the_hour_window(
     client: httpx.AsyncClient,
     db: Engine,
