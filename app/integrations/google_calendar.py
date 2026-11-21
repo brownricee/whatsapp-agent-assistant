@@ -1,11 +1,13 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-One call so far, ``events.list`` with ``singleEvents=true`` (recurring events come back as their
-single occurrences) ordered by start. The access token comes from a ``TokenSource``, which keeps
+Two calls: ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
+occurrences) ordered by start, optionally filtered by ``q``; and ``freeBusy`` for the busy
+intervals of a range. The access token comes from a ``TokenSource``, which keeps
 it fresh; a 401 triggers one refresh and one retry. The token only ever appears in the
 Authorization header, and no error raised here carries it or any event content.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Protocol
@@ -13,6 +15,7 @@ from typing import Any, Protocol
 import httpx
 
 CALENDAR_API_BASE = "https://www.googleapis.com/calendar/v3"
+FREEBUSY_URL = f"{CALENDAR_API_BASE}/freeBusy"
 MAX_EVENTS = 100
 
 
@@ -90,11 +93,12 @@ class CalendarClient:
         self._http = http
         self._tokens = tokens
 
-    async def list_events(self, time_min: datetime, time_max: datetime) -> EventList:
-        """Events overlapping ``[time_min, time_max)`` (aware datetimes), in start order."""
-        token = await self._tokens.access_token()
-        if not token:
-            raise CalendarError("no access token")
+    async def list_events(
+        self, time_min: datetime, time_max: datetime, *, query: str | None = None
+    ) -> EventList:
+        """Events overlapping ``[time_min, time_max)`` (aware datetimes), in start order. A
+        ``query`` keeps only events whose title, description or the like contain it (Google's
+        ``q``)."""
         params = {
             "timeMin": time_min.isoformat(),
             "timeMax": time_max.isoformat(),
@@ -102,28 +106,73 @@ class CalendarClient:
             "orderBy": "startTime",
             "maxResults": str(MAX_EVENTS),
         }
-        try:
-            response = await self._get(token, params)
-            if response.status_code == 401:
-                # The token may have been revoked or expired early: refresh once, retry once.
-                response = await self._get(await self._tokens.refresh(), params)
-            response.raise_for_status()
-            body = response.json()
+        if query is not None:
+            params["q"] = query
+
+        def parse(body: dict[str, Any]) -> EventList:
             items: list[dict[str, Any]] = body.get("items", [])
             return EventList(
                 events=[_parse_event(item) for item in items],
                 truncated="nextPageToken" in body,
             )
+
+        return await self._call(
+            lambda token: self._http.get(
+                f"{CALENDAR_API_BASE}/calendars/primary/events",
+                headers={"Authorization": f"Bearer {token}"},
+                params=params,
+            ),
+            parse,
+        )
+
+    async def free_busy(
+        self, time_min: datetime, time_max: datetime
+    ) -> list[tuple[datetime, datetime]]:
+        """The busy intervals (aware datetimes) of ``[time_min, time_max)`` on the primary
+        calendar, in start order. Callers must not assume Google merged them."""
+        payload = {
+            "timeMin": time_min.isoformat(),
+            "timeMax": time_max.isoformat(),
+            "items": [{"id": "primary"}],
+        }
+
+        def parse(body: dict[str, Any]) -> list[tuple[datetime, datetime]]:
+            calendar = body["calendars"]["primary"]
+            if calendar.get("errors"):
+                raise ValueError("freeBusy reported an error for the calendar")
+            busy = [
+                (datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"]))
+                for b in calendar.get("busy", [])
+            ]
+            if any(start.tzinfo is None or end.tzinfo is None for start, end in busy):
+                raise ValueError("busy time has no offset")
+            return sorted(busy)
+
+        return await self._call(
+            lambda token: self._http.post(
+                FREEBUSY_URL, headers={"Authorization": f"Bearer {token}"}, json=payload
+            ),
+            parse,
+        )
+
+    async def _call[T](
+        self,
+        send: Callable[[str], Awaitable[httpx.Response]],
+        parse: Callable[[dict[str, Any]], T],
+    ) -> T:
+        token = await self._tokens.access_token()
+        if not token:
+            raise CalendarError("no access token")
+        try:
+            response = await send(token)
+            if response.status_code == 401:
+                # The token may have been revoked or expired early: refresh once, retry once.
+                response = await send(await self._tokens.refresh())
+            response.raise_for_status()
+            return parse(response.json())
         except httpx.HTTPStatusError as exc:
             raise CalendarError(f"HTTP {exc.response.status_code}") from None
         except httpx.HTTPError as exc:
             raise CalendarError(type(exc).__name__) from None
         except (ValueError, KeyError, TypeError, AttributeError):
             raise CalendarError("unusable response") from None
-
-    async def _get(self, token: str, params: dict[str, str]) -> httpx.Response:
-        return await self._http.get(
-            f"{CALENDAR_API_BASE}/calendars/primary/events",
-            headers={"Authorization": f"Bearer {token}"},
-            params=params,
-        )
