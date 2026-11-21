@@ -1,6 +1,6 @@
 """Every registered tool is a valid Anthropic tool definition, requests a tool cannot act on are
 refused before Calendar is asked, a truncated calendar read is never mistaken for a complete one,
-and the worker needs its API key."""
+a user-owned event is never changed directly, and the worker needs its API key."""
 
 import json
 import re
@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.registry import default_registry
 from app.agent.tools import ToolContext
-from app.user_calendar import Events, FreeTime, UserCalendar
+from app.user_calendar import Event, Events, FreeTime, UserCalendar
 from app.worker import startup
 
 CHICAGO = ZoneInfo("America/Chicago")
@@ -22,13 +22,18 @@ NOW = datetime(2026, 11, 19, 10, 0, tzinfo=CHICAGO)
 
 
 class StubCalendar:
-    """Stands in for UserCalendar at the tools' seam: every read finds nothing, with Google's page
-    cut short when ``truncated``; reads are counted and any insert fails the tool."""
+    """Stands in for UserCalendar at the tools' seam: every read finds nothing (but the ``events``
+    given by id), with Google's page cut short when ``truncated``; reads are counted and any
+    write fails the tool."""
 
-    def __init__(self, *, truncated: bool = False) -> None:
+    def __init__(self, *, truncated: bool = False, events: list[Event] | None = None) -> None:
         self.tz = CHICAGO
         self.truncated = truncated
         self.reads = 0
+        self._by_id = {e.id: e for e in events or []}
+
+    async def event(self, event_id: str) -> Event | None:
+        return self._by_id.get(event_id)
 
     async def conflicts(self, span: Any) -> Events:
         self.reads += 1
@@ -40,6 +45,9 @@ class StubCalendar:
 
     async def insert(self, **fields: Any) -> Any:
         raise AssertionError("nothing should be booked")
+
+    async def patch(self, event_id: str, **fields: Any) -> Any:
+        raise AssertionError("nothing should be changed")
 
 
 def _ctx(calendar: Any) -> ToolContext:
@@ -123,6 +131,46 @@ async def test_create_event_books_nothing_when_a_truncated_check_found_no_confli
     assert not result.is_error
     assert (found["created"], found["truncated"], found["conflicts"]) == (False, True, [])
     assert "could not be checked for conflicts" in found["note"]
+
+
+def _gym(*, bot_created: bool, all_day: bool = False) -> Event:
+    start = datetime(2026, 11, 19, 7, 0, tzinfo=CHICAGO)
+    end = datetime(2026, 11, 19, 8, 0, tzinfo=CHICAGO)
+    return Event("gym", "Gym", start, end, all_day, False, None, bot_created)
+
+
+@pytest.mark.parametrize(
+    ("args", "says"),
+    [
+        ({"event_id": "nope", "title": "Lift"}, "No event has the id"),
+        ({"event_id": "gym"}, "Nothing to change"),
+        ({"event_id": "gym", "title": "  "}, "empty title"),
+        ({"event_id": "gym", "start": "not a time"}, "Ask the user when"),
+        ({"event_id": "gym", "start": "Friday 9am", "end": "Friday 8am"}, "ends before"),
+    ],
+)
+async def test_update_requests_it_cannot_act_on_change_nothing(
+    args: dict[str, Any], says: str
+) -> None:
+    calendar = StubCalendar(events=[_gym(bot_created=True)])
+
+    result = await default_registry().run("update_event", args, _ctx(calendar))
+
+    assert result.is_error
+    assert says in json.loads(result.content)["error"]
+    assert calendar.reads == 0
+
+
+async def test_update_event_on_a_user_owned_event_is_refused_with_use_propose_action() -> None:
+    calendar = StubCalendar(events=[_gym(bot_created=False)])
+
+    result = await default_registry().run(
+        "update_event", {"event_id": "gym", "start": "Friday 7am"}, _ctx(calendar)
+    )
+
+    assert result.is_error
+    assert "propose_action" in json.loads(result.content)["error"]
+    assert calendar.reads == 0
 
 
 async def test_the_worker_refuses_to_start_without_an_anthropic_api_key(

@@ -1,8 +1,9 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-Three calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
+Five calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
 ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
-occurrences) ordered by start, optionally filtered by ``q``; and ``events.insert``. It is
+occurrences) ordered by start, optionally filtered by ``q``; ``events.get``; ``events.insert``;
+and ``events.patch``, which on an occurrence's id changes only that occurrence. It is
 ``UserCalendar``'s private adapter to Google. Every event the bot inserts carries a private
 extended property (``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a
 user-owned one.
@@ -15,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import httpx
 
@@ -184,6 +186,50 @@ class CalendarClient:
                 f"{CALENDAR_API_BASE}/calendars/primary/events",
                 headers={"Authorization": f"Bearer {token}"},
                 json=payload,
+            ),
+            _parse_event,
+        )
+
+    async def get_event(self, event_id: str) -> CalendarEvent | None:
+        """One event by id (an occurrence's id for one occurrence); None if there is none."""
+        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        try:
+            return await self._call(
+                lambda token: self._http.get(url, headers={"Authorization": f"Bearer {token}"}),
+                _parse_event,
+            )
+        except CalendarError as exc:
+            if exc.reason in ("HTTP 404", "HTTP 410"):  # never existed, or deleted
+                return None
+            raise
+
+    async def patch_event(
+        self,
+        event_id: str,
+        *,
+        title: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> CalendarEvent:
+        """Change the given fields of one event (aware datetimes); the rest, the bot's marker
+        among them, stay as they are. The event as Google stored it."""
+        payload: dict[str, Any] = {}
+        if title is not None:
+            payload["summary"] = title
+        if start is not None:
+            payload["start"] = {"dateTime": start.isoformat()}
+        if end is not None:
+            payload["end"] = {"dateTime": end.isoformat()}
+        if description is not None:
+            payload["description"] = description
+        if location is not None:
+            payload["location"] = location
+        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        return await self._call(
+            lambda token: self._http.patch(
+                url, headers={"Authorization": f"Bearer {token}"}, json=payload
             ),
             _parse_event,
         )

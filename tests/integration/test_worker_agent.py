@@ -73,6 +73,7 @@ async def test_whats_on_tomorrow_lists_the_seeded_events_from_the_calendar(
     result = tool_result(model.requests[1])
     birthday, lecture, dentist = result["events"]
     assert birthday == {
+        "id": "bday",
         "title": "Alex's birthday",
         "all_day": True,
         "date": "Friday, Nov 20, 2026",
@@ -82,6 +83,7 @@ async def test_whats_on_tomorrow_lists_the_seeded_events_from_the_calendar(
         "bot_created": False,
     }
     assert lecture == {
+        "id": "lecture_1",
         "title": "CS 429 lecture",
         "all_day": False,
         "date": "Friday, Nov 20, 2026",
