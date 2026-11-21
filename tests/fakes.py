@@ -3,7 +3,7 @@
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (events list with ``q``
-search, and FreeBusy; later tickets extend it with writes).
+search, FreeBusy and insert; later tickets extend it with more writes).
 """
 
 import json
@@ -116,7 +116,9 @@ class FakeCalendar:
         self.fail_with: int | None = None
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
+        self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
+        mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
         mock.post(CALENDAR_FREEBUSY_URL).mock(side_effect=self._free_busy)
 
     def add_event(
@@ -129,6 +131,7 @@ class FakeCalendar:
         location: str | None = None,
         description: str | None = None,
         recurring_event_id: str | None = None,
+        bot_created: bool = False,
     ) -> None:
         event: dict[str, Any] = {
             "id": event_id,
@@ -142,6 +145,8 @@ class FakeCalendar:
             event["description"] = description
         if recurring_event_id:
             event["recurringEventId"] = recurring_event_id
+        if bot_created:
+            event["extendedProperties"] = {"private": {"botCreated": "true"}}
         self.events.append(event)
 
     def add_all_day(self, event_id: str, summary: str, day: date) -> None:
@@ -197,6 +202,17 @@ class FakeCalendar:
             for e in self._overlapping(time_min, time_max)
         ]
         return httpx.Response(200, json={"calendars": {"primary": {"busy": busy}}})
+
+    def _insert(self, request: httpx.Request) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        body = json.loads(request.content)
+        self.inserts.append(body)
+        event = {**body, "id": f"created_{len(self.inserts)}"}
+        self.events.append(event)
+        return httpx.Response(200, json=event)
 
     def _list(self, request: httpx.Request) -> httpx.Response:
         if (denied := self._unauthorized(request)) is not None:
