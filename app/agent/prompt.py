@@ -11,8 +11,9 @@ RULES = (
     "list_events for a day or span, search_events to find an event by keyword, and "
     'find_free_time for free slots and "am I free" questions. You can add one event at a time '
     "with create_event. You cannot move, delete or bulk-add events yet, so say so plainly if "
-    "asked. When the user tells you their timezone or where "
-    "they are, save it with update_preferences.\n"
+    "asked. Dates and times are in the timezone of the user's Google Calendar. If the user "
+    "says they are in a different timezone, tell them to change their Google Calendar's "
+    "timezone; you pick it up on their next message.\n"
     "\n"
     "Rules:\n"
     '- Never work out dates yourself. Pass the user\'s own words ("tomorrow", "friday") to '

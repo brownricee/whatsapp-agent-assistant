@@ -1,4 +1,4 @@
-"""Conversation memory, agent-run logging, the rate limit and the timezone preference (#24).
+"""Conversation memory, agent-run logging, and the rate limit (#24).
 
 Same setup as ``test_worker_agent.py``: real Postgres and Redis, a scripted Anthropic API and a
 fake Google Calendar. The clock is fixed: Thursday 2026-11-19, 10:00 in Chicago.
@@ -198,45 +198,6 @@ async def test_the_21st_message_in_ten_minutes_gets_the_fixed_reply_and_no_llm_c
     assert len(_runs(db)) == 20
 
 
-async def test_update_preferences_persists_a_valid_zone_and_later_questions_use_it(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: Any,
-) -> None:
-    _send_each(graph)
-    model.script([call_tool("update_preferences", {"timezone": "America/New_York"}), say("Done.")])
-    await _ask(client, db, worker_ctx, "I'm in New York", "wamid.IN1")
-    with db.connect() as conn:
-        assert conn.execute(text("SELECT timezone FROM users")).scalar_one() == "America/New_York"
-
-    model.script([call_tool("list_events", {"when": "tomorrow"}), say("Nothing.")])
-    await _ask(client, db, worker_ctx, "what's on tomorrow?", "wamid.IN2")
-    start = datetime.fromisoformat(calendar.ranges[-1][0])
-    assert start.utcoffset() == timedelta(hours=-5)
-
-
-async def test_update_preferences_rejects_an_invalid_zone(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: Any,
-) -> None:
-    _send_each(graph)
-    model.script([call_tool("update_preferences", {"timezone": "Mars/Olympus"}), say("Sorry.")])
-    await _ask(client, db, worker_ctx, "I'm on Mars", "wamid.IN1")
-
-    block = model.requests[1]["messages"][-1]["content"][0]
-    assert block["is_error"] is True
-    assert "timezone" in json.loads(block["content"])["error"].lower()
-    with db.connect() as conn:
-        assert conn.execute(text("SELECT timezone FROM users")).scalar_one() == "America/Chicago"
-
-
 async def test_a_full_agent_run_logs_no_message_body_event_title_or_secret(
     client: httpx.AsyncClient,
     db: Engine,
@@ -253,7 +214,7 @@ async def test_a_full_agent_run_logs_no_message_body_event_title_or_secret(
     model.script(
         [
             call_tool("list_events", {"when": "tomorrow"}),
-            call_tool("update_preferences", {"timezone": "America/New_York"}, "toolu_2"),
+            call_tool("search_events", {"query": "dentist"}, "toolu_2"),
             say("You have a Secret dentist visit; reply text goes here."),
         ]
     )
@@ -264,11 +225,11 @@ async def test_a_full_agent_run_logs_no_message_body_event_title_or_secret(
     joined = "\n".join(lines)
     for secret in ("my private question", "Secret dentist", "reply text goes here", "test-"):
         assert secret not in joined
-    assert "America/New_York" not in joined  # tool inputs are never logged
+    assert "dentist" not in joined.lower()  # tool inputs are never logged
     assert OWNER not in joined
     [run_line] = [json.loads(line) for line in lines if '"agent run"' in line]
     assert run_line["iterations"] == 3
-    assert run_line["tools"] == ["list_events", "update_preferences"]
+    assert run_line["tools"] == ["list_events", "search_events"]
     assert run_line["input_usage"] == 30
     assert run_line["output_usage"] == 15
     assert run_line["user_id"] and run_line["message_id"]

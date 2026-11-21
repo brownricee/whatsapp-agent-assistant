@@ -24,6 +24,7 @@ from app.integrations.google_calendar import GoogleAccessLost
 from app.integrations.google_oauth import GoogleOAuthError, refresh_access_token
 from app.worker import process_message
 from tests.fakes import (
+    ANTHROPIC_URL,
     FakeCalendar,
     FakeGoogleTokens,
     ScriptedAnthropic,
@@ -131,7 +132,7 @@ async def test_a_token_within_60_seconds_of_expiry_is_refreshed_one_further_out_
     _set_expiry(db, NOW.astimezone(UTC) + timedelta(seconds=90))
     await _ask(client, db, worker_ctx, wamid="wamid.IN1")
     assert google_tokens.forms == []
-    assert calendar.tokens_seen == [GOOGLE_ACCESS_TOKEN]
+    assert set(calendar.tokens_seen) == {GOOGLE_ACCESS_TOKEN}
 
     calendar.access_token = NEW_TOKEN
     _set_expiry(db, NOW.astimezone(UTC) + timedelta(seconds=30))
@@ -157,9 +158,10 @@ async def test_a_401_from_calendar_refreshes_once_and_retries_successfully(
     await _ask(client, db, worker_ctx)
 
     assert sent_bodies(send) == ["Dentist at 2."]
-    assert len(google_tokens.forms) == 1  # only the first call (the prompt's) needed a refresh
-    # The prompt's read: stale token (401), refreshed token. The tool's read: stored new token.
-    assert calendar.tokens_seen == [GOOGLE_ACCESS_TOKEN, NEW_TOKEN, NEW_TOKEN]
+    assert len(google_tokens.forms) == 1  # only the first call (the timezone read) refreshed
+    # The timezone read: stale token (401), refreshed token. Today's events and the tool's read:
+    # the stored new token.
+    assert calendar.tokens_seen == [GOOGLE_ACCESS_TOKEN, NEW_TOKEN, NEW_TOKEN, NEW_TOKEN]
     assert [e["title"] for e in tool_result(model.requests[1])["events"]] == ["Dentist"]
     [row] = _credentials(db)
     assert _decrypt(row["access_token_enc"]) == NEW_TOKEN
@@ -182,9 +184,10 @@ async def test_a_second_401_is_an_error_and_does_not_loop(
 
     assert sent_bodies(send) == ["I could not read it."]
     assert "HTTP 401" in tool_result(model.requests[1])["error"]
-    # Each of the two Calendar calls (the prompt's, the tool's): one refresh, one retry, stop.
-    assert len(google_tokens.forms) == 2
-    assert len(calendar.tokens_seen) == 4
+    # Each of the three Calendar calls (the timezone read, today's events, the tool's): one
+    # refresh, one retry, stop.
+    assert len(google_tokens.forms) == 3
+    assert len(calendar.tokens_seen) == 6
     assert len(_credentials(db)) == 1  # a 401 after a good refresh does not unlink the user
 
 
@@ -229,19 +232,17 @@ async def test_a_grant_lost_inside_a_tool_still_records_the_run(
     calendar: FakeCalendar,
     google_tokens: FakeGoogleTokens,
 ) -> None:
-    calendar.access_token = NEW_TOKEN  # the prompt's read 401s once, then refreshes fine
     graph.post(SEND_URL).mock(side_effect=[send_ok("wamid.OUT1"), send_ok("wamid.OUT2")])
     model.script([call_tool("list_events", {"when": "tomorrow"})])
-    original = google_tokens._respond
+    answer = model._respond
 
-    def revoke_after_first(request: httpx.Request) -> httpx.Response:
-        if google_tokens.forms:
-            google_tokens.revoke()
-        else:
-            calendar.access_token = "rotated-by-google"  # the tool's own read gets a 401
-        return original(request)
+    def lose_the_grant_then_answer(request: httpx.Request) -> httpx.Response:
+        # The prompt's reads are done; the tool's own read gets a 401 and its refresh fails.
+        calendar.access_token = "rotated-by-google"
+        google_tokens.revoke()
+        return answer(request)
 
-    graph.post(GOOGLE_TOKEN_URL).mock(side_effect=revoke_after_first)
+    graph.post(ANTHROPIC_URL).mock(side_effect=lose_the_grant_then_answer)
 
     await _ask(client, db, worker_ctx)
 
