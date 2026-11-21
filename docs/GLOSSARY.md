@@ -16,6 +16,18 @@ _Avoid_: Appointment, calendar entry
 A Calendar Event the assistant created, marked as such on the event itself. Any unmarked event is user-owned and needs confirmation before being moved or deleted.
 _Avoid_: Own event, managed event
 
+**Busy**:
+A Calendar Event counts as busy unless it is shown as Free or the user declined it. Free time and Conflicts go by this rule; listing and searching show every event.
+_Avoid_: Blocked, occupied
+
+**Conflict**:
+A Busy Calendar Event that overlaps a time the user wants to book or move something to.
+_Avoid_: Clash, overlap, double-booking
+
+**User Timezone**:
+The timezone of the user's primary Google Calendar, read from Google on every message. Dates are resolved and shown in it. The user changes it in Google Calendar, never by telling the assistant.
+_Avoid_: Timezone preference, local time
+
 **Pending Action**:
 A proposed change (bulk add, delete, move of a user-owned event) waiting for the user's yes or no. At most one is open per user; a new proposal supersedes the old one.
 _Avoid_: Proposal, confirmation, queued action
