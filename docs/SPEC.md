@@ -42,7 +42,7 @@ This is a portfolio project meant to show production backend skills, not just an
 | PDF parsing | PyMuPDF (`fitz`) | Fallback to `pdfplumber` for tables |
 | Calendar | Google Calendar API v3 via `google-api-python-client` | OAuth 2.0, offline access |
 | Scheduling | arq cron jobs in the worker | Housekeeping only (stranded-message sweep, pending-action expiry, past-term purge); no separate scheduler process |
-| Date parsing | `dateparser` + explicit timezone handling | Default `America/Chicago` |
+| Date parsing | `dateparser` + explicit timezone handling | In the User Timezone (the primary Google Calendar's timezone); `America/Chicago` only when none is known |
 | Containers | Docker + docker-compose | Services: api, worker, postgres, redis |
 | Deploy | Owner's own PC with docker-compose, exposed by a free tunnel (Tailscale Funnel) | Free to run; stable public HTTPS URL required for webhooks and the Google redirect. A paid host (Fly.io, Railway) remains an option |
 | Testing | pytest, pytest-asyncio, respx/httpx mocks | No real API calls in unit tests |
@@ -58,7 +58,7 @@ Four processes run in docker-compose: `api` (FastAPI), `worker` (queue consumer 
 2. Meta sends a `POST /webhook` to the `api` service.
 3. `api` verifies the `X-Hub-Signature-256` header, parses the payload, and dedupes on the WhatsApp message ID (see next section).
 4. `api` writes the raw inbound message to Postgres, enqueues a `process_message` job with the message ID, and returns `200` immediately.
-5. `worker` picks up the job, loads the user, their last N messages, and preferences from Postgres.
+5. `worker` picks up the job, loads the user and their last N messages from Postgres, and reads the User Timezone from Google Calendar.
 6. If the message has a PDF attachment, `worker` downloads it from the WhatsApp media API and runs syllabus ingestion first.
 7. `worker` runs the agent loop: the LLM chooses tools, the worker executes them, results go back to the LLM, repeat until a final reply (max 8 iterations).
 8. `worker` sends the reply through the WhatsApp send API and stores it in Postgres.
@@ -135,7 +135,7 @@ All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every u
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `users` | `wa_phone` (unique), `timezone` (default `America/Chicago`), `last_inbound_at` | `last_inbound_at` records when the 24-hour window opened |
+| `users` | `wa_phone` (unique), `timezone` (default `America/Chicago`), `last_inbound_at` | `timezone` is the last User Timezone read from Google, used only when Google cannot be reached. `last_inbound_at` records when the 24-hour window opened |
 | `google_credentials` | `user_id` (unique), `refresh_token_enc`, `access_token_enc`, `expires_at`, `scopes` | Encrypted with Fernet using `TOKEN_ENCRYPTION_KEY` |
 | `messages` | `wa_message_id` (unique, nullable for outbound), `direction` (in/out), `type` (text/document), `body`, `media_id`, `status`, `reply_to_message_id` | Conversation memory and dedupe backstop |
 | `pending_actions` | `action_type`, `payload` (JSONB), `expires_at`, `status` | Holds proposed changes awaiting "yes" (bulk adds, deletes, moves) |
@@ -153,7 +153,7 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 
 ### Loop
 
-1. Build the system prompt: current date and time in the user's timezone, the user's courses, today's events summary, and rules (below).
+1. Read the User Timezone from the primary Google Calendar (`calendars.get('primary').timeZone`, covered by the `calendar.readonly` scope) and store it on `users.timezone`; if Google cannot be reached, use the stored value. Build the system prompt: current date and time in the User Timezone, the user's courses, today's events summary, and rules (below).
 2. Add the last 20 messages as conversation history.
 3. Call the LLM with all tool schemas. Execute any tool calls, append results, call again.
 4. Stop on a final text reply or after 8 iterations (then reply with a graceful fallback).
@@ -161,10 +161,11 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 
 ### System prompt rules
 
-- Always resolve relative dates against the provided current date and the user's timezone, and state the absolute date back to the user ("Thursday, Oct 22, 7–9pm").
+- Always resolve relative dates against the provided current date and the User Timezone, and state the absolute date back to the user ("Thursday, Oct 22, 7–9pm").
 - Never invent deadlines, policies, or grades. If tools return nothing, say so.
 - Destructive or bulk actions go through `propose_action`, never directly.
 - Cite the course and section when answering from a syllabus.
+- If the user says they are in a different timezone, tell them to change their Google Calendar's timezone; the assistant picks it up on the next message.
 - Keep replies short and WhatsApp-friendly: plain text, no markdown tables, at most about 8 lines.
 
 ### Tools
@@ -173,8 +174,8 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | --- | --- | --- |
 | `list_events` | `start`, `end` | Events in range from Google Calendar |
 | `search_events` | `query`, `start`?, `end`? | Keyword search over event titles and descriptions (Calendar API `q` parameter); defaults to the next 90 days |
-| `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots using the FreeBusy API |
-| `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks conflicts first; returns conflicts instead of creating if any exist |
+| `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots and the Conflicts in the way, computed from `events.list` with the Busy rule (one Calendar call); flags a truncated result |
+| `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks for Conflicts first (Busy events only); returns them instead of creating if any exist |
 | `update_event` | `event_id`, fields to change | Single-event edits; requires confirmation if the event is not created by the bot |
 | `propose_action` | `action_type`, `payload`, `summary` | Stores a `pending_actions` row and returns the confirmation text to show the user |
 | `confirm_action` | `pending_action_id` | Executes a pending action after the user says yes; rejects expired ones (15 min) |
@@ -184,7 +185,6 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `get_grading_scheme` | `course_code` | Components and weights |
 | `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Stores a grade |
 | `calculate_needed_score` | `course_code`, `target_percent` | Deterministic Python math; the LLM never does the arithmetic |
-| `update_preferences` | `timezone`? | User settings |
 
 ### Confirmation flow
 
@@ -286,7 +286,7 @@ course-assistant/
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for stored Google tokens |
 | `LINK_SIGNING_SECRET` | Signs one-time account-link URLs |
 | `PUBLIC_BASE_URL` | Used to build OAuth and link URLs |
-| `DEFAULT_TIMEZONE` | `America/Chicago` |
+| `DEFAULT_TIMEZONE` | `America/Chicago`; used only when Google cannot be reached and no User Timezone has been stored yet |
 
 ### Deployment
 
