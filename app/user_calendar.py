@@ -10,7 +10,6 @@ from app.integrations.google_calendar import (
     CalendarClient,
     CalendarError,
     CalendarEvent,
-    EventNotFound,
 )
 
 
@@ -137,20 +136,37 @@ class UserCalendar:
         )
         return self._in_user_timezone(created)
 
-    async def get(self, event_id: str) -> Event | None:
-        """One event by id, in the User Timezone; None when it does not exist (or was deleted)."""
-        try:
-            return self._in_user_timezone(await self._client.get_event(event_id))
-        except EventNotFound:
-            return None
+    async def event(self, event_id: str) -> Event | None:
+        """One event (or one occurrence of a recurring event) by id; None if there is none."""
+        found = await self._client.get_event(event_id)
+        return None if found is None else self._in_user_timezone(found)
+
+    async def patch(
+        self,
+        event_id: str,
+        *,
+        title: str | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        description: str | None = None,
+        location: str | None = None,
+    ) -> Event:
+        """Change the given fields of one event (aware datetimes; an occurrence's id changes only
+        that occurrence); the event as stored. Whether it may be changed is the caller's call."""
+        patched = await self._client.patch_event(
+            event_id,
+            title=title,
+            start=start,
+            end=end,
+            description=description,
+            location=location,
+        )
+        return self._in_user_timezone(patched)
 
     async def delete(self, event_id: str) -> bool:
-        """Delete one event: True if it was deleted, False if it was already gone."""
-        try:
-            await self._client.delete_event(event_id)
-        except EventNotFound:
-            return False
-        return True
+        """Delete one event (an occurrence's id deletes only that occurrence): True if it was
+        deleted, False if it was already gone."""
+        return await self._client.delete_event(event_id)
 
     async def _list(self, span: DateRange, *, query: str | None, busy_only: bool) -> Events:
         found = await self._client.list_events(span.start, span.end, query=query)

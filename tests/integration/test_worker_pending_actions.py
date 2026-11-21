@@ -7,6 +7,7 @@ starts Thursday 2026-11-19, 10:00 in Chicago (CST, UTC-6).
 """
 
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -34,7 +35,9 @@ def at(day: int, hour: int, minute: int = 0) -> datetime:
 
 @pytest.fixture
 def send(graph: Any) -> Any:
-    return graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT"))
+    """Graph's send endpoint; each reply gets its own wamid, as on WhatsApp."""
+    replies = (send_ok(f"wamid.OUT{n}") for n in count(1))
+    return graph.post(SEND_URL).mock(side_effect=lambda request: next(replies))
 
 
 @pytest.fixture

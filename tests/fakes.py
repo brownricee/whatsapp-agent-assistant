@@ -3,8 +3,8 @@
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
-timezone, events list with ``q`` search and ``maxResults``, get, insert and delete; later tickets
-extend it with more writes).
+timezone, events list with ``q`` search and ``maxResults``, get, insert, patch and delete; later
+tickets extend it with more writes).
 """
 
 import json
@@ -119,14 +119,16 @@ class FakeCalendar:
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
+        self.patches: list[tuple[str, dict[str, Any]]] = []  # (id, body) of every events.patch
         self.time_zone = "America/Chicago"  # the primary calendar's timeZone
         self.deletes: list[str] = []  # the event id of every events.delete, in order
         self._deleted: set[str] = set()  # ids deleted here: Google answers 410 Gone for those
         mock.get(CALENDAR_PRIMARY_URL).mock(side_effect=self._get_primary)
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
         mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
-        one_event = rf"^{re.escape(CALENDAR_EVENTS_URL)}/(?P<event_id>[^/?]+)$"
-        mock.get(url__regex=one_event).mock(side_effect=self._get_one)
+        one_event = rf"^{re.escape(CALENDAR_EVENTS_URL)}/[^/?]+"
+        mock.get(url__regex=one_event).mock(side_effect=self._get)
+        mock.patch(url__regex=one_event).mock(side_effect=self._patch)
         mock.delete(url__regex=one_event).mock(side_effect=self._delete)
 
     def add_event(
@@ -185,13 +187,25 @@ class FakeCalendar:
         self.events.append(event)
 
     def add_weekly(
-        self, base_id: str, summary: str, start: datetime, end: datetime, *, weeks: int
+        self,
+        base_id: str,
+        summary: str,
+        start: datetime,
+        end: datetime,
+        *,
+        weeks: int,
+        bot_created: bool = False,
     ) -> None:
         """A weekly series, stored as the single occurrences ``singleEvents=true`` would return."""
         for n in range(weeks):
             shift = timedelta(weeks=n)
             self.add_event(
-                f"{base_id}_{n}", summary, start + shift, end + shift, recurring_event_id=base_id
+                f"{base_id}_{n}",
+                summary,
+                start + shift,
+                end + shift,
+                recurring_event_id=base_id,
+                bot_created=bot_created,
             )
 
     def _unauthorized(self, request: httpx.Request) -> httpx.Response | None:
@@ -235,30 +249,45 @@ class FakeCalendar:
         self.events.append(event)
         return httpx.Response(200, json=event)
 
-    def _find(self, event_id: str) -> dict[str, Any] | None:
+    def _find(self, request: httpx.Request) -> dict[str, Any] | None:
+        event_id = request.url.path.rsplit("/", 1)[-1]
         return next((e for e in self.events if e["id"] == event_id), None)
 
-    def _missing(self, event_id: str) -> httpx.Response:
-        status = 410 if event_id in self._deleted else 404
-        return httpx.Response(status, json={"error": {"code": status}})
-
-    def _get_one(self, request: httpx.Request, event_id: str) -> httpx.Response:
+    def _get(self, request: httpx.Request) -> httpx.Response:
         if (denied := self._unauthorized(request)) is not None:
             return denied
         if self.fail_with is not None:
             return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
-        event = self._find(event_id)
-        return self._missing(event_id) if event is None else httpx.Response(200, json=event)
+        if (event := self._find(request)) is None:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "Not Found"}})
+        return httpx.Response(200, json=event)
 
-    def _delete(self, request: httpx.Request, event_id: str) -> httpx.Response:
+    def _patch(self, request: httpx.Request) -> httpx.Response:
+        """Google's patch: the body's top-level fields replace the event's. An occurrence of a
+        recurring event is its own event here (as ``singleEvents=true`` lists it), so patching
+        one changes no other."""
         if (denied := self._unauthorized(request)) is not None:
             return denied
         if self.fail_with is not None:
             return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        if (event := self._find(request)) is None:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "Not Found"}})
+        body = json.loads(request.content)
+        self.patches.append((event["id"], body))
+        event.update(body)
+        return httpx.Response(200, json=event)
+
+    def _delete(self, request: httpx.Request) -> httpx.Response:
+        """Google's delete: 204, then 410 Gone for an id deleted before, 404 for one never seen."""
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        event_id = request.url.path.rsplit("/", 1)[-1]
         self.deletes.append(event_id)
-        event = self._find(event_id)
-        if event is None:
-            return self._missing(event_id)
+        if (event := self._find(request)) is None:
+            status = 410 if event_id in self._deleted else 404
+            return httpx.Response(status, json={"error": {"code": status}})
         self.events.remove(event)
         self._deleted.add(event_id)
         return httpx.Response(204)
