@@ -60,6 +60,11 @@ def _credentials(db: Engine) -> list[Any]:
         return list(conn.execute(text("SELECT * FROM google_credentials")).mappings())
 
 
+def _runs(db: Engine) -> list[Any]:
+    with db.connect() as conn:
+        return list(conn.execute(text("SELECT * FROM agent_runs")).mappings())
+
+
 def _set_expiry(db: Engine, expires_at: datetime) -> None:
     with db.begin() as conn:
         conn.execute(text("UPDATE google_credentials SET expires_at = :e"), {"e": expires_at})
@@ -204,11 +209,111 @@ async def test_invalid_grant_deletes_the_credentials_and_replies_with_a_fresh_li
     assert _credentials(db) == []
     assert model.requests == []  # the run ended before the model was asked anything
     assert calendar.tokens_seen == []
+    [run] = _runs(db)  # the run is recorded even though it never reached the model
+    assert run["error"] == "google_access_lost"
+    assert run["iterations"] == 0
 
     # Back in the unlinked state: the next message gets the connect reply.
     await _ask(client, db, worker_ctx, wamid="wamid.IN2", body="hello?")
     assert "Connect Google Calendar first" in sent_bodies(send)[1]
     assert LINK in sent_bodies(send)[1]
+    assert model.requests == []
+
+
+async def test_a_grant_lost_inside_a_tool_still_records_the_run(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    google_tokens: FakeGoogleTokens,
+) -> None:
+    calendar.access_token = NEW_TOKEN  # the prompt's read 401s once, then refreshes fine
+    graph.post(SEND_URL).mock(side_effect=[send_ok("wamid.OUT1"), send_ok("wamid.OUT2")])
+    model.script([call_tool("list_events", {"when": "tomorrow"})])
+    original = google_tokens._respond
+
+    def revoke_after_first(request: httpx.Request) -> httpx.Response:
+        if google_tokens.forms:
+            google_tokens.revoke()
+        else:
+            calendar.access_token = "rotated-by-google"  # the tool's own read gets a 401
+        return original(request)
+
+    graph.post(GOOGLE_TOKEN_URL).mock(side_effect=revoke_after_first)
+
+    await _ask(client, db, worker_ctx)
+
+    assert _credentials(db) == []
+    [run] = _runs(db)
+    assert run["error"] == "google_access_lost"
+    assert run["iterations"] == 1
+
+
+def _relink_then(db: Engine, response: httpx.Response, *, new_refresh: str | None) -> Any:
+    """A token endpoint that, mid-refresh, changes the credentials row the way the user would."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        cipher = TokenCipher(SecretStr(TEST_TOKEN_ENCRYPTION_KEY))
+        with db.begin() as conn:
+            if new_refresh is None:
+                conn.execute(text("DELETE FROM google_credentials"))
+            else:
+                conn.execute(
+                    text("UPDATE google_credentials SET refresh_token_enc = :r"),
+                    {"r": cipher.encrypt(new_refresh)},
+                )
+        return response
+
+    return respond
+
+
+async def test_invalid_grant_does_not_delete_credentials_relinked_during_the_refresh(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    google_tokens: FakeGoogleTokens,
+) -> None:
+    _set_expiry(db, NOW.astimezone(UTC) - timedelta(minutes=5))
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    revoked = httpx.Response(400, json={"error": "invalid_grant"})
+    graph.post(GOOGLE_TOKEN_URL).mock(
+        side_effect=_relink_then(db, revoked, new_refresh="relinked-refresh-token")
+    )
+
+    await _ask(client, db, worker_ctx)
+
+    [row] = _credentials(db)
+    assert _decrypt(row["refresh_token_enc"]) == "relinked-refresh-token"
+
+
+async def test_credentials_that_vanish_during_a_refresh_mean_access_lost_not_a_silent_token(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    google_tokens: FakeGoogleTokens,
+) -> None:
+    _set_expiry(db, NOW.astimezone(UTC) - timedelta(minutes=5))
+    calendar.access_token = NEW_TOKEN
+    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    granted = httpx.Response(
+        200, json={"access_token": NEW_TOKEN, "expires_in": 3599, "token_type": "Bearer"}
+    )
+    graph.post(GOOGLE_TOKEN_URL).mock(side_effect=_relink_then(db, granted, new_refresh=None))
+
+    await _ask(client, db, worker_ctx)
+
+    [reply] = sent_bodies(send)
+    assert LOST in reply
+    assert LINK in reply
+    assert calendar.tokens_seen == []  # the unstored token was never used
     assert model.requests == []
 
 

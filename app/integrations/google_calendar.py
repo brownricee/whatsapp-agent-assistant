@@ -62,6 +62,9 @@ class CalendarEvent:
     recurring: bool
     location: str | None
     bot_created: bool = False  # carries the bot's private marker: a Bot-created Event
+    # FreeBusy ignores events shown as Free and ones the owner declined; these mirror that.
+    transparent: bool = False
+    declined: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,11 @@ def _parse_event(raw: dict[str, Any]) -> CalendarEvent:
         location=raw.get("location"),
         bot_created=raw.get("extendedProperties", {}).get("private", {}).get(BOT_CREATED_PROPERTY)
         == "true",
+        transparent=raw.get("transparency") == "transparent",
+        declined=any(
+            a.get("self") and a.get("responseStatus") == "declined"
+            for a in raw.get("attendees", [])
+        ),
     )
 
 
