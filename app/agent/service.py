@@ -22,8 +22,9 @@ from app.agent.prompt import build_system_prompt
 from app.agent.registry import default_registry
 from app.agent.tools import ToolContext
 from app.core.config import get_settings
-from app.core.token_cipher import TokenCipher, TokenDecryptError
-from app.db.models import AgentRun, Direction, GoogleCredential, Message, MessageStatus, User
+from app.core.token_cipher import TokenCipher
+from app.db.models import AgentRun, Direction, Message, MessageStatus, User
+from app.google_access import StoredGoogleToken
 from app.integrations.google_calendar import CalendarClient
 
 logger = logging.getLogger(__name__)
@@ -47,22 +48,6 @@ async def _user_timezone(session: AsyncSession, user_id: uuid.UUID) -> ZoneInfo:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError):
         return ZoneInfo(get_settings().default_timezone)
-
-
-async def _access_token(
-    session: AsyncSession, user_id: uuid.UUID, cipher: TokenCipher
-) -> str | None:
-    encrypted = (
-        await session.execute(
-            select(GoogleCredential.access_token_enc).where(GoogleCredential.user_id == user_id)
-        )
-    ).scalar_one_or_none()
-    if encrypted is None:
-        return None
-    try:
-        return cipher.decrypt(encrypted)
-    except TokenDecryptError:
-        return None
 
 
 async def load_history(
@@ -160,10 +145,26 @@ async def agent_reply(
     text: str,
     now: datetime,
 ) -> str:
-    """Run the agent for a linked user's text message; the reply, capped to WhatsApp's length."""
+    """Run the agent for a linked user's text message; the reply, capped to WhatsApp's length.
+
+    Raises ``GoogleAccessLost`` when Google no longer honours the user's grant (the credentials
+    are already deleted); the run ends there, with no ``agent_runs`` row.
+    """
     async with sessions() as session:
         tz = await _user_timezone(session, user_id)
-        calendar = CalendarClient(http, await _access_token(session, user_id, cipher) or "")
+        settings = get_settings()
+        calendar = CalendarClient(
+            http,
+            StoredGoogleToken(
+                sessions=sessions,
+                http=http,
+                cipher=cipher,
+                user_id=user_id,
+                client_id=settings.google_client_id,
+                client_secret=settings.google_client_secret,
+                now=now,
+            ),
+        )
         local_now = now.astimezone(tz)
         ctx = ToolContext(
             user_id=user_id,
