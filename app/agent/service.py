@@ -1,8 +1,8 @@
 """The worker's entry point to the agent: one text message in, the reply text out.
 
-Around the loop it adds the conversation history (the user's last ``HISTORY_LIMIT`` messages:
-inbound text and delivered replies, never undelivered intents or notices), the ``agent_runs`` row
-and the one info log line per run.
+Around the loop it reads the User Timezone from Google Calendar, and adds the conversation history
+(the user's last ``HISTORY_LIMIT`` messages: inbound text and delivered replies, never undelivered
+intents or notices), the ``agent_runs`` row and the one info log line per run.
 """
 
 import logging
@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anthropic
 import httpx
-from sqlalchemy import select, tuple_
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.calendar_tools import todays_events
@@ -25,7 +25,7 @@ from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, Direction, Message, MessageStatus, User
 from app.google_access import StoredGoogleToken
-from app.integrations.google_calendar import CalendarClient, GoogleAccessLost
+from app.integrations.google_calendar import CalendarClient, CalendarError, GoogleAccessLost
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +42,40 @@ def cap_reply(text: str) -> str:
     return text[: WHATSAPP_TEXT_LIMIT - 1].rstrip() + "…"
 
 
-async def _user_timezone(session: AsyncSession, user_id: uuid.UUID) -> ZoneInfo:
-    name = (await session.execute(select(User.timezone).where(User.id == user_id))).scalar_one()
+def _zone(name: str | None) -> ZoneInfo | None:
+    """The zone for an IANA name, or None when it is not one (unknown, or another spelling of a
+    real zone file, which ``ZoneInfo`` can accept on a case-insensitive filesystem)."""
+    if not name:
+        return None
     try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        return ZoneInfo(get_settings().default_timezone)
+        zone = ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    return zone if zone.key == name else None
+
+
+async def _user_timezone(
+    session: AsyncSession, user_id: uuid.UUID, calendar: CalendarClient
+) -> ZoneInfo:
+    """The User Timezone: the primary Google Calendar's, stored on ``users.timezone``.
+
+    When Google cannot be reached, or gives a name that is not a usable IANA zone, the stored
+    copy is used, then ``DEFAULT_TIMEZONE``. ``GoogleAccessLost`` is not handled here.
+    """
+    try:
+        from_google = _zone(await calendar.primary_timezone())
+    except CalendarError:
+        from_google = None
+    if from_google is not None:
+        await session.execute(
+            update(User)
+            .where(User.id == user_id, User.timezone != from_google.key)
+            .values(timezone=from_google.key)
+        )
+        await session.commit()  # kept even if the rest of the run fails
+        return from_google
+    stored = (await session.execute(select(User.timezone).where(User.id == user_id))).scalar_one()
+    return _zone(stored) or ZoneInfo(get_settings().default_timezone)
 
 
 async def load_history(
@@ -152,7 +180,6 @@ async def agent_reply(
     ``google_access_lost``) is written.
     """
     async with sessions() as session:
-        tz = await _user_timezone(session, user_id)
         settings = get_settings()
         calendar = CalendarClient(
             http,
@@ -166,17 +193,10 @@ async def agent_reply(
                 now=now,
             ),
         )
-        local_now = now.astimezone(tz)
-        ctx = ToolContext(
-            user_id=user_id,
-            session=session,
-            calendar=calendar,
-            now=local_now,
-            tz=tz,
-            inbound_message_id=inbound_message_id,
-        )
-        model = get_settings().llm_model
+        model = settings.llm_model
         try:
+            tz = await _user_timezone(session, user_id, calendar)
+            local_now = now.astimezone(tz)
             todays = await todays_events(calendar, now=local_now, tz=tz)
         except GoogleAccessLost:
             _record_run(
@@ -188,6 +208,14 @@ async def agent_reply(
             )
             await session.commit()
             raise
+        ctx = ToolContext(
+            user_id=user_id,
+            session=session,
+            calendar=calendar,
+            now=local_now,
+            tz=tz,
+            inbound_message_id=inbound_message_id,
+        )
         system = build_system_prompt(now=local_now, tz=tz, todays_events=todays)
         result = await run_agent(
             client=llm,

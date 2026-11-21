@@ -26,10 +26,10 @@ class ToolError(Exception):
     secrets; say what went wrong and what to tell the user."""
 
 
-@dataclass
+@dataclass(frozen=True)
 class ToolContext:
-    """What every tool receives. ``now`` and ``tz`` are the user's; ``update_preferences`` changes
-    them mid-run so the tools that follow already use the new zone."""
+    """What every tool receives. ``now`` and ``tz`` are in the User Timezone, read from Google
+    once at the start of the run; they do not change during it."""
 
     user_id: uuid.UUID
     session: AsyncSession

@@ -2,8 +2,9 @@
 
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
-every request body; ``FakeCalendar`` is a stateful in-memory calendar (events list with ``q``
-search, FreeBusy and insert; later tickets extend it with more writes).
+every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
+timezone, events list with ``q`` search, FreeBusy and insert; later tickets extend it with more
+writes).
 """
 
 import json
@@ -15,7 +16,8 @@ import httpx
 from tests.support import GOOGLE_TOKEN_URL
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+CALENDAR_PRIMARY_URL = "https://www.googleapis.com/calendar/v3/calendars/primary"
+CALENDAR_EVENTS_URL = f"{CALENDAR_PRIMARY_URL}/events"
 CALENDAR_FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 
 Reply = tuple[int, dict[str, Any]]  # an HTTP status and its JSON body
@@ -113,7 +115,8 @@ class FakeCalendar:
     but ``access_token`` (so a test can expire it), returns only events overlapping
     ``[timeMin, timeMax)``, filters on ``q`` (case-insensitive substring of the title or
     description), and records every requested range and ``q``. FreeBusy reports every event as busy
-    (all-day events from midnight to midnight), unmerged.
+    (all-day events from midnight to midnight), unmerged. ``calendars.get('primary')`` answers with
+    ``time_zone`` (the User Timezone); ``fail_with`` fails every route.
     """
 
     def __init__(self, mock: Any, access_token: str) -> None:
@@ -125,6 +128,8 @@ class FakeCalendar:
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
+        self.time_zone = "America/Chicago"  # the primary calendar's timeZone
+        mock.get(CALENDAR_PRIMARY_URL).mock(side_effect=self._get_primary)
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
         mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
         mock.post(CALENDAR_FREEBUSY_URL).mock(side_effect=self._free_busy)
@@ -197,6 +202,21 @@ class FakeCalendar:
             if _event_time(e["start"], time_min) < time_max
             and _event_time(e["end"], time_min) > time_min
         ]
+
+    def _get_primary(self, request: httpx.Request) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        return httpx.Response(
+            200,
+            json={
+                "kind": "calendar#calendar",
+                "id": "owner@example.com",
+                "summary": "owner@example.com",
+                "timeZone": self.time_zone,
+            },
+        )
 
     def _free_busy(self, request: httpx.Request) -> httpx.Response:
         if (denied := self._unauthorized(request)) is not None:

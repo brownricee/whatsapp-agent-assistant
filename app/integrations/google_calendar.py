@@ -1,6 +1,7 @@
 """Thin Google Calendar client: plain httpx against the REST API, primary calendar only.
 
-Three calls: ``events.list`` with ``singleEvents=true`` (recurring events come back as their single
+Four calls: ``calendars.get`` for the primary calendar's timezone (the User Timezone);
+``events.list`` with ``singleEvents=true`` (recurring events come back as their single
 occurrences) ordered by start, optionally filtered by ``q``; ``freeBusy`` for the busy intervals
 of a range; and ``events.insert``. Every event the bot inserts carries a private extended property
 (``BOT_CREATED_PROPERTY``), which is how a Bot-created Event is told from a user-owned one.
@@ -106,6 +107,24 @@ class CalendarClient:
     def __init__(self, http: httpx.AsyncClient, tokens: TokenSource) -> None:
         self._http = http
         self._tokens = tokens
+
+    async def primary_timezone(self) -> str:
+        """The primary calendar's ``timeZone``: the name exactly as Google gave it, which callers
+        must still check is a usable IANA zone."""
+
+        def parse(body: dict[str, Any]) -> str:
+            name = body["timeZone"]
+            if not isinstance(name, str):
+                raise TypeError("timeZone is not a string")
+            return name
+
+        return await self._call(
+            lambda token: self._http.get(
+                f"{CALENDAR_API_BASE}/calendars/primary",
+                headers={"Authorization": f"Bearer {token}"},
+            ),
+            parse,
+        )
 
     async def list_events(
         self, time_min: datetime, time_max: datetime, *, query: str | None = None
