@@ -177,8 +177,9 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots and the Conflicts in the way, computed from `events.list` with the Busy rule (one Calendar call); flags a truncated result |
 | `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks for Conflicts first (Busy events only); returns them instead of creating if any exist |
 | `update_event` | `event_id`, fields to change | Single-event edits; requires confirmation if the event is not created by the bot |
-| `propose_action` | `action_type`, `payload`, `summary` | Stores a `pending_actions` row and returns the confirmation text to show the user |
-| `confirm_action` | `pending_action_id` | Executes a pending action after the user says yes; rejects expired ones (15 min) |
+| `propose_action` | `action_type`, `payload` | Validates the payload against the action type's model, snapshots the target, supersedes any open action, stores a `pending_actions` row and returns the server-written summary and confirmation text to show the user. The only way to delete an event (`delete_event`) |
+| `confirm_action` | `pending_action_id` | Executes a pending action after the user says yes; rejects expired (15 min), settled or superseded ones, and any confirm in the run that proposed it |
+| `cancel_action` | `pending_action_id`? | Marks the open pending action cancelled when the user says no |
 | `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table |
 | `add_deadline` | `course_code`, `title`, `due_at`, `type` | Manual deadline entry |
 | `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks`; returns top 5 with section names |

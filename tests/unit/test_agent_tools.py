@@ -135,3 +135,9 @@ async def test_the_worker_refuses_to_start_without_an_anthropic_api_key(
 
     with pytest.raises(RuntimeError, match="ANTHROPIC_API_KEY"):
         await startup({})
+
+
+def test_deleting_is_only_offered_through_a_pending_action_never_as_a_direct_tool() -> None:
+    names = {t.name for t in default_registry().tools}
+    assert {"propose_action", "confirm_action", "cancel_action"} <= names
+    assert not any("delete" in name for name in names)
