@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.google_calendar import CalendarClient
+from app.integrations.google_calendar import CalendarClient, GoogleAccessLost
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,8 @@ class ToolRegistry:
             return ToolResult(json.dumps(await tool.handler(ctx, args)))
         except ToolError as exc:
             return _error(str(exc))
+        except GoogleAccessLost:
+            raise  # not the model's to handle: the run ends and the user is asked to link again
         except Exception as exc:
             # Whatever it was, the model gets a generic error; only the class name is logged.
             logger.error("tool raised", extra={"tool": name, "error": type(exc).__name__})

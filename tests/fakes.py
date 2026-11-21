@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from tests.support import GOOGLE_TOKEN_URL
+
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 
@@ -98,7 +100,8 @@ def _event_time(value: dict[str, str], zone_of: datetime) -> datetime:
 class FakeCalendar:
     """An in-memory primary calendar answering ``events.list`` the way Google does.
 
-    It insists on ``singleEvents=true`` and ``orderBy=startTime`` and on the bearer token, returns
+    It insists on ``singleEvents=true`` and ``orderBy=startTime``, answers 401 to any bearer token
+    but ``access_token`` (so a test can expire it), returns
     only events overlapping ``[timeMin, timeMax)``, and records every requested range.
     """
 
@@ -106,7 +109,8 @@ class FakeCalendar:
         self.events: list[dict[str, Any]] = []
         self.ranges: list[tuple[str, str]] = []
         self.fail_with: int | None = None
-        self._access_token = access_token
+        self.access_token = access_token  # the one token it accepts; others get a 401
+        self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
 
     def add_event(
@@ -153,7 +157,10 @@ class FakeCalendar:
 
     def _list(self, request: httpx.Request) -> httpx.Response:
         params = request.url.params
-        assert request.headers["Authorization"] == f"Bearer {self._access_token}"
+        token = request.headers["Authorization"].removeprefix("Bearer ")
+        self.tokens_seen.append(token)
+        if token != self.access_token:
+            return httpx.Response(401, json={"error": {"code": 401, "status": "UNAUTHENTICATED"}})
         assert params["singleEvents"] == "true"
         assert params["orderBy"] == "startTime"
         self.ranges.append((params["timeMin"], params["timeMax"]))
@@ -169,3 +176,35 @@ class FakeCalendar:
         ]
         found.sort(key=lambda e: _event_time(e["start"], time_min).astimezone(UTC))
         return httpx.Response(200, json={"kind": "calendar#events", "items": found})
+
+
+class FakeGoogleTokens:
+    """Google's token endpoint for the refresh grant: hands out ``new_token`` for the right
+    refresh token, or ``invalid_grant`` once ``revoke()`` is called. Records every form body."""
+
+    def __init__(self, mock: Any, refresh_token: str, new_token: str) -> None:
+        self.forms: list[dict[str, str]] = []
+        self.new_token = new_token
+        self._refresh_token = refresh_token
+        self._revoked = False
+        mock.post(GOOGLE_TOKEN_URL).mock(side_effect=self._respond)
+
+    def revoke(self) -> None:
+        self._revoked = True
+
+    def _respond(self, request: httpx.Request) -> httpx.Response:
+        form = dict(httpx.QueryParams(request.content.decode()))
+        self.forms.append(form)
+        if self._revoked or form.get("refresh_token") != self._refresh_token:
+            return httpx.Response(
+                400, json={"error": "invalid_grant", "error_description": "Token has been revoked."}
+            )
+        return httpx.Response(
+            200,
+            json={
+                "access_token": self.new_token,
+                "expires_in": 3599,
+                "scope": "calendar",
+                "token_type": "Bearer",
+            },
+        )
