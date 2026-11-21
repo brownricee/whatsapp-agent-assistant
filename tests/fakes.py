@@ -2,8 +2,8 @@
 
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
-every request body; ``FakeCalendar`` is a stateful in-memory calendar (events list for now; later
-tickets extend it with writes and FreeBusy).
+every request body; ``FakeCalendar`` is a stateful in-memory calendar (events list with ``q``
+search, and FreeBusy; later tickets extend it with writes).
 """
 
 import json
@@ -16,6 +16,7 @@ from tests.support import GOOGLE_TOKEN_URL
 
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 CALENDAR_EVENTS_URL = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
+CALENDAR_FREEBUSY_URL = "https://www.googleapis.com/calendar/v3/freeBusy"
 
 Reply = tuple[int, dict[str, Any]]  # an HTTP status and its JSON body
 
@@ -98,20 +99,25 @@ def _event_time(value: dict[str, str], zone_of: datetime) -> datetime:
 
 
 class FakeCalendar:
-    """An in-memory primary calendar answering ``events.list`` the way Google does.
+    """An in-memory primary calendar answering ``events.list`` and ``freeBusy`` the way Google does.
 
     It insists on ``singleEvents=true`` and ``orderBy=startTime``, answers 401 to any bearer token
-    but ``access_token`` (so a test can expire it), returns
-    only events overlapping ``[timeMin, timeMax)``, and records every requested range.
+    but ``access_token`` (so a test can expire it), returns only events overlapping
+    ``[timeMin, timeMax)``, filters on ``q`` (case-insensitive substring of the title or
+    description), and records every requested range and ``q``. FreeBusy reports every event as busy
+    (all-day events from midnight to midnight), unmerged.
     """
 
     def __init__(self, mock: Any, access_token: str) -> None:
         self.events: list[dict[str, Any]] = []
-        self.ranges: list[tuple[str, str]] = []
+        self.ranges: list[tuple[str, str]] = []  # every events.list range
+        self.queries: list[str | None] = []  # the ``q`` of every events.list, in order
+        self.freebusy_ranges: list[tuple[str, str]] = []
         self.fail_with: int | None = None
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
+        mock.post(CALENDAR_FREEBUSY_URL).mock(side_effect=self._free_busy)
 
     def add_event(
         self,
@@ -121,6 +127,7 @@ class FakeCalendar:
         end: datetime,
         *,
         location: str | None = None,
+        description: str | None = None,
         recurring_event_id: str | None = None,
     ) -> None:
         event: dict[str, Any] = {
@@ -131,6 +138,8 @@ class FakeCalendar:
         }
         if location:
             event["location"] = location
+        if description:
+            event["description"] = description
         if recurring_event_id:
             event["recurringEventId"] = recurring_event_id
         self.events.append(event)
@@ -155,25 +164,60 @@ class FakeCalendar:
                 f"{base_id}_{n}", summary, start + shift, end + shift, recurring_event_id=base_id
             )
 
-    def _list(self, request: httpx.Request) -> httpx.Response:
-        params = request.url.params
+    def _unauthorized(self, request: httpx.Request) -> httpx.Response | None:
         token = request.headers["Authorization"].removeprefix("Bearer ")
         self.tokens_seen.append(token)
         if token != self.access_token:
             return httpx.Response(401, json={"error": {"code": 401, "status": "UNAUTHENTICATED"}})
-        assert params["singleEvents"] == "true"
-        assert params["orderBy"] == "startTime"
-        self.ranges.append((params["timeMin"], params["timeMax"]))
-        if self.fail_with is not None:
-            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
-        time_min = datetime.fromisoformat(params["timeMin"])
-        time_max = datetime.fromisoformat(params["timeMax"])
-        found = [
+        return None
+
+    def _overlapping(self, time_min: datetime, time_max: datetime) -> list[dict[str, Any]]:
+        return [
             e
             for e in self.events
             if _event_time(e["start"], time_min) < time_max
             and _event_time(e["end"], time_min) > time_min
         ]
+
+    def _free_busy(self, request: httpx.Request) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        body = json.loads(request.content)
+        assert body["items"] == [{"id": "primary"}]
+        self.freebusy_ranges.append((body["timeMin"], body["timeMax"]))
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        time_min = datetime.fromisoformat(body["timeMin"])
+        time_max = datetime.fromisoformat(body["timeMax"])
+        busy = [
+            {
+                "start": _event_time(e["start"], time_min).isoformat(),
+                "end": _event_time(e["end"], time_min).isoformat(),
+            }
+            for e in self._overlapping(time_min, time_max)
+        ]
+        return httpx.Response(200, json={"calendars": {"primary": {"busy": busy}}})
+
+    def _list(self, request: httpx.Request) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        params = request.url.params
+        assert params["singleEvents"] == "true"
+        assert params["orderBy"] == "startTime"
+        self.ranges.append((params["timeMin"], params["timeMax"]))
+        self.queries.append(params.get("q"))
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        time_min = datetime.fromisoformat(params["timeMin"])
+        time_max = datetime.fromisoformat(params["timeMax"])
+        found = self._overlapping(time_min, time_max)
+        if (q := params.get("q")) is not None:
+            needle = q.lower()
+            found = [
+                e
+                for e in found
+                if needle in e["summary"].lower() or needle in e.get("description", "").lower()
+            ]
         found.sort(key=lambda e: _event_time(e["start"], time_min).astimezone(UTC))
         return httpx.Response(200, json={"kind": "calendar#events", "items": found})
 

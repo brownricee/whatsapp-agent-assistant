@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
 
 from app.agent.tools import Tool, ToolContext, ToolError
-from app.core.dates import DateRange, DateResolutionError, resolve_range
+from app.core.dates import DateRange, DateResolutionError, add_duration, resolve_range
 from app.integrations.google_calendar import CalendarClient, CalendarError, CalendarEvent
 
 
@@ -81,22 +81,33 @@ class ListEventsInput(BaseModel):
     )
 
 
-async def list_events(ctx: ToolContext, args: ListEventsInput) -> dict[str, Any]:
+def resolve_span(ctx: ToolContext, when: str, through: str | None) -> DateRange:
+    """The range the user named, in their timezone; a ToolError telling the model to ask when the
+    words cannot be resolved or the range runs backwards."""
     try:
-        span = resolve_range(args.when, now=ctx.now, tz=ctx.tz)
-        if args.through:
-            span = DateRange(span.start, resolve_range(args.through, now=ctx.now, tz=ctx.tz).end)
+        span = resolve_range(when, now=ctx.now, tz=ctx.tz)
+        if through:
+            span = DateRange(span.start, resolve_range(through, now=ctx.now, tz=ctx.tz).end)
     except DateResolutionError as exc:
         raise ToolError(f"{exc}. Ask the user which dates they mean; do not guess.") from None
     if span.end <= span.start:
         raise ToolError("The range ends before it starts. Ask the user which dates they mean.")
+    return span
+
+
+def calendar_unreachable(exc: CalendarError) -> ToolError:
+    return ToolError(
+        f"Google Calendar is unreachable ({exc.reason}). Tell the user you could not read "
+        "their calendar right now; do not guess at their events."
+    )
+
+
+async def list_events(ctx: ToolContext, args: ListEventsInput) -> dict[str, Any]:
+    span = resolve_span(ctx, args.when, args.through)
     try:
         found = await ctx.calendar.list_events(span.start, span.end)
     except CalendarError as exc:
-        raise ToolError(
-            f"Google Calendar is unreachable ({exc.reason}). Tell the user you could not read "
-            "their calendar right now; do not guess at their events."
-        ) from None
+        raise calendar_unreachable(exc) from None
     events = [describe_event(e, ctx.tz) for e in sort_events(found.events, ctx.tz)]
     return {
         "range": {"start": span.start.isoformat(), "end_exclusive": span.end.isoformat()},
@@ -115,6 +126,62 @@ LIST_EVENTS = Tool(
     ),
     input_model=ListEventsInput,
     handler=list_events,
+)
+
+
+SEARCH_DAYS = 90
+
+
+class SearchEventsInput(BaseModel):
+    query: str = Field(
+        description=(
+            "Keywords to look for in event titles and descriptions, e.g. 'dentist'. Use the "
+            "most distinctive word, not a whole sentence."
+        )
+    )
+    when: str | None = Field(
+        default=None,
+        description=(
+            "Optional day or span to search, in the user's own words, same format as "
+            "list_events. Leave out to search from now through the next 90 days."
+        ),
+    )
+    through: str | None = Field(
+        default=None,
+        description="Optional last day of a longer span, same format as 'when'.",
+    )
+
+
+async def search_events(ctx: ToolContext, args: SearchEventsInput) -> dict[str, Any]:
+    if not args.query.strip():
+        raise ToolError("The search query is empty. Ask the user what to look for.")
+    if args.when is None:
+        span = DateRange(ctx.now, add_duration(ctx.now, timedelta(days=SEARCH_DAYS)))
+    else:
+        span = resolve_span(ctx, args.when, args.through)
+    try:
+        found = await ctx.calendar.list_events(span.start, span.end, query=args.query.strip())
+    except CalendarError as exc:
+        raise calendar_unreachable(exc) from None
+    events = [describe_event(e, ctx.tz) for e in sort_events(found.events, ctx.tz)]
+    return {
+        "query": args.query.strip(),
+        "range": {"start": span.start.isoformat(), "end_exclusive": span.end.isoformat()},
+        "count": len(events),
+        "truncated": found.truncated,
+        "events": events,
+    }
+
+
+SEARCH_EVENTS = Tool(
+    name="search_events",
+    description=(
+        "Find events by keyword in their title or description, in time order. Use for "
+        '"when\'s my dentist appointment?". Searches from now through the next 90 days unless '
+        "'when' gives a range. An empty list means no event matches."
+    ),
+    input_model=SearchEventsInput,
+    handler=search_events,
 )
 
 
