@@ -133,6 +133,7 @@ async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_ru
         "search_events",
         "find_free_time",
         "create_event",
+        "update_event",
     ]
     assert request["messages"] == [{"role": "user", "content": "hello"}]
 
