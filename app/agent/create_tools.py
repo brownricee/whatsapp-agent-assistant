@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.agent.event_text import describe_event, describe_events
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.core.dates import DateRange, DateResolutionError, add_duration, resolve_datetime
+from app.user_calendar import Events
 
 DEFAULT_DURATION = timedelta(hours=1)
 
@@ -16,10 +17,36 @@ ONE_EVENT_PER_CALL = (
     "tell the user bulk adds are not available yet."
 )
 
-CHECK_INCOMPLETE_NOTE = (
-    "Nothing was created: the calendar has more events around this time than could be read at "
-    "once, so it could not be checked for conflicts. Say so, and ask whether to book it anyway."
+ENDS_BEFORE_START = "The event ends before it starts. Ask the user when it should end."
+
+# Filled with what did not happen and what the user may still ask for: ("created", "book").
+CONFLICTS_NOTE = (
+    "Nothing was {done}. Name the conflicting events and ask whether to {verb} it anyway."
 )
+CHECK_INCOMPLETE_NOTE = (
+    "Nothing was {done}: the calendar has more events around this time than could be read at "
+    "once, so it could not be checked for conflicts. Say so, and ask whether to {verb} it anyway."
+)
+
+
+def conflict_refusal(found: Events, *, key: str, done: str, verb: str) -> dict[str, Any] | None:
+    """The result refusing a write because a Conflict check found Busy events in the way, or could
+    not be completed (Google had more events than it returned); None when the time is clear.
+    ``key`` is the result's success flag ("created"), set false."""
+    if found.events:
+        return {
+            key: False,
+            "conflicts": describe_events(found.events),
+            "note": CONFLICTS_NOTE.format(done=done, verb=verb),
+        }
+    if found.truncated:  # a Busy event may be on the page Google did not return
+        return {
+            key: False,
+            "conflicts": [],
+            "truncated": True,
+            "note": CHECK_INCOMPLETE_NOTE.format(done=done, verb=verb),
+        }
+    return None
 
 
 class CreateEventInput(BaseModel):
@@ -70,26 +97,13 @@ async def create_event(ctx: ToolContext, args: CreateEventInput) -> dict[str, An
         end = add_duration(start, DEFAULT_DURATION)
         assumed = "No end time was given, so the event is assumed to last 1 hour. Say so."
     if end <= start:
-        raise ToolError("The event ends before it starts. Ask the user when it should end.")
+        raise ToolError(ENDS_BEFORE_START)
 
     if not args.allow_conflicts:
-        conflicts = await ctx.calendar.conflicts(DateRange(start, end))
-        if conflicts.events:
-            return {
-                "created": False,
-                "conflicts": describe_events(conflicts.events),
-                "note": (
-                    "Nothing was created. Name the conflicting events and ask whether to "
-                    "book it anyway."
-                ),
-            }
-        if conflicts.truncated:  # a Busy event may be on the page Google did not return
-            return {
-                "created": False,
-                "conflicts": [],
-                "truncated": True,
-                "note": CHECK_INCOMPLETE_NOTE,
-            }
+        found = await ctx.calendar.conflicts(DateRange(start, end))
+        refused = conflict_refusal(found, key="created", done="created", verb="book")
+        if refused is not None:
+            return refused
     event = await ctx.calendar.insert(
         title=title,
         start=start,

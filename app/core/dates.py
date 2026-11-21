@@ -6,7 +6,7 @@ timezone; results are aware datetimes in it.
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from dateparser.date import DateDataParser
@@ -59,12 +59,32 @@ def add_duration(start: datetime, delta: timedelta) -> datetime:
     return localize(start.replace(tzinfo=None) + delta, tz)
 
 
+@dataclass(frozen=True)
+class Moment:
+    """A resolved point in time. ``day_only``: the text named a day but no time of day, so ``at``
+    is midnight that day."""
+
+    at: datetime
+    day_only: bool
+
+
 def resolve_datetime(text: str, *, now: datetime, tz: ZoneInfo) -> datetime:
     """Resolve an ISO 8601 local datetime (no offset) or a phrase to one aware datetime.
 
     A phrase with no time of day ("tomorrow", "Oct 30") resolves to midnight that day.
     """
+    return resolve_moment(text, now=now, tz=tz).at
+
+
+def resolve_moment(text: str, *, now: datetime, tz: ZoneInfo) -> Moment:
+    """``resolve_datetime``, also saying whether the text gave a time of day or only a day."""
     cleaned = text.strip()
+    try:
+        day = date.fromisoformat(cleaned)
+    except ValueError:
+        pass
+    else:
+        return Moment(localize(datetime.combine(day, datetime.min.time()), tz), day_only=True)
     try:
         iso = datetime.fromisoformat(cleaned)
     except ValueError:
@@ -72,7 +92,7 @@ def resolve_datetime(text: str, *, now: datetime, tz: ZoneInfo) -> datetime:
     else:
         if iso.tzinfo is not None:
             raise DateResolutionError(f"expected a local time without an offset: {text!r}")
-        return localize(iso, tz)
+        return Moment(localize(iso, tz), day_only=False)
 
     local_now = now.astimezone(tz).replace(tzinfo=None)
     parser = DateDataParser(
@@ -86,13 +106,14 @@ def resolve_datetime(text: str, *, now: datetime, tz: ZoneInfo) -> datetime:
     if data.date_obj is None:
         raise DateResolutionError(f"could not understand {text!r} as a date or time")
     wall = data.date_obj.replace(tzinfo=None)
-    if data.period != "time":
+    day_only = data.period != "time"
+    if day_only:
         wall = wall.replace(hour=0, minute=0, second=0, microsecond=0)
     elif _WEEKDAY_WITH_TIME.match(cleaned) and wall - timedelta(days=7) > local_now:
         # dateparser always jumps a week ahead for today's weekday; today still counts if the
         # requested time has not passed.
         wall -= timedelta(days=7)
-    return localize(wall, tz)
+    return Moment(localize(wall, tz), day_only)
 
 
 def _midnight(day: datetime, tz: ZoneInfo) -> datetime:

@@ -208,6 +208,12 @@ class FakeCalendar:
                 bot_created=bot_created,
             )
 
+    def cancel(self, event_id: str) -> None:
+        """Delete an event as Google often leaves it: gone from ``events.list``, but still
+        answered by ``events.get`` (200, ``status: cancelled``); deleting it again is 410 Gone."""
+        [event] = [e for e in self.events if e["id"] == event_id]
+        event["status"] = "cancelled"
+
     def _unauthorized(self, request: httpx.Request) -> httpx.Response | None:
         token = request.headers["Authorization"].removeprefix("Bearer ")
         self.tokens_seen.append(token)
@@ -219,7 +225,8 @@ class FakeCalendar:
         return [
             e
             for e in self.events
-            if _event_time(e["start"], time_min) < time_max
+            if e.get("status") != "cancelled"  # Google lists none without showDeleted
+            and _event_time(e["start"], time_min) < time_max
             and _event_time(e["end"], time_min) > time_min
         ]
 
@@ -285,8 +292,8 @@ class FakeCalendar:
             return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
         event_id = request.url.path.rsplit("/", 1)[-1]
         self.deletes.append(event_id)
-        if (event := self._find(request)) is None:
-            status = 410 if event_id in self._deleted else 404
+        if (event := self._find(request)) is None or event.get("status") == "cancelled":
+            status = 410 if event_id in self._deleted or event is not None else 404
             return httpx.Response(status, json={"error": {"code": status}})
         self.events.remove(event)
         self._deleted.add(event_id)

@@ -331,6 +331,23 @@ async def test_a_payload_that_does_not_fit_the_action_type_is_refused_and_nothin
     assert _actions(db) == []
 
 
+async def test_proposing_to_delete_an_event_google_returns_as_cancelled_says_there_is_none(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    dentist: FakeCalendar,
+    send: Any,
+) -> None:
+    dentist.cancel("dentist")  # deleted elsewhere; events.get still answers, status cancelled
+    model.script([call_tool("propose_action", DELETE_DENTIST), say("I could not find it.")])
+
+    await _ask(client, db, worker_ctx, "delete my dentist appointment", "wamid.IN1")
+
+    assert "no event with that id" in tool_result(model.requests[1])["error"]
+    assert _actions(db) == []
+
+
 def test_the_migration_creates_pending_actions_and_round_trips(migrated_database: Engine) -> None:
     config = Config(str(ROOT / "alembic.ini"))
     url = migrated_database.url.render_as_string(hide_password=False)
