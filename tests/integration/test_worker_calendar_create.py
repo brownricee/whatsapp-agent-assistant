@@ -4,7 +4,7 @@ Same harness as the search tests: real Postgres and Redis, a scripted model and 
 Calendar. The clock is fixed: Thursday 2026-11-19, 10:00 in Chicago (CST, UTC-6).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -112,6 +112,52 @@ async def test_a_conflicting_create_changes_nothing_and_names_the_clashing_event
     assert [(c["title"], c["time"]) for c in result["conflicts"]] == [
         ("Study group", "6:30 PM - 7:30 PM")
     ]
+
+
+async def test_free_marked_and_declined_events_are_not_conflicts(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    calendar.add_all_day("h1", "Reading day", date(2026, 11, 19), transparent=True)
+    calendar.add_event("d1", "Club meeting", at(19, 18, 30), at(19, 19, 30), declined=True)
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("create_event", STUDY), say("Added.")])
+
+    await _ask(client, db, worker_ctx, "add CS 429 study session Thursday 7-9pm")
+
+    assert tool_result(model.requests[1])["created"] is True
+    assert [e["summary"] for e in calendar.events] == [
+        "Reading day",
+        "Club meeting",
+        "CS 429 study session",
+    ]
+
+
+async def test_a_busy_all_day_event_is_a_conflict_and_free_ones_are_not_named(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    calendar.add_all_day("b1", "Conference", date(2026, 11, 19))
+    calendar.add_all_day("h1", "Reading day", date(2026, 11, 19), transparent=True)
+    calendar.add_event("d1", "Club meeting", at(19, 18, 30), at(19, 19, 30), declined=True)
+    before = [dict(e) for e in calendar.events]
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("create_event", STUDY), say("That clashes with Conference.")])
+
+    await _ask(client, db, worker_ctx, "add CS 429 study session Thursday 7-9pm")
+
+    assert calendar.events == before
+    result = tool_result(model.requests[1])
+    assert result["created"] is False
+    assert [c["title"] for c in result["conflicts"]] == ["Conference"]
 
 
 async def test_back_to_back_events_do_not_conflict(
