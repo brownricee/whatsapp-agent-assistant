@@ -10,8 +10,10 @@ from app.integrations.google_calendar import CalendarClient, CalendarError, Cale
 
 
 def zone_named(name: str | None) -> ZoneInfo | None:
-    """The zone for an IANA name, or None when it is not one (unknown, or another spelling of a
-    real zone file, which ``ZoneInfo`` can accept on a case-insensitive filesystem)."""
+    """The zone for an IANA name (surrounding whitespace ignored), or None when it is not one
+    (unknown, or another spelling of a real zone file, which ``ZoneInfo`` can accept on a
+    case-insensitive filesystem)."""
+    name = (name or "").strip()
     if not name:
         return None
     try:
@@ -23,8 +25,8 @@ def zone_named(name: str | None) -> ZoneInfo | None:
 
 @dataclass(frozen=True)
 class Event:
-    """One occurrence, in the User Timezone. An all-day event runs from midnight of its first day
-    to midnight after its last (``end`` is exclusive, as for every event)."""
+    """One occurrence, in the User Timezone. An all-day event runs from midnight (User Timezone) of
+    its first day to midnight after its last (``end`` is exclusive, as for every event)."""
 
     id: str
     title: str
@@ -75,7 +77,7 @@ class UserCalendar:
         return await self._list(span, query=query, busy_only=False)
 
     async def conflicts(self, span: DateRange) -> Events:
-        """The Busy events overlapping ``span``: what booking it would clash with."""
+        """The Busy events overlapping ``span``: the Conflicts booking it would have."""
         return await self._list(span, query=None, busy_only=True)
 
     async def free_time(
@@ -87,7 +89,8 @@ class UserCalendar:
         latest_hour: int,
     ) -> FreeTime:
         """Free slots of at least ``min_duration`` inside each day's ``earliest_hour`` to
-        ``latest_hour`` (local) in ``span``, and the Busy events that fall in those hours."""
+        ``latest_hour`` (User Timezone) in ``span``, and the Busy events that fall in those
+        hours."""
         busy = await self._list(span, query=None, busy_only=True)
         windows = daily_windows(
             span.start,
@@ -127,11 +130,11 @@ class UserCalendar:
         created = await self._client.insert_event(
             title=title, start=start, end=end, description=description, location=location
         )
-        return self._local(created)
+        return self._in_user_timezone(created)
 
     async def _list(self, span: DateRange, *, query: str | None, busy_only: bool) -> Events:
         found = await self._client.list_events(span.start, span.end, query=query)
-        events = [self._local(e) for e in found.events if _busy(e) or not busy_only]
+        events = [self._in_user_timezone(e) for e in found.events if _busy(e) or not busy_only]
         events.sort(key=lambda e: (e.start.date(), not e.all_day, e.start))
         return Events(events, found.truncated)
 
@@ -140,7 +143,7 @@ class UserCalendar:
             return moment.astimezone(self.tz)
         return datetime.combine(moment, time(0), tzinfo=self.tz)
 
-    def _local(self, event: CalendarEvent) -> Event:
+    def _in_user_timezone(self, event: CalendarEvent) -> Event:
         return Event(
             id=event.id,
             title=event.title,

@@ -21,24 +21,15 @@ def clock_label(moment: datetime) -> str:
 def describe_event(event: Event) -> dict[str, Any]:
     """One event as the model sees it, in the User Timezone it already carries. All-day events
     carry dates (``end`` is the last day)."""
-    described: dict[str, Any]
+    described: dict[str, Any] = {"title": event.title, "all_day": event.all_day}
     if event.all_day:
-        described = {
-            "title": event.title,
-            "all_day": True,
+        described |= {
             "date": day_label(event.start.date()),
             "start": event.start.date().isoformat(),
             "end": (event.end.date() - timedelta(days=1)).isoformat(),
         }
     else:
-        described = {
-            "title": event.title,
-            "all_day": False,
-            "date": day_label(event.start.date()),
-            "start": event.start.isoformat(),
-            "end": event.end.isoformat(),
-            "time": f"{clock_label(event.start)} - {clock_label(event.end)}",
-        }
+        described |= _timed(event.start, event.end)
     described["recurring"] = event.recurring
     described["bot_created"] = event.bot_created
     if event.location:
@@ -52,14 +43,20 @@ def describe_events(events: list[Event]) -> list[dict[str, Any]]:
 
 def describe_slot(slot: Interval) -> dict[str, str]:
     """A free slot (already in the User Timezone) as the model sees it."""
+    return _timed(slot.start, slot.end)
+
+
+def _timed(start: datetime, end: datetime) -> dict[str, str]:
+    """The date, ISO start and end, and clock times of a timed stretch, as every result shows
+    one."""
     return {
-        "date": day_label(slot.start.date()),
-        "start": slot.start.isoformat(),
-        "end": slot.end.isoformat(),
-        "time": f"{clock_label(slot.start)} - {clock_label(slot.end)}",
+        "date": day_label(start.date()),
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "time": f"{clock_label(start)} - {clock_label(end)}",
     }
 
 
-def span_text(span: DateRange) -> dict[str, str]:
+def describe_range(span: DateRange) -> dict[str, str]:
     """The range a tool looked at, as its result reports it."""
     return {"start": span.start.isoformat(), "end_exclusive": span.end.isoformat()}

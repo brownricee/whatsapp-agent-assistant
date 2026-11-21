@@ -30,15 +30,19 @@ class ToolError(Exception):
 
 @dataclass(frozen=True)
 class ToolContext:
-    """What every tool receives. ``tz`` is the User Timezone ``calendar`` settled on when it was
-    opened at the start of the run, and ``now`` is in it; neither changes during the run."""
+    """What every tool receives. ``now`` is in the User Timezone ``calendar`` settled on when it
+    was opened at the start of the run; neither changes during the run."""
 
     user_id: uuid.UUID
     session: AsyncSession
     calendar: UserCalendar
     now: datetime  # aware
-    tz: ZoneInfo
     inbound_message_id: uuid.UUID
+
+    @property
+    def tz(self) -> ZoneInfo:
+        """The User Timezone: the calendar's, the one source of truth."""
+        return self.calendar.tz
 
 
 @dataclass(frozen=True)

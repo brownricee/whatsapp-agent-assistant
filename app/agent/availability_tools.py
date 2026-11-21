@@ -6,7 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.agent.calendar_tools import resolve_span
-from app.agent.event_text import describe_events, describe_slot, span_text
+from app.agent.event_text import describe_events, describe_range, describe_slot
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.core.dates import DateRange
 
@@ -43,13 +43,15 @@ class FindFreeTimeInput(BaseModel):
         default=8,
         ge=0,
         le=23,
-        description="Only consider time from this hour (0-23, local). 'After 3pm' is 15.",
+        description="Only consider time from this hour (0-23, user's timezone). 'After 3pm' is 15.",
     )
     latest_hour: int = Field(
         default=22,
         ge=1,
         le=24,
-        description="Only consider time until this hour (1-24, local). 'Before 6pm' is 18.",
+        description=(
+            "Only consider time until this hour (1-24, user's timezone). 'Before 6pm' is 18."
+        ),
     )
 
 
@@ -69,7 +71,7 @@ async def find_free_time(ctx: ToolContext, args: FindFreeTimeInput) -> dict[str,
         latest_hour=args.latest_hour,
     )
     result: dict[str, Any] = {
-        "range": span_text(span),
+        "range": describe_range(span),
         "hours": {"earliest": args.earliest_hour, "latest": args.latest_hour},
         "duration_minutes": args.duration_minutes,
         "free_throughout": not free.conflicts,
