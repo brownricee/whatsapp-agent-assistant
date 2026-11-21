@@ -3,11 +3,12 @@
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
-timezone, events list with ``q`` search and ``maxResults``, and insert; later tickets extend it with
-more writes).
+timezone, events list with ``q`` search and ``maxResults``, get, insert and delete; later tickets
+extend it with more writes).
 """
 
 import json
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -119,9 +120,14 @@ class FakeCalendar:
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
         self.time_zone = "America/Chicago"  # the primary calendar's timeZone
+        self.deletes: list[str] = []  # the event id of every events.delete, in order
+        self._deleted: set[str] = set()  # ids deleted here: Google answers 410 Gone for those
         mock.get(CALENDAR_PRIMARY_URL).mock(side_effect=self._get_primary)
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
         mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
+        one_event = rf"^{re.escape(CALENDAR_EVENTS_URL)}/(?P<event_id>[^/?]+)$"
+        mock.get(url__regex=one_event).mock(side_effect=self._get_one)
+        mock.delete(url__regex=one_event).mock(side_effect=self._delete)
 
     def add_event(
         self,
@@ -228,6 +234,34 @@ class FakeCalendar:
         event = {**body, "id": f"created_{len(self.inserts)}"}
         self.events.append(event)
         return httpx.Response(200, json=event)
+
+    def _find(self, event_id: str) -> dict[str, Any] | None:
+        return next((e for e in self.events if e["id"] == event_id), None)
+
+    def _missing(self, event_id: str) -> httpx.Response:
+        status = 410 if event_id in self._deleted else 404
+        return httpx.Response(status, json={"error": {"code": status}})
+
+    def _get_one(self, request: httpx.Request, event_id: str) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        event = self._find(event_id)
+        return self._missing(event_id) if event is None else httpx.Response(200, json=event)
+
+    def _delete(self, request: httpx.Request, event_id: str) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        self.deletes.append(event_id)
+        event = self._find(event_id)
+        if event is None:
+            return self._missing(event_id)
+        self.events.remove(event)
+        self._deleted.add(event_id)
+        return httpx.Response(204)
 
     def _list(self, request: httpx.Request) -> httpx.Response:
         if (denied := self._unauthorized(request)) is not None:

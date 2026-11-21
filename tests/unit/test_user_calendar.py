@@ -226,3 +226,30 @@ async def test_insert_adds_one_bot_created_event_and_returns_it_in_the_user_time
     [stored] = calendar.events
     assert stored["description"] == "w/ Sam"
     assert stored["extendedProperties"]["private"]["botCreated"] == "true"
+
+
+async def test_get_finds_one_event_by_id_and_none_once_it_is_gone(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("e1", "Dentist", at(20, 21, tz=ZoneInfo("UTC")), at(20, 22, tz=LONDON))
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    event = await user_calendar.get("e1")
+
+    assert event is not None
+    assert (event.id, event.title, event.start) == ("e1", "Dentist", at(20, 15))
+    assert event.start.tzinfo == CHICAGO
+    assert await user_calendar.get("nope") is None
+
+
+async def test_delete_removes_the_event_and_says_false_when_it_was_already_gone(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("e1", "Dentist", at(20, 15), at(20, 16))
+    calendar.add_event("e2", "Lunch", at(20, 12), at(20, 13))
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    assert await user_calendar.delete("e1") is True
+    assert [e["id"] for e in calendar.events] == ["e2"]
+    assert await user_calendar.delete("e1") is False
+    assert calendar.deletes == ["e1", "e1"]

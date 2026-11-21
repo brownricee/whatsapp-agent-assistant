@@ -137,3 +137,51 @@ class AgentRun(_Common, Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(String)
+
+
+class PendingActionStatus(StrEnum):
+    """Stored as these plain strings. ``open`` -> ``executed`` | ``failed`` | ``cancelled`` |
+    ``expired`` | ``superseded``; every other status is settled for good."""
+
+    OPEN = "open"
+    EXECUTED = "executed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+    SUPERSEDED = "superseded"
+
+
+class PendingAction(_Common, Base):
+    """A proposed change waiting for the user's yes or no (a Pending Action).
+
+    At most one is ``open`` per user (a partial unique index, migration 0005). ``payload`` is the
+    action type's own data, validated when proposed; ``result`` is what executing it gave.
+    """
+
+    __tablename__ = "pending_actions"
+    __table_args__ = (
+        Index("ix_pending_actions_user_id_created_at", "user_id", "created_at"),
+        Index(
+            "uq_pending_actions_one_open_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    action_type: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    # A PendingActionStatus value; a plain string column, so no migration.
+    status: Mapped[str] = mapped_column(
+        String, server_default=PendingActionStatus.OPEN.value, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL")
+    )
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, object] | None] = mapped_column(JSONB)

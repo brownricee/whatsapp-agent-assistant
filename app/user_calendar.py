@@ -6,7 +6,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.dates import DateRange
 from app.core.free_time import Interval, daily_windows, free_slots
-from app.integrations.google_calendar import CalendarClient, CalendarError, CalendarEvent
+from app.integrations.google_calendar import (
+    CalendarClient,
+    CalendarError,
+    CalendarEvent,
+    EventNotFound,
+)
 
 
 def zone_named(name: str | None) -> ZoneInfo | None:
@@ -131,6 +136,21 @@ class UserCalendar:
             title=title, start=start, end=end, description=description, location=location
         )
         return self._in_user_timezone(created)
+
+    async def get(self, event_id: str) -> Event | None:
+        """One event by id, in the User Timezone; None when it does not exist (or was deleted)."""
+        try:
+            return self._in_user_timezone(await self._client.get_event(event_id))
+        except EventNotFound:
+            return None
+
+    async def delete(self, event_id: str) -> bool:
+        """Delete one event: True if it was deleted, False if it was already gone."""
+        try:
+            await self._client.delete_event(event_id)
+        except EventNotFound:
+            return False
+        return True
 
     async def _list(self, span: DateRange, *, query: str | None, busy_only: bool) -> Events:
         found = await self._client.list_events(span.start, span.end, query=query)

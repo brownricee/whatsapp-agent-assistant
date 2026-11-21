@@ -21,7 +21,7 @@ def clock_label(moment: datetime) -> str:
 def describe_event(event: Event) -> dict[str, Any]:
     """One event as the model sees it, in the User Timezone it already carries. All-day events
     carry dates (``end`` is the last day)."""
-    described: dict[str, Any] = {"title": event.title, "all_day": event.all_day}
+    described: dict[str, Any] = {"id": event.id, "title": event.title, "all_day": event.all_day}
     if event.all_day:
         described |= {
             "date": day_label(event.start.date()),

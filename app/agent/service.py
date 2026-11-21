@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.event_text import describe_events
 from app.agent.loop import ERROR_ACCESS_LOST, AgentResult, run_agent
+from app.agent.pending_actions import describe_pending, open_action
 from app.agent.prompt import build_system_prompt
 from app.agent.registry import default_registry
 from app.agent.tools import ToolContext
@@ -209,7 +210,13 @@ async def agent_reply(
             now=user_now,
             inbound_message_id=inbound_message_id,
         )
-        system = build_system_prompt(now=user_now, tz=tz, todays_events=todays)
+        pending = await open_action(session, user_id, user_now)
+        system = build_system_prompt(
+            now=user_now,
+            tz=tz,
+            todays_events=todays,
+            pending_action=describe_pending(pending, tz) if pending else None,
+        )
         result = await run_agent(
             client=llm,
             model=model,
