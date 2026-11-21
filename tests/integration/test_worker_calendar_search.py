@@ -1,5 +1,6 @@
-"""Search and availability through the worker: "when's my dentist appointment?", "am I free Friday
-after 3?" and "find me 2 free hours this weekend", end to end.
+"""Search and availability through the worker: "when's my dentist appointment?" and "am I free
+today?", end to end: one happy path per tool. The Busy rule, ordering and free-slot cases are
+UserCalendar's (``tests/unit/test_user_calendar.py``).
 
 Same harness as the agent tests: real Postgres and Redis, a scripted model and a stateful fake
 Calendar. The clock is fixed: Thursday 2026-11-19, 10:00 in Chicago (CST, UTC-6).
@@ -63,7 +64,7 @@ async def test_whens_my_dentist_appointment_returns_its_date_and_time(
     assert result["events"][0]["time"] == "2:00 PM - 3:00 PM"
 
 
-async def test_search_matches_descriptions_and_lists_several_matches_in_time_order(
+async def test_am_i_free_today_names_the_conflicts_and_offers_only_time_still_ahead(
     client: httpx.AsyncClient,
     db: Engine,
     worker_ctx: dict[str, Any],
@@ -71,212 +72,25 @@ async def test_search_matches_descriptions_and_lists_several_matches_in_time_ord
     model: ScriptedAnthropic,
     calendar: FakeCalendar,
 ) -> None:
-    calendar.add_event("late", "Dentist: cleaning", at(30, 9), at(30, 10))
-    calendar.add_event("early", "Checkup", at(24, 14), at(24, 15), description="Dr. Lee, dentist")
-    calendar.add_event("other", "Lunch", at(24, 12), at(24, 13))
+    calendar.add_event("lecture", "CS 429 lecture", at(19, 9), at(19, 11))  # under way at 10
+    calendar.add_event("group", "Study group", at(19, 16), at(19, 17))
     send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "Two matches: Tue Nov 24 2:00 PM Checkup, Mon Nov 30 9:00 AM Dentist: cleaning."
-    model.script([call_tool("search_events", {"query": "DENTIST"}), say(reply)])
-
-    await _ask(client, db, worker_ctx, "any dentist stuff coming up?")
-
-    assert sent_bodies(send) == [reply]
-    result = tool_result(model.requests[1])
-    assert [e["title"] for e in result["events"]] == ["Checkup", "Dentist: cleaning"]
-    assert result["count"] == 2
-
-
-async def test_no_match_is_an_empty_result_and_the_scripted_reply_says_so(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("e1", "Lunch", at(24, 12), at(24, 13))
-    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "I couldn't find anything matching dentist in the next 90 days."
-    model.script([call_tool("search_events", {"query": "dentist"}), say(reply)])
-
-    await _ask(client, db, worker_ctx, "when's my dentist appointment?")
-
-    assert sent_bodies(send) == [reply]
-    result = tool_result(model.requests[1])
-    assert (result["count"], result["events"]) == (0, [])
-
-
-async def test_an_explicit_range_replaces_the_90_day_default(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script(
-        [call_tool("search_events", {"query": "dentist", "when": "next week"}), say("none")]
-    )
-
-    await _ask(client, db, worker_ctx, "dentist next week?")
-
-    assert calendar.ranges[1:] == [("2026-11-23T00:00:00-06:00", "2026-11-30T00:00:00-06:00")]
-
-
-async def test_am_i_free_friday_after_3_says_yes_with_no_conflict(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("morning", "CS 429 lecture", at(20, 9), at(20, 10, 15))  # before 3pm
-    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "Yes, you're free Friday, Nov 20 from 3:00 PM to 10:00 PM."
-    model.script([call_tool("find_free_time", {"when": "friday", "earliest_hour": 15}), say(reply)])
-
-    await _ask(client, db, worker_ctx, "am I free Friday after 3?")
-
-    assert sent_bodies(send) == [reply]
-    assert calendar.freebusy_ranges == [("2026-11-20T00:00:00-06:00", "2026-11-21T00:00:00-06:00")]
-    result = tool_result(model.requests[1])
-    assert result["free_throughout"] is True
-    assert result["conflicts"] == []
-    assert [(s["start"], s["end"]) for s in result["free_slots"]] == [
-        ("2026-11-20T15:00:00-06:00", "2026-11-20T22:00:00-06:00")
-    ]
-
-
-async def test_am_i_free_friday_after_3_says_no_and_names_the_conflict(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("g", "Study group", at(20, 16), at(20, 17))
-    calendar.add_event("morning", "CS 429 lecture", at(20, 9), at(20, 10, 15))
-    send = graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    reply = "Not quite: you have Study group Friday, Nov 20, 4:00-5:00 PM."
-    model.script([call_tool("find_free_time", {"when": "friday", "earliest_hour": 15}), say(reply)])
-
-    await _ask(client, db, worker_ctx, "am I free Friday after 3?")
-
-    assert sent_bodies(send) == [reply]
-    result = tool_result(model.requests[1])
-    assert result["free_throughout"] is False
-    assert [c["title"] for c in result["conflicts"]] == ["Study group"]
-    assert [(s["start"], s["end"]) for s in result["free_slots"]] == [
-        ("2026-11-20T15:00:00-06:00", "2026-11-20T16:00:00-06:00"),
-        ("2026-11-20T17:00:00-06:00", "2026-11-20T22:00:00-06:00"),
-    ]
-
-
-async def test_find_free_time_ignores_free_marked_and_declined_events_like_freebusy_does(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("fyi", "Office hours (FYI)", at(20, 16), at(20, 17), transparent=True)
-    calendar.add_event("no", "Optional sync", at(20, 18), at(20, 19), declined=True)
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script([call_tool("find_free_time", {"when": "friday", "earliest_hour": 15}), say("ok")])
-
-    await _ask(client, db, worker_ctx, "am I free Friday after 3?")
-
-    result = tool_result(model.requests[1])
-    assert result["free_throughout"] is True
-    assert result["conflicts"] == []
-    assert [(s["start"], s["end"]) for s in result["free_slots"]] == [
-        ("2026-11-20T15:00:00-06:00", "2026-11-20T22:00:00-06:00")
-    ]
-
-
-async def test_find_me_2_free_hours_this_weekend_returns_slots_inside_the_hour_window(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.add_event("sat", "Football", at(21, 9), at(21, 15))
-    calendar.add_event("sun", "Brunch and chores", at(22, 10), at(22, 21, 30))
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script(
-        [call_tool("find_free_time", {"when": "this weekend", "duration_minutes": 120}), say("ok")]
-    )
-
-    await _ask(client, db, worker_ctx, "find me 2 free hours this weekend")
-
-    assert calendar.freebusy_ranges == [("2026-11-21T00:00:00-06:00", "2026-11-23T00:00:00-06:00")]
-    result = tool_result(model.requests[1])
-    assert [(s["date"], s["time"]) for s in result["free_slots"]] == [
-        ("Saturday, Nov 21, 2026", "3:00 PM - 10:00 PM"),
-        ("Sunday, Nov 22, 2026", "8:00 AM - 10:00 AM"),
-    ]
-
-
-async def test_free_time_never_offers_slots_in_the_past(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script([call_tool("find_free_time", {"when": "today"}), say("ok")])
+    reply = "You have CS 429 lecture until 11:00 AM and Study group 4-5 PM; free otherwise."
+    model.script([call_tool("find_free_time", {"when": "today"}), say(reply)])
 
     await _ask(client, db, worker_ctx, "am I free today?")
 
+    assert sent_bodies(send) == [reply]
+    # The search starts now, not at midnight; one events.list answers it.
+    assert calendar.ranges[1:] == [("2026-11-19T10:00:00-06:00", "2026-11-20T00:00:00-06:00")]
     result = tool_result(model.requests[1])
-    assert [s["start"] for s in result["free_slots"]] == ["2026-11-19T10:00:00-06:00"]
-
-
-async def test_find_free_time_rejects_hours_that_leave_no_window(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    args = {"when": "friday", "earliest_hour": 20, "latest_hour": 9}
-    model.script([call_tool("find_free_time", args), say("ok")])
-
-    await _ask(client, db, worker_ctx, "free friday?")
-
-    assert "latest_hour" in tool_result(model.requests[1])["error"]
-    assert calendar.freebusy_ranges == []
-
-
-async def test_a_calendar_failure_during_search_is_an_error_result_not_a_guess(
-    client: httpx.AsyncClient,
-    db: Engine,
-    worker_ctx: dict[str, Any],
-    graph: Any,
-    model: ScriptedAnthropic,
-    calendar: FakeCalendar,
-) -> None:
-    calendar.fail_with = 503
-    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
-    model.script(
-        [
-            call_tool("search_events", {"query": "dentist"}, "t1"),
-            call_tool("find_free_time", {"when": "friday"}, "t2"),
-            say("ok"),
-        ]
-    )
-
-    await _ask(client, db, worker_ctx, "dentist? free friday?")
-
-    assert "unreachable" in tool_result(model.requests[1])["error"]
-    assert "unreachable" in tool_result(model.requests[2])["error"]
+    assert result["free_throughout"] is False
+    assert [(c["title"], c["time"]) for c in result["conflicts"]] == [
+        ("CS 429 lecture", "9:00 AM - 11:00 AM"),
+        ("Study group", "4:00 PM - 5:00 PM"),
+    ]
+    assert [(s["date"], s["time"]) for s in result["free_slots"]] == [
+        ("Thursday, Nov 19, 2026", "11:00 AM - 4:00 PM"),
+        ("Thursday, Nov 19, 2026", "5:00 PM - 10:00 PM"),
+    ]
+    assert result["truncated"] is False

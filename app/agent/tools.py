@@ -1,7 +1,8 @@
 """Tool registry: each tool is a typed function with a Pydantic input model.
 
-The registry turns the models into Anthropic tool schemas and runs a call safely: bad input or a
-tool that raises becomes an error result for the model, never a crash of the run.
+The registry turns the models into Anthropic tool schemas and runs a call safely: bad input, an
+unreachable Google Calendar or a tool that raises becomes an error result for the model, never a
+crash of the run.
 """
 
 import json
@@ -16,7 +17,8 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.integrations.google_calendar import CalendarClient, GoogleAccessLost
+from app.integrations.google_calendar import CalendarError, GoogleAccessLost
+from app.user_calendar import UserCalendar
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +30,12 @@ class ToolError(Exception):
 
 @dataclass(frozen=True)
 class ToolContext:
-    """What every tool receives. ``now`` and ``tz`` are in the User Timezone, read from Google
-    once at the start of the run; they do not change during it."""
+    """What every tool receives. ``tz`` is the User Timezone ``calendar`` settled on when it was
+    opened at the start of the run, and ``now`` is in it; neither changes during the run."""
 
     user_id: uuid.UUID
     session: AsyncSession
-    calendar: CalendarClient
+    calendar: UserCalendar
     now: datetime  # aware
     tz: ZoneInfo
     inbound_message_id: uuid.UUID
@@ -90,6 +92,11 @@ class ToolRegistry:
             return ToolResult(json.dumps(await tool.handler(ctx, args)))
         except ToolError as exc:
             return _error(str(exc))
+        except CalendarError as exc:
+            return _error(
+                f"Google Calendar is unreachable ({exc.reason}). Tell the user you could not "
+                "read their calendar right now; do not guess at their events."
+            )
         except GoogleAccessLost:
             raise  # not the model's to handle: the run ends and the user is asked to link again
         except Exception as exc:

@@ -1,24 +1,21 @@
-"""The ``find_free_time`` tool: free slots (and the events in the way) from FreeBusy."""
+"""The ``find_free_time`` tool: free slots, and the Conflicts in the way, from UserCalendar."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import timedelta
 from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.agent.calendar_tools import (
-    calendar_unreachable,
-    clock_label,
-    day_label,
-    describe_event,
-    resolve_span,
-    sort_events,
-)
+from app.agent.calendar_tools import resolve_span
+from app.agent.event_text import describe_events, describe_slot, span_text
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.core.dates import DateRange
-from app.core.free_time import Interval, daily_windows, free_slots
-from app.integrations.google_calendar import CalendarError, CalendarEvent
 
 MAX_SLOTS = 20
+
+TRUNCATED_NOTE = (
+    "The calendar has more events in this range than could be read at once, so this answer may "
+    "be incomplete. Say so, and suggest asking about a shorter range."
+)
 
 
 class FindFreeTimeInput(BaseModel):
@@ -56,26 +53,6 @@ class FindFreeTimeInput(BaseModel):
     )
 
 
-def _as_interval(event: CalendarEvent, tz: Any) -> Interval:
-    if isinstance(event.start, datetime) and isinstance(event.end, datetime):
-        return Interval(event.start, event.end)
-    start = event.start if isinstance(event.start, date) else event.start.date()
-    end = event.end if isinstance(event.end, date) else event.end.date()
-    return Interval(
-        datetime.combine(start, time(0), tzinfo=tz), datetime.combine(end, time(0), tzinfo=tz)
-    )
-
-
-def _describe_slot(slot: Interval, ctx: ToolContext) -> dict[str, str]:
-    start, end = slot.start.astimezone(ctx.tz), slot.end.astimezone(ctx.tz)
-    return {
-        "date": day_label(start.date()),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        "time": f"{clock_label(start)} - {clock_label(end)}",
-    }
-
-
 async def find_free_time(ctx: ToolContext, args: FindFreeTimeInput) -> dict[str, Any]:
     if args.earliest_hour >= args.latest_hour:
         raise ToolError(
@@ -85,53 +62,37 @@ async def find_free_time(ctx: ToolContext, args: FindFreeTimeInput) -> dict[str,
     span = DateRange(max(span.start, ctx.now), span.end)  # never offer time that has passed
     if span.end <= span.start:
         raise ToolError("That range is already over. Ask the user which dates they mean.")
-    try:
-        busy = await ctx.calendar.free_busy(span.start, span.end)
-        found = await ctx.calendar.list_events(span.start, span.end)
-    except CalendarError as exc:
-        raise calendar_unreachable(exc) from None
-
-    windows = daily_windows(
-        span.start,
-        span.end,
-        tz=ctx.tz,
-        earliest_hour=args.earliest_hour,
-        latest_hour=args.latest_hour,
-    )
-    slots = free_slots(
-        [Interval(start, end) for start, end in busy],
-        span.start,
-        span.end,
-        tz=ctx.tz,
+    free = await ctx.calendar.free_time(
+        span,
         min_duration=timedelta(minutes=args.duration_minutes),
         earliest_hour=args.earliest_hour,
         latest_hour=args.latest_hour,
     )
-    in_the_way = [
-        e
-        for e in sort_events(found.events, ctx.tz)
-        if not (e.transparent or e.declined)  # FreeBusy does not count these, so neither do we
-        and any((i := _as_interval(e, ctx.tz)).start < w.end and i.end > w.start for w in windows)
-    ]
-    return {
-        "range": {"start": span.start.isoformat(), "end_exclusive": span.end.isoformat()},
+    result: dict[str, Any] = {
+        "range": span_text(span),
         "hours": {"earliest": args.earliest_hour, "latest": args.latest_hour},
         "duration_minutes": args.duration_minutes,
-        "free_throughout": not in_the_way,
-        "conflicts": [describe_event(e, ctx.tz) for e in in_the_way],
-        "free_slots": [_describe_slot(s, ctx) for s in slots[:MAX_SLOTS]],
-        "slots_truncated": len(slots) > MAX_SLOTS,
+        "free_throughout": not free.conflicts,
+        "conflicts": describe_events(free.conflicts),
+        "free_slots": [describe_slot(s) for s in free.slots[:MAX_SLOTS]],
+        "slots_truncated": len(free.slots) > MAX_SLOTS,
+        "truncated": free.truncated,
     }
+    if free.truncated:
+        result["note"] = TRUNCATED_NOTE
+    return result
 
 
 FIND_FREE_TIME = Tool(
     name="find_free_time",
     description=(
         "Find the user's free slots in a day or span, within daily hours (default 8am-10pm; "
-        "narrow them for 'after 3pm' or 'mornings only'). Also lists the events that fall inside "
-        "those hours as conflicts. Use for 'am I free Friday after 3?' (free_throughout says yes "
-        "or no, conflicts names what is in the way) and 'find me 2 free hours this weekend' "
-        "(set duration_minutes; free_slots are the answer). Slots are in the user's timezone."
+        "narrow them for 'after 3pm' or 'mornings only'). Also lists the busy events that fall "
+        "inside those hours as conflicts (ones shown as Free or declined do not count). Use for "
+        "'am I free Friday after 3?' (free_throughout says yes or no, conflicts names what is in "
+        "the way) and 'find me 2 free hours this weekend' (set duration_minutes; free_slots are "
+        "the answer). Slots are in the user's timezone. truncated means the calendar had too "
+        "many events to read at once."
     ),
     input_model=FindFreeTimeInput,
     handler=find_free_time,
