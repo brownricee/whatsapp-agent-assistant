@@ -3,11 +3,12 @@
 Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
-timezone, events list with ``q`` search and ``maxResults``, and insert; later tickets extend it with
-more writes).
+timezone, events list with ``q`` search and ``maxResults``, get, insert and patch; later tickets
+extend it with more writes).
 """
 
 import json
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -118,10 +119,14 @@ class FakeCalendar:
         self.access_token = access_token  # the one token it accepts; others get a 401
         self.tokens_seen: list[str] = []  # the bearer token of every request, in order
         self.inserts: list[dict[str, Any]] = []  # the body of every events.insert, in order
+        self.patches: list[tuple[str, dict[str, Any]]] = []  # (id, body) of every events.patch
         self.time_zone = "America/Chicago"  # the primary calendar's timeZone
         mock.get(CALENDAR_PRIMARY_URL).mock(side_effect=self._get_primary)
         mock.get(CALENDAR_EVENTS_URL).mock(side_effect=self._list)
         mock.post(CALENDAR_EVENTS_URL).mock(side_effect=self._insert)
+        one_event = rf"^{re.escape(CALENDAR_EVENTS_URL)}/[^/?]+"
+        mock.get(url__regex=one_event).mock(side_effect=self._get)
+        mock.patch(url__regex=one_event).mock(side_effect=self._patch)
 
     def add_event(
         self,
@@ -179,13 +184,25 @@ class FakeCalendar:
         self.events.append(event)
 
     def add_weekly(
-        self, base_id: str, summary: str, start: datetime, end: datetime, *, weeks: int
+        self,
+        base_id: str,
+        summary: str,
+        start: datetime,
+        end: datetime,
+        *,
+        weeks: int,
+        bot_created: bool = False,
     ) -> None:
         """A weekly series, stored as the single occurrences ``singleEvents=true`` would return."""
         for n in range(weeks):
             shift = timedelta(weeks=n)
             self.add_event(
-                f"{base_id}_{n}", summary, start + shift, end + shift, recurring_event_id=base_id
+                f"{base_id}_{n}",
+                summary,
+                start + shift,
+                end + shift,
+                recurring_event_id=base_id,
+                bot_created=bot_created,
             )
 
     def _unauthorized(self, request: httpx.Request) -> httpx.Response | None:
@@ -227,6 +244,34 @@ class FakeCalendar:
         self.inserts.append(body)
         event = {**body, "id": f"created_{len(self.inserts)}"}
         self.events.append(event)
+        return httpx.Response(200, json=event)
+
+    def _find(self, request: httpx.Request) -> dict[str, Any] | None:
+        event_id = request.url.path.rsplit("/", 1)[-1]
+        return next((e for e in self.events if e["id"] == event_id), None)
+
+    def _get(self, request: httpx.Request) -> httpx.Response:
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        if (event := self._find(request)) is None:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "Not Found"}})
+        return httpx.Response(200, json=event)
+
+    def _patch(self, request: httpx.Request) -> httpx.Response:
+        """Google's patch: the body's top-level fields replace the event's. An occurrence of a
+        recurring event is its own event here (as ``singleEvents=true`` lists it), so patching
+        one changes no other."""
+        if (denied := self._unauthorized(request)) is not None:
+            return denied
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"error": {"code": self.fail_with}})
+        if (event := self._find(request)) is None:
+            return httpx.Response(404, json={"error": {"code": 404, "message": "Not Found"}})
+        body = json.loads(request.content)
+        self.patches.append((event["id"], body))
+        event.update(body)
         return httpx.Response(200, json=event)
 
     def _list(self, request: httpx.Request) -> httpx.Response:

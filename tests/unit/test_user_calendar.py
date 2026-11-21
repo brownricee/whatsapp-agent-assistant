@@ -226,3 +226,43 @@ async def test_insert_adds_one_bot_created_event_and_returns_it_in_the_user_time
     [stored] = calendar.events
     assert stored["description"] == "w/ Sam"
     assert stored["extendedProperties"]["private"]["botCreated"] == "true"
+
+
+async def test_event_finds_one_event_by_id_and_says_none_for_an_unknown_one(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("gym", "Gym", at(19, 7), at(19, 8), bot_created=True)
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    found = await user_calendar.event("gym")
+
+    assert found is not None
+    assert (found.title, found.start, found.end, found.bot_created) == (
+        "Gym",
+        at(19, 7),
+        at(19, 8),
+        True,
+    )
+    assert await user_calendar.event("nope") is None
+
+
+async def test_patch_changes_only_the_given_fields_and_returns_the_event_in_the_user_timezone(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("gym", "Gym", at(19, 7), at(19, 8), location="Rec", bot_created=True)
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    moved = await user_calendar.patch(
+        "gym", start=at(20, 13, tz=ZoneInfo("UTC")), end=at(20, 14, tz=ZoneInfo("UTC"))
+    )
+    renamed = await user_calendar.patch("gym", title="Lift", description="legs")
+
+    assert (moved.start, moved.end, moved.location) == (at(20, 7), at(20, 8), "Rec")
+    assert (renamed.title, renamed.start) == ("Lift", at(20, 7))
+    [stored] = calendar.events
+    assert (stored["summary"], stored["description"], stored["location"]) == (
+        "Lift",
+        "legs",
+        "Rec",
+    )
+    assert stored["extendedProperties"]["private"]["botCreated"] == "true"
