@@ -153,10 +153,12 @@ async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_ru
     assert "2026-12-03" not in system
     assert "Today's calendar:\n- 1:00 PM - 1:30 PM: Stand-up" in system
     assert "absolute dates" in system and "Never invent events" in system
+    assert "allow_conflicts true only after the user has seen" in system
     assert [t["name"] for t in request["tools"]] == [
         "list_events",
         "search_events",
         "find_free_time",
+        "create_event",
         "update_preferences",
     ]
     assert request["messages"] == [{"role": "user", "content": "hello"}]
