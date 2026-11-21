@@ -13,8 +13,8 @@ from app.user_calendar import Events
 DEFAULT_DURATION = timedelta(hours=1)
 
 ONE_EVENT_PER_CALL = (
-    "create_event makes one event per call (one event per call, no lists). For several events "
-    "tell the user bulk adds are not available yet."
+    "create_event makes one event per call (one event per call, no lists). For more than 3 "
+    "events use propose_action with action_type bulk_create_events."
 )
 
 ENDS_BEFORE_START = "The event ends before it starts. Ask the user when it should end."

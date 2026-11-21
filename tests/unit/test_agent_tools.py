@@ -142,7 +142,7 @@ def _gym(*, bot_created: bool, all_day: bool = False) -> Event:
 @pytest.mark.parametrize(
     ("args", "says"),
     [
-        ({"event_id": "nope", "title": "Lift"}, "No event has the id"),
+        ({"event_id": "nope", "title": "Lift"}, "no event with that id"),
         ({"event_id": "gym"}, "Nothing to change"),
         ({"event_id": "gym", "title": "  "}, "empty title"),
         ({"event_id": "gym", "start": "not a time"}, "Ask the user when"),
@@ -189,3 +189,44 @@ def test_deleting_is_only_offered_through_a_pending_action_never_as_a_direct_too
     names = {t.name for t in default_registry().tools}
     assert {"propose_action", "confirm_action", "cancel_action"} <= names
     assert not any("delete" in name for name in names)
+
+
+STUDY = {"title": "Study session", "start": "2026-11-24T19:00"}
+
+
+@pytest.mark.parametrize(
+    ("payload_for", "says"),
+    [
+        ({"update_event": {"start": "Friday 7am"}}, "event_id"),
+        ({"update_event": {"event_id": "gym"}}, "Nothing to change"),
+        ({"update_event": {"event_id": "gym", "when": "Friday"}}, "when"),
+        ({"bulk_create_events": {"events": []}}, "events"),
+        ({"bulk_create_events": {"events": [STUDY]}}, "2 to 50 events"),
+        (
+            {"bulk_create_events": {"events": [{**STUDY, "repeat_weekly": 27}]}},
+            "repeat_weekly",
+        ),
+        ({"bulk_create_events": {"events": "every Tuesday"}}, "events"),
+        ({"bulk_create_events": {"events": [STUDY, {"start": "Friday 3pm"}]}}, "events.1.title"),
+        ({"bulk_create_events": {"events": [STUDY, {**STUDY, "end": "x", "y": 1}]}}, "events.1.y"),
+        ({"bulk_create_events": {"events": [STUDY, {**STUDY, "start": "not a time"}]}}, "Event 2"),
+        (
+            {"bulk_create_events": {"events": [STUDY, {**STUDY, "end": "2026-11-24T18:00"}]}},
+            "ends before",
+        ),
+        ({"bulk_create_events": {"events": [STUDY, {**STUDY, "title": "  "}]}}, "no title"),
+    ],
+)
+async def test_a_malformed_proposal_is_refused_with_an_error_and_nothing_is_read_or_stored(
+    payload_for: dict[str, Any], says: str
+) -> None:
+    [(action_type, payload)] = payload_for.items()
+    calendar = StubCalendar()
+
+    result = await default_registry().run(
+        "propose_action", {"action_type": action_type, "payload": payload}, _ctx(calendar)
+    )
+
+    assert result.is_error
+    assert says in json.loads(result.content)["error"]
+    assert calendar.reads == 0  # and the session, None here, was never touched

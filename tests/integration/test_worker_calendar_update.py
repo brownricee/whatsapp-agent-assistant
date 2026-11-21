@@ -234,5 +234,5 @@ async def test_update_event_on_an_event_google_returns_as_cancelled_says_there_i
 
     await _ask(client, db, worker_ctx, "move my gym block to Friday 5pm")
 
-    assert "No event has the id" in tool_result(model.requests[1])["error"]
+    assert "no event with that id" in tool_result(model.requests[1])["error"]
     assert calendar.patches == []

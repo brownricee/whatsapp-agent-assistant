@@ -1,6 +1,7 @@
 """The ``update_event`` tool: move or edit a Bot-created Event directly, never onto a Conflict by
 accident. A user-owned event is refused here, in code, whatever the model asks."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -18,10 +19,19 @@ from app.core.dates import (
     localize,
     resolve_moment,
 )
+from app.user_calendar import Event, Events
+
+ONLY_THIS_OCCURRENCE = "Only this occurrence was changed; the rest of the series is as it was."
+
+NO_SUCH_EVENT = (
+    "There is no event with that id. Find it with search_events or list_events and use the id "
+    "they return; do not guess."
+)
 
 USER_OWNED = (
     "This event is the user's own (not one you created), so update_event cannot change it. "
-    "Use propose_action to propose the change and ask the user to confirm it."
+    "Use propose_action with action_type update_event (same fields as payload) to propose the "
+    "change and ask the user to confirm it."
 )
 
 
@@ -63,7 +73,22 @@ def _on_day(moment: Moment | None, like: datetime, tz: ZoneInfo) -> datetime | N
     return localize(datetime.combine(moment.at.date(), like.time()), tz)
 
 
-async def update_event(ctx: ToolContext, args: UpdateEventInput) -> dict[str, Any]:
+@dataclass(frozen=True)
+class PlannedUpdate:
+    """An update worked out against the event as it is now: what ``patch`` will be given."""
+
+    event: Event
+    title: str | None
+    start: datetime | None  # set (with end) only when the event moves
+    end: datetime | None
+    location: str | None
+    description: str | None
+
+
+async def plan_update(ctx: ToolContext, args: UpdateEventInput) -> PlannedUpdate:
+    """Check the change, find the event and work out its new times (a day alone keeps its time
+    of day; with no new end it keeps its length). Raises ``ToolError`` for anything that cannot
+    be done. Whether the event may be changed, and Conflicts, are the caller's to check."""
     if all(v is None for v in (args.start, args.end, args.title, args.location, args.description)):
         raise ToolError("Nothing to change was given. Ask the user what to change.")
     title = args.title.strip() if args.title is not None else None
@@ -77,40 +102,51 @@ async def update_event(ctx: ToolContext, args: UpdateEventInput) -> dict[str, An
 
     event = await ctx.calendar.event(args.event_id)
     if event is None:
-        raise ToolError(
-            "No event has the id given. Find it with list_events or search_events first."
-        )
-    if not event.bot_created:
-        raise ToolError(USER_OWNED)
+        raise ToolError(NO_SUCH_EVENT)
 
     new_start = new_end = None
     if start is not None or end is not None:
         if event.all_day:
             raise ToolError("This is an all-day event; it cannot be given a start or end time.")
-        # A day alone keeps the event's time of day; with no new end it keeps its length.
         new_start = _on_day(start, event.start, ctx.tz) or event.start
         new_end = _on_day(end, event.end, ctx.tz) or (
             add_duration(new_start, event.end - event.start) if start else event.end
         )
         if new_end <= new_start:
             raise ToolError(ENDS_BEFORE_START)
-        if not args.allow_conflicts:
-            found = await ctx.calendar.conflicts(DateRange(new_start, new_end), ignoring=event.id)
-            refused = conflict_refusal(found, key="updated", done="changed", verb="move")
-            if refused is not None:
-                return refused
+    return PlannedUpdate(event, title, new_start, new_end, args.location, args.description)
 
-    patched = await ctx.calendar.patch(
-        event.id,
-        title=title,
-        start=new_start,
-        end=new_end,
-        description=args.description,
-        location=args.location,
+
+async def move_conflicts(ctx: ToolContext, event_id: str, start: datetime, end: datetime) -> Events:
+    """The Conflicts moving an event to ``start``-``end`` would have; it is not its own."""
+    return await ctx.calendar.conflicts(DateRange(start, end), ignoring=event_id)
+
+
+async def apply_update(ctx: ToolContext, planned: PlannedUpdate) -> Event:
+    return await ctx.calendar.patch(
+        planned.event.id,
+        title=planned.title,
+        start=planned.start,
+        end=planned.end,
+        description=planned.description,
+        location=planned.location,
     )
+
+
+async def update_event(ctx: ToolContext, args: UpdateEventInput) -> dict[str, Any]:
+    planned = await plan_update(ctx, args)
+    if not planned.event.bot_created:
+        raise ToolError(USER_OWNED)
+    if planned.start is not None and planned.end is not None and not args.allow_conflicts:
+        found = await move_conflicts(ctx, planned.event.id, planned.start, planned.end)
+        refused = conflict_refusal(found, key="updated", done="changed", verb="move")
+        if refused is not None:
+            return refused
+
+    patched = await apply_update(ctx, planned)
     result: dict[str, Any] = {"updated": True, "event": describe_event(patched)}
-    if event.recurring:
-        result["note"] = "Only this occurrence was changed; the rest of the series is as it was."
+    if planned.event.recurring:
+        result["note"] = ONLY_THIS_OCCURRENCE
     return result
 
 
