@@ -168,15 +168,26 @@ class FakeCalendar:
             event["extendedProperties"] = {"private": {"botCreated": "true"}}
         self.events.append(event)
 
-    def add_all_day(self, event_id: str, summary: str, day: date) -> None:
-        self.events.append(
-            {
-                "id": event_id,
-                "summary": summary,
-                "start": {"date": day.isoformat()},
-                "end": {"date": (day + timedelta(days=1)).isoformat()},  # exclusive, as in Google
-            }
-        )
+    def add_all_day(
+        self,
+        event_id: str,
+        summary: str,
+        day: date,
+        *,
+        transparent: bool = False,
+        declined: bool = False,
+    ) -> None:
+        event: dict[str, Any] = {
+            "id": event_id,
+            "summary": summary,
+            "start": {"date": day.isoformat()},
+            "end": {"date": (day + timedelta(days=1)).isoformat()},  # exclusive, as in Google
+        }
+        if transparent:
+            event["transparency"] = "transparent"  # shown as Free
+        if declined:
+            event["attendees"] = [{"self": True, "responseStatus": "declined"}]
+        self.events.append(event)
 
     def add_weekly(
         self, base_id: str, summary: str, start: datetime, end: datetime, *, weeks: int
