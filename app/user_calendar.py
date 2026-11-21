@@ -6,11 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.core.dates import DateRange
 from app.core.free_time import Interval, daily_windows, free_slots
-from app.integrations.google_calendar import (
-    CalendarClient,
-    CalendarError,
-    CalendarEvent,
-)
+from app.integrations.google_calendar import CalendarClient, CalendarError, CalendarEvent
 
 
 def zone_named(name: str | None) -> ZoneInfo | None:
@@ -80,9 +76,13 @@ class UserCalendar:
         matches on it (title, description, location and the like)."""
         return await self._list(span, query=query, busy_only=False)
 
-    async def conflicts(self, span: DateRange) -> Events:
-        """The Busy events overlapping ``span``: the Conflicts booking it would have."""
-        return await self._list(span, query=None, busy_only=True)
+    async def conflicts(self, span: DateRange, *, ignoring: str | None = None) -> Events:
+        """The Busy events overlapping ``span``: the Conflicts booking it would have. ``ignoring``
+        is the id of an event being moved, which is never in its own way."""
+        found = await self._list(span, query=None, busy_only=True)
+        if ignoring is None:
+            return found
+        return Events([e for e in found.events if e.id != ignoring], found.truncated)
 
     async def free_time(
         self,

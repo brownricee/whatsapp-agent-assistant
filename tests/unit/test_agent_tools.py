@@ -35,7 +35,7 @@ class StubCalendar:
     async def event(self, event_id: str) -> Event | None:
         return self._by_id.get(event_id)
 
-    async def conflicts(self, span: Any) -> Events:
+    async def conflicts(self, span: Any, *, ignoring: str | None = None) -> Events:
         self.reads += 1
         return Events([], self.truncated)
 

@@ -280,3 +280,26 @@ async def test_delete_removes_the_event_and_says_false_when_it_was_already_gone(
     assert await user_calendar.delete("e1") is False
     assert await user_calendar.delete("never") is False
     assert calendar.deletes == ["e1", "e1", "never"]
+
+
+async def test_a_cancelled_event_google_still_returns_by_id_counts_as_gone(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("gym", "Gym", at(19, 7), at(19, 8), bot_created=True)
+    calendar.cancel("gym")  # deleted elsewhere: events.get still answers 200, status cancelled
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    assert await user_calendar.event("gym") is None
+    assert await user_calendar.delete("gym") is False
+
+
+async def test_conflicts_ignoring_an_event_leave_out_only_that_event(
+    http: httpx.AsyncClient, calendar: FakeCalendar
+) -> None:
+    calendar.add_event("gym", "Gym", at(19, 17), at(19, 18), bot_created=True)
+    calendar.add_event("call", "Call", at(19, 17, 30), at(19, 18, 30))
+    user_calendar = await _open(http, fallback=CHICAGO)
+
+    found = await user_calendar.conflicts(DateRange(at(19, 17), at(19, 19)), ignoring="gym")
+
+    assert [e.id for e in found.events] == ["call"]

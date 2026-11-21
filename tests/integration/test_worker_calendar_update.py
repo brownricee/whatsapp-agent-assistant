@@ -72,6 +72,24 @@ async def test_move_my_gym_block_to_friday_keeps_its_length_and_states_the_new_t
     assert sent_bodies(send) == [reply]
 
 
+async def test_a_move_to_just_a_day_keeps_the_events_time_of_day_and_length(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    calendar.add_event("gym", "Gym block", at(19, 17), at(19, 18, 30), bot_created=True)
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("update_event", {"event_id": "gym", "start": "Friday"}), say("Moved.")])
+
+    await _ask(client, db, worker_ctx, "move my gym block to Friday")
+
+    assert tool_result(model.requests[1])["updated"] is True
+    assert _times(calendar, "gym") == ("2026-11-20T17:00:00-06:00", "2026-11-20T18:30:00-06:00")
+
+
 async def test_a_move_onto_a_conflict_changes_nothing_and_names_it(
     client: httpx.AsyncClient,
     db: Engine,
@@ -197,3 +215,24 @@ async def test_update_event_on_a_user_owned_event_changes_nothing_and_says_use_p
         "2026-11-20T14:00:00-06:00",
         "2026-11-20T15:00:00-06:00",
     )
+
+
+async def test_update_event_on_an_event_google_returns_as_cancelled_says_there_is_none(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    calendar.add_event("gym", "Gym block", at(19, 17), at(19, 18, 30), bot_created=True)
+    calendar.cancel("gym")  # deleted elsewhere; events.get still answers, status cancelled
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script(
+        [call_tool("update_event", {"event_id": "gym", "start": "Friday 5pm"}), say("Not found.")]
+    )
+
+    await _ask(client, db, worker_ctx, "move my gym block to Friday 5pm")
+
+    assert "No event has the id" in tool_result(model.requests[1])["error"]
+    assert calendar.patches == []

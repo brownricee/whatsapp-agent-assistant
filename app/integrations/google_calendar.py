@@ -37,6 +37,10 @@ class CalendarError(Exception):
         super().__init__(reason)
 
 
+class CalendarNotFound(CalendarError):  # noqa: N818 - Google's answer, not a failure of ours
+    """Google has no such event: it never existed (404) or was deleted (410)."""
+
+
 class GoogleAccessLost(Exception):  # noqa: N818 - a state, not an error class of its own
     """Google refused the user's refresh token for good (``invalid_grant``). The stored
     credentials are already gone; the user must link again. Carries no token."""
@@ -84,6 +88,18 @@ def _parse_time(value: dict[str, str]) -> datetime | date:
             raise ValueError("event time has no offset")
         return parsed
     return date.fromisoformat(value["date"])
+
+
+def _event_url(event_id: str) -> str:
+    return f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+
+
+def _parse_live_event(raw: dict[str, Any]) -> CalendarEvent:
+    """An event as ``events.get`` returns it; Google may still return a deleted one, as
+    ``status: cancelled``, which counts as no event."""
+    if raw.get("status") == "cancelled":
+        raise CalendarNotFound("cancelled")
+    return _parse_event(raw)
 
 
 def _parse_event(raw: dict[str, Any]) -> CalendarEvent:
@@ -192,17 +208,16 @@ class CalendarClient:
         )
 
     async def get_event(self, event_id: str) -> CalendarEvent | None:
-        """One event by id (an occurrence's id for one occurrence); None if there is none."""
-        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        """One event by id (an occurrence's id for one occurrence); None if there is none
+        (never existed, deleted, or returned as cancelled)."""
+        url = _event_url(event_id)
         try:
             return await self._call(
                 lambda token: self._http.get(url, headers={"Authorization": f"Bearer {token}"}),
-                _parse_event,
+                _parse_live_event,
             )
-        except CalendarError as exc:
-            if exc.reason in ("HTTP 404", "HTTP 410"):  # never existed, or deleted
-                return None
-            raise
+        except CalendarNotFound:
+            return None
 
     async def patch_event(
         self,
@@ -227,7 +242,7 @@ class CalendarClient:
             payload["description"] = description
         if location is not None:
             payload["location"] = location
-        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        url = _event_url(event_id)
         return await self._call(
             lambda token: self._http.patch(
                 url, headers={"Authorization": f"Bearer {token}"}, json=payload
@@ -238,16 +253,14 @@ class CalendarClient:
     async def delete_event(self, event_id: str) -> bool:
         """Delete one event (an occurrence's id deletes only that occurrence): True if deleted,
         False if there was none (never existed, or already deleted)."""
-        url = f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
+        url = _event_url(event_id)
         try:
             await self._call(
                 lambda token: self._http.delete(url, headers={"Authorization": f"Bearer {token}"}),
                 lambda body: None,
             )
-        except CalendarError as exc:
-            if exc.reason in ("HTTP 404", "HTTP 410"):
-                return False
-            raise
+        except CalendarNotFound:
+            return False
         return True
 
     async def _call[T](
@@ -263,6 +276,8 @@ class CalendarClient:
             if response.status_code == 401:
                 # The token may have been revoked or expired early: refresh once, retry once.
                 response = await send(await self._tokens.refresh())
+            if response.status_code in (404, 410):  # never existed, or deleted
+                raise CalendarNotFound(f"HTTP {response.status_code}")
             response.raise_for_status()
             return parse(response.json() if response.content else {})
         except httpx.HTTPStatusError as exc:

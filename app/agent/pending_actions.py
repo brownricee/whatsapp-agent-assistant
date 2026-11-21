@@ -15,10 +15,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.event_text import clock_label, day_label
@@ -27,8 +28,7 @@ from app.db.models import PendingAction, PendingActionStatus
 from app.user_calendar import Event
 
 EXPIRY = timedelta(minutes=15)
-
-OPEN = PendingActionStatus.OPEN
+EXPIRY_TEXT = f"{EXPIRY // timedelta(minutes=1)} minutes"
 
 
 # --- Action types -------------------------------------------------------------------------------
@@ -131,10 +131,10 @@ async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime
         update(PendingAction)
         .where(
             PendingAction.user_id == user_id,
-            PendingAction.status == OPEN,
+            PendingAction.status == PendingActionStatus.OPEN,
             PendingAction.expires_at <= now,
         )
-        .values(status=PendingActionStatus.EXPIRED.value)
+        .values(status=PendingActionStatus.EXPIRED)
     )
 
 
@@ -147,20 +147,21 @@ async def open_action(
     return (
         await session.execute(
             select(PendingAction).where(
-                PendingAction.user_id == user_id, PendingAction.status == OPEN
+                PendingAction.user_id == user_id, PendingAction.status == PendingActionStatus.OPEN
             )
         )
     ).scalar_one_or_none()
 
 
-def describe_pending(action: PendingAction, tz: Any) -> dict[str, str]:
+def describe_pending(action: PendingAction, tz: ZoneInfo) -> dict[str, str]:
     """An open Pending Action as the system prompt shows it."""
     expires = action.expires_at.astimezone(tz)
     return {"id": str(action.id), "summary": action.summary, "expires": clock_label(expires)}
 
 
 async def _find(ctx: ToolContext, action_id: str | None) -> PendingAction:
-    """The action the model named, else the user's most recent one; expiry is applied first."""
+    """The Pending Action the model named, else the user's latest one; expiry is applied
+    first."""
     await _expire_stale(ctx.session, ctx.user_id, ctx.now)
     query = select(PendingAction).where(PendingAction.user_id == ctx.user_id)
     if action_id is not None:
@@ -181,25 +182,32 @@ async def _find(ctx: ToolContext, action_id: str | None) -> PendingAction:
 
 SETTLED_NOTES = {
     PendingActionStatus.EXPIRED: (
-        "It expired: a pending action lasts 15 minutes. Nothing was changed. Tell the user it "
-        "expired and offer to propose it again."
+        f"It expired: a pending action lasts {EXPIRY_TEXT}. Nothing was changed. Tell the user "
+        "it expired and offer to set it up again."
     ),
     PendingActionStatus.SUPERSEDED: (
-        "It was replaced by a newer proposal, so it can no longer be confirmed. Nothing was "
-        "changed by it."
+        "It was superseded by a newer pending action, so it can no longer be carried out. "
+        "Nothing was changed by it."
     ),
     PendingActionStatus.EXECUTED: "It was already carried out.",
     PendingActionStatus.FAILED: "It was already tried and failed; it cannot be retried.",
     PendingActionStatus.CANCELLED: "It was cancelled. Nothing was changed.",
 }
 
+NOT_ANSWERED_NOTE = (
+    "Not carried out: the user has not answered yet. A pending action needs their yes in a later "
+    "message. Ask them yes or no."
+)
 
-def _settled(action: PendingAction, done: str) -> dict[str, Any]:
+
+def _not_done(action: PendingAction, flag: str, note: str | None = None) -> dict[str, Any]:
+    """The result when the action was not carried out (or cancelled): ``flag`` is the result's
+    success key ("executed", "cancelled"), set false; ``note`` defaults to why it is settled."""
     return {
-        done: False,
+        flag: False,
         "status": action.status,
         "summary": action.summary,
-        "note": SETTLED_NOTES[PendingActionStatus(action.status)],
+        "note": note or SETTLED_NOTES[PendingActionStatus(action.status)],
     }
 
 
@@ -230,15 +238,17 @@ async def propose_action(ctx: ToolContext, args: ProposeActionInput) -> dict[str
     prepared = await action_type.prepare(ctx, payload)
     superseded = await ctx.session.execute(
         update(PendingAction)
-        .where(PendingAction.user_id == ctx.user_id, PendingAction.status == OPEN)
-        .values(status=PendingActionStatus.SUPERSEDED.value)
+        .where(
+            PendingAction.user_id == ctx.user_id, PendingAction.status == PendingActionStatus.OPEN
+        )
+        .values(status=PendingActionStatus.SUPERSEDED)
     )
     action = PendingAction(
         user_id=ctx.user_id,
         action_type=action_type.name,
         payload=prepared.payload,
         summary=prepared.summary,
-        status=OPEN.value,
+        status=PendingActionStatus.OPEN,
         expires_at=ctx.now + EXPIRY,
         created_by_message_id=ctx.inbound_message_id,
     )
@@ -249,13 +259,13 @@ async def propose_action(ctx: ToolContext, args: ProposeActionInput) -> dict[str
         "pending_action_id": str(action.id),
         "summary": prepared.summary,
         "expires": clock_label(action.expires_at.astimezone(ctx.tz)),
-        "confirmation": f"{prepared.summary}? Reply yes or no.",
+        "ask_user": f"{prepared.summary}? Reply yes or no.",
         "note": (
             "Nothing has changed yet. Show the user the summary and ask yes or no; it is carried "
-            "out only when they say yes in their next message, within 15 minutes."
+            f"out only when they say yes in their next message, within {EXPIRY_TEXT}."
         ),
     }
-    if getattr(superseded, "rowcount", 0):
+    if cast(CursorResult[Any], superseded).rowcount:
         result["superseded_previous"] = True
     return result
 
@@ -265,7 +275,7 @@ class ConfirmActionInput(BaseModel):
         default=None,
         description=(
             "The id of the pending action shown in the system prompt. Leave out when none is "
-            "shown: the user's most recent proposal is used, and the result says why it cannot "
+            "shown: the user's latest pending action is used, and the result says why it cannot "
             "be carried out (e.g. it expired)."
         ),
     )
@@ -273,22 +283,12 @@ class ConfirmActionInput(BaseModel):
 
 async def confirm_action(ctx: ToolContext, args: ConfirmActionInput) -> dict[str, Any]:
     action = await _find(ctx, args.pending_action_id)
-    if action.status != OPEN:
-        return _settled(action, "executed")
+    if action.status != PendingActionStatus.OPEN:
+        return _not_done(action, "executed")
     if action.created_by_message_id == ctx.inbound_message_id:
-        return {
-            "executed": False,
-            "status": action.status,
-            "summary": action.summary,
-            "note": (
-                "Not carried out: the user has not answered yet. A pending action needs their yes "
-                "in a later message. Ask them yes or no."
-            ),
-        }
+        return _not_done(action, "executed", NOT_ANSWERED_NOTE)
     outcome = await ACTION_TYPES[action.action_type].execute(ctx, dict(action.payload))
-    action.status = (
-        PendingActionStatus.EXECUTED.value if outcome.ok else PendingActionStatus.FAILED.value
-    )
+    action.status = PendingActionStatus.EXECUTED if outcome.ok else PendingActionStatus.FAILED
     action.executed_at = ctx.now
     action.result = outcome.result
     await ctx.session.commit()
@@ -305,16 +305,16 @@ class CancelActionInput(BaseModel):
         default=None,
         description=(
             "The id of the pending action shown in the system prompt. Leave out to cancel the "
-            "user's most recent proposal."
+            "user's latest pending action."
         ),
     )
 
 
 async def cancel_action(ctx: ToolContext, args: CancelActionInput) -> dict[str, Any]:
     action = await _find(ctx, args.pending_action_id)
-    if action.status != OPEN:
-        return _settled(action, "cancelled")
-    action.status = PendingActionStatus.CANCELLED.value
+    if action.status != PendingActionStatus.OPEN:
+        return _not_done(action, "cancelled")
+    action.status = PendingActionStatus.CANCELLED
     await ctx.session.commit()
     return {"cancelled": True, "summary": action.summary, "note": "Nothing was changed."}
 
@@ -322,8 +322,8 @@ async def cancel_action(ctx: ToolContext, args: CancelActionInput) -> dict[str, 
 PROPOSE_ACTION = Tool(
     name="propose_action",
     description=(
-        "Propose a change that needs the user's yes first; the only way to delete an event "
-        "(bot-created or not). Stores it as the open pending action (replacing any other) and "
+        "Store a change that needs the user's yes first as the open pending action; the only way "
+        "to delete an event (bot-created or not). Supersedes any other open one and "
         "returns a summary to show the user with a yes-or-no question. Nothing changes until "
         "confirm_action runs on the user's yes in a later message."
     ),
@@ -335,8 +335,8 @@ CONFIRM_ACTION = Tool(
     name="confirm_action",
     description=(
         "Carry out the open pending action, after the user said yes to it in this message. "
-        "Refused if it was proposed in this same turn, has expired (15 minutes), was replaced by "
-        "a newer proposal or was already settled; the result says which."
+        f"Refused if it was stored in this same turn, has expired ({EXPIRY_TEXT}), was "
+        "superseded by a newer pending action or was already settled; the result says which."
     ),
     input_model=ConfirmActionInput,
     handler=confirm_action,
