@@ -70,7 +70,11 @@ async def create_event(ctx: ToolContext, args: CreateEventInput) -> dict[str, An
 
     try:
         if not args.allow_conflicts:
-            clashing = (await ctx.calendar.list_events(start, end)).events
+            clashing = [
+                e
+                for e in (await ctx.calendar.list_events(start, end)).events
+                if not (e.transparent or e.declined)  # only Busy events are Conflicts
+            ]
             if clashing:
                 return {
                     "created": False,
@@ -99,7 +103,8 @@ CREATE_EVENT = Tool(
     name="create_event",
     description=(
         "Add one event to the user's Google Calendar (primary). First checks the time for "
-        "overlapping events: if any exist it creates nothing and returns them as conflicts. "
+        "overlapping busy events (ones shown as Free or declined do not count): if any exist it "
+        "creates nothing and returns them as conflicts. "
         "With only a start the event is 1 hour long and the result says so. Creates exactly one "
         "event per call. allow_conflicts=true books over a conflict, only after the user has seen "
         "it and explicitly asked."
