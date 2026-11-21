@@ -1,8 +1,15 @@
 """The tools the agent is given."""
 
-from app.agent import calendar_tools, preference_tools
+from app.agent import availability_tools, calendar_tools, preference_tools
 from app.agent.tools import ToolRegistry
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry([calendar_tools.LIST_EVENTS, preference_tools.UPDATE_PREFERENCES])
+    return ToolRegistry(
+        [
+            calendar_tools.LIST_EVENTS,
+            calendar_tools.SEARCH_EVENTS,
+            availability_tools.FIND_FREE_TIME,
+            preference_tools.UPDATE_PREFERENCES,
+        ]
+    )
