@@ -2,7 +2,6 @@
 
 A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, and tracks deadlines and grades. It only replies to your messages and never sends reminders or digests, so it costs nothing in WhatsApp fees.
 
-> **Status:** Milestone 1 in progress (service scaffold, config, logging and CI are in; the webhook handshake and signature verification are in; inbound intake is next). Milestone 1 is specified in [issue #1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1).
 > **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
 
 This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
@@ -28,7 +27,7 @@ WhatsApp user
 Meta Cloud API ──POST /webhook──▶  api (FastAPI)
                                      │ verify signature · dedupe · store raw message
                                      ▼
-                                   Redis (RQ queue, dedupe keys, user locks)
+                                   Redis (arq queue, dedupe keys, user locks)
                                      ▼
                                    worker ── load history + prefs ──▶ Postgres (+pgvector)
                                      │  PDF? → syllabus ingestion
@@ -43,6 +42,7 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
 
 - **Exactly-once processing.** HMAC signature check on the raw body, a Redis fast-path dedupe key, a unique constraint in Postgres as the durable backstop, a message status machine (`received → processing → replied | failed`) and a per-user lock.
 - **Agent loop.** A hand-written loop over native tool calling, with typed tools (Pydantic schemas). The LLM never does arithmetic or date math; Python does.
+- **Calendar tools.** The agent calls typed tools: `list_events`, `search_events`, `find_free_time`, `create_event` (with a conflict check against Busy events) and `update_event` (moves and edits of Bot-created events). Calendar access goes through one `UserCalendar` module, and the user's timezone syncs from Google Calendar.
 - **Confirmation flow.** Deletes, moves of user-owned events and bulk changes (more than 3 events) go through a single open Pending Action that the user confirms with "yes".
 - **Syllabus ingestion.** Structured extraction (deadlines, grading components, grading scale) plus hybrid retrieval (vector + full-text, merged with reciprocal rank fusion) for policy questions.
 - **Past-term purge.** A Course's data is deleted 14 days after its term ends. There is no archive ([ADR 0001](docs/adr/0001-purge-past-term-data.md)).
@@ -55,7 +55,7 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
 | Language | Python 3.12, typed (`ruff`, `mypy`) |
 | Web | FastAPI + Uvicorn |
 | Messaging | WhatsApp Cloud API (Meta) |
-| Queue | Redis + RQ (or arq) |
+| Queue | Redis + arq |
 | Database | PostgreSQL 16 + pgvector |
 | ORM / migrations | SQLAlchemy 2.0 + Alembic |
 | LLM | Anthropic Claude API, native tool calling (model set in config) |
@@ -70,33 +70,33 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
 
 ## Milestones
 
-| # | Goal | Status |
-| --- | --- | --- |
-| 1 | Deployed echo bot and Google account linking | Specified ([#1](https://github.com/brownricee/whatsapp-agent-assistant/issues/1)) |
-| 2 | Agent loop and calendar tools, pending actions | Planned |
-| 3 | Syllabus ingestion, RAG, grades | Planned |
-| 4 | Housekeeping jobs, evals, polish | Planned |
+Progress is tracked in [GitHub Issues](https://github.com/brownricee/whatsapp-agent-assistant/issues).
 
-## Planned repo layout
+1. Deployed bot and Google account linking
+2. Agent loop and calendar tools, pending actions
+3. Syllabus ingestion, RAG, grades
+4. Housekeeping jobs, evals, polish
+
+## Repo layout
 
 ```
 app/
   api/            # webhook, auth, health routes
-  agent/          # loop, prompts, tools
-  ingestion/      # pdf, extraction, chunking, embedding
-  integrations/   # whatsapp, google calendar, llm
-  jobs/           # worker tasks
-  db/             # models, sessions, queries
-  core/           # config, security, logging, dates
+  agent/          # loop, prompt, tools, pending actions
+  core/           # config, signature, token cipher, dates, logging
+  db/             # models
+  integrations/   # whatsapp, google calendar and oauth
+  intake.py       # inbound message intake
+  worker.py       # arq worker
 migrations/       # Alembic
-evals/            # datasets, scripts, results
+scripts/          # acceptance check
 tests/            # unit and integration
 docs/             # spec, glossary, ADRs
 ```
 
 ## Configuration
 
-All config comes from environment variables; [.env.example](.env.example) lists every one. Required variables must be filled in or the app refuses to start. Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`.
+All config comes from environment variables; [.env.example](.env.example) lists every one. Required variables must be filled in or the app refuses to start. Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`, `RATE_LIMIT_MESSAGES`, `RATE_LIMIT_WINDOW_SECONDS`.
 
 ## Running locally
 
@@ -140,7 +140,7 @@ Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 ## Testing and evals
 
 - **Tests** run against the app's HTTP boundary with real Postgres and Redis and only external APIs mocked. CI runs lint, type checks and tests, and never calls paid APIs.
-- **Evals** (`make evals`, manual) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will appear here once Milestone 4 lands.
+- **Evals** (`make evals`, manual) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will be reported here once they exist.
 
 ## Docs
 
