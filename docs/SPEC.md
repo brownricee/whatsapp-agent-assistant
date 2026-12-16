@@ -38,7 +38,7 @@ This is a portfolio project meant to show production backend skills, not just an
 | Database | PostgreSQL 16 + pgvector | App data, conversation memory, embeddings |
 | ORM / migrations | SQLAlchemy 2.0 + Alembic | All schema changes via migrations |
 | LLM | Anthropic Claude API with native tool calling | Model name in config, not hardcoded |
-| Embeddings | Any hosted embedding API or `sentence-transformers` | Dimension set in config |
+| Embeddings | Voyage AI `voyage-3.5-lite` over `httpx` | 1024 dimensions (`EMBEDDING_DIM`); free tier covers one user; no torch in the image |
 | PDF parsing | PyMuPDF (`fitz`) | Fallback to `pdfplumber` for tables |
 | Calendar | Google Calendar API v3 via `google-api-python-client` | OAuth 2.0, offline access |
 | Scheduling | arq cron jobs in the worker | Housekeeping only (stranded-message sweep, pending-action expiry, past-term purge); no separate scheduler process |
@@ -139,13 +139,15 @@ All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every u
 | `google_credentials` | `user_id` (unique), `refresh_token_enc`, `access_token_enc`, `expires_at`, `scopes` | Encrypted with Fernet using `TOKEN_ENCRYPTION_KEY` |
 | `messages` | `wa_message_id` (unique, nullable for outbound), `direction` (in/out), `type` (text/document), `body`, `media_id`, `status`, `reply_to_message_id` | Conversation memory and dedupe backstop |
 | `pending_actions` | `action_type`, `payload` (JSONB), `expires_at`, `status` | Holds proposed changes awaiting "yes" (bulk adds, deletes, moves) |
-| `courses` | `code` (e.g. CS 429), `name`, `term`, `term_start_date`, `instructor` | One per syllabus |
-| `documents` | `course_id`, `filename`, `sha256`, `page_count`, `raw_text` | Original syllabus; `sha256` prevents re-ingesting the same file |
-| `deadlines` | `course_id`, `title`, `type` (exam/assignment/quiz/project/other), `due_at` (timestamptz), `source_text`, `confidence`, `calendar_event_id` | Structured extraction output |
-| `grading_components` | `course_id`, `name`, `weight` (0–1), `drop_lowest` (int) | Weights should sum to 1.0 per course; flag if not |
-| `grades` | `course_id`, `component_id`, `label`, `score`, `max_score` | Reported by the user over chat |
-| `chunks` | `document_id`, `course_id`, `section`, `content`, `embedding` (vector), `tsv` (tsvector) | HNSW index on `embedding`, GIN index on `tsv` |
-| `agent_runs` | `user_id`, `message_id`, `model`, `iterations`, `tool_calls` (JSONB: name, input, ok, short result, latency), `input_tokens`, `output_tokens`, `latency_ms`, `error` | Observability and eval data; one row per run, including fallback and failed runs |
+| `courses` | `code` (e.g. CS 429), `name`, `term`, `term_start_date`?, `term_end_date`?, `instructor` | Unique per user on (`code`, `term`) unless the user chose "new course". Term dates come from the Syllabus, else the UT term table, else the user (`set_term_start`) |
+| `documents` | `course_id`?, `filename`, `sha256`, `page_count`, `raw_text`, `detected_course` (JSONB) | One per Syllabus; `sha256` unique per user prevents re-ingesting the same file. `course_id` is null while the Course-match question is open (see ingestion) |
+| `deadlines` | `course_id`, `document_id`?, `title`, `type` (exam/assignment/quiz/project/other), `due_at`? (timestamptz), `time_assumed`, `week_number`?, `weekday`?, `date_text`, `source_text`, `confidence`, `needs_check`, `calendar_event_id`? | Structured extraction output or manual entry (`document_id` null). `due_at` is null only while the term start is unknown (`week_number`/`weekday` kept until it is) |
+| `grading_components` | `course_id`, `name`, `weight` (0–1) | The Course's one grading scheme. Weights should sum to 1.0; flag if not |
+| `grading_rules` | `course_id`, `kind`, `params` (JSONB), `source_text` | Grading Rules (see "Grading calculation"). `kind` is a computed primitive or `uncomputed` (verbatim caveat in `source_text`) |
+| `grading_scale` | `course_id`, `letter`, `min_percent` | Letters exactly as the Syllabus lists them (A, A−, B+ ...); unique on (`course_id`, `letter`) |
+| `grades` | `course_id`, `component_id`, `label`, `score`, `max_score` | Reported by the user over chat; unique on (`component_id`, `label`), so re-reporting corrects |
+| `chunks` | `document_id`, `course_id`, `section`, `page_start`, `content`, `embedding` (vector), `tsv` (tsvector) | HNSW index on `embedding`, GIN index on `tsv` |
+| `agent_runs` | `user_id`, `message_id`, `kind` (agent/ingestion), `model`, `iterations`, `tool_calls` (JSONB: name, input, ok, short result, latency), `input_tokens`, `output_tokens`, `latency_ms`, `error` | Observability and eval data; one row per run, including fallback and failed runs and each ingestion LLM call |
 
 ## Agent loop and tools
 
@@ -177,15 +179,22 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots and the Conflicts in the way, computed from `events.list` with the Busy rule (one Calendar call); flags a truncated result |
 | `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks for Conflicts first (Busy events only); returns them instead of creating if any exist |
 | `update_event` | `event_id`, fields to change | Moves or edits one Bot-created Event after a Conflict check; a user-owned event is refused and needs `propose_action` (`update_event`) |
-| `propose_action` | `action_type`, `payload` | Validates the payload against the action type's model, snapshots the target, supersedes any open action, stores a `pending_actions` row and returns the server-written summary and yes-or-no question to show the user. The only way to delete an event (`delete_event`), move or edit a user-owned event (`update_event`: old and new times in the summary, Conflicts checked on proposal and again on execution) or add more than 3 events (`bulk_create_events`: each created as a Bot-created Event; a partial failure is recorded and reported) |
+| `propose_action` | `action_type`, `payload` | Validates the payload against the action type's model, snapshots the target, supersedes any open action, stores a `pending_actions` row and returns the server-written summary and yes-or-no question to show the user. The only way to delete an event (`delete_event`), move or edit a user-owned event (`update_event`: old and new times in the summary, Conflicts checked on proposal and again on execution) or add more than 3 events (`bulk_create_events`: each created as a Bot-created Event; a partial failure is recorded and reported; `add_deadlines_to_calendar`: 1 to N Deadline ids, each projected onto a Bot-created Event by the Deadline projection rule and its `calendar_event_id` written back; a Deadline already on the calendar is skipped) |
 | `confirm_action` | `pending_action_id`? | Executes a pending action after the user says yes; rejects expired (15 min), settled or superseded ones, and any confirm in the run that proposed it |
 | `cancel_action` | `pending_action_id`? | Marks the open pending action cancelled when the user says no |
 | `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table |
-| `add_deadline` | `course_code`, `title`, `due_at`, `type` | Manual deadline entry |
-| `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks`; returns top 5 with section names |
-| `get_grading_scheme` | `course_code` | Components and weights |
-| `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Stores a grade |
-| `calculate_needed_score` | `course_code`, `target_percent` | Deterministic Python math; the LLM never does the arithmetic |
+| `add_deadline` | `course_code`, `title`, `due_at`, `type`, `on_calendar`? | Manual deadline entry; `on_calendar` creates its Calendar Event directly (projection rule), with no Pending Action |
+| `update_deadline` | `deadline_id`, `title`?, `due_at`?, `type`? | Fixes a Deadline. Never touches its Calendar Event; the result says the calendar copy, if any, was not changed |
+| `remove_deadline` | `deadline_id` | Deletes a Deadline; same calendar note as `update_deadline` |
+| `set_term_start` | `course_code`, `term_start_date`, `term_end_date`? | Answers ingestion's term-start question; resolves the Course's pending relative-date Deadlines |
+| `assign_syllabus_course` | `document_id`, `choice` (existing/new) | Answers ingestion's Course-match question and finishes that Syllabus's ingestion |
+| `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks`; returns top 5 with course code, section and page for citation |
+| `get_grading_scheme` | `course_code` | Components, weights, Grading Rules (plain English), Grading Scale |
+| `set_grading_scheme` | `course_code`, `components[]`, `rules[]`? | Corrects or replaces the Course's grading scheme |
+| `set_grading_scale` | `course_code`, `letters[]` (letter, min_percent) | Stores or corrects the Grading Scale |
+| `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Upserts on (component, label); returns the stored Grade so the reply can confirm it |
+| `remove_grade` | `course_code`, `component`, `label` | Deletes a Grade entered by mistake |
+| `calculate_needed_score` | `course_code`, `target` (letter or percent), `component`?, `what_ifs[]`? | Deterministic Python (see "Grading calculation"); the LLM never does the arithmetic |
 
 ### Confirmation flow
 
@@ -197,27 +206,40 @@ Syllabi are short (5–15 pages), so the system uses two paths: structured extra
 
 ### Ingestion pipeline (runs in the worker when a PDF arrives)
 
-1. Download the media from the WhatsApp media API; check size and page limits; compute `sha256` and skip if already ingested for this user.
+Ingestion is a deterministic pipeline inside the `process_message` job (under the renewed per-user lock), not an agent run. It stores everything it can, records any open question on the stored rows, and writes its own reply. The user's answer arrives as an ordinary message, and the agent passes it to a tool (`assign_syllabus_course`, `set_term_start`, `set_grading_scale`).
+
+1. Download the media from the WhatsApp media API; check size and page limits; compute `sha256` and reply "Already have this one" if already ingested for this user.
 2. Extract text page by page with PyMuPDF, keeping font size and bold flags to detect headings. Use `pdfplumber` for pages with tables (schedules are often tables).
 3. Clean text: fix hyphenated line breaks, remove repeated headers and footers, normalize whitespace.
-4. Identify the course: LLM call returns `code`, `name`, `term`, `instructor`. If the course exists, attach to it; otherwise create it.
-5. Determine `term_start_date`: extract if stated; otherwise use a config table of known semester start dates; otherwise ask the user.
+4. Identify the course: LLM call returns `code`, `name`, `term`, `instructor`. No course code → "This doesn't look like a syllabus", nothing stored. If a Course with the same code and term exists, store the document with `course_id` null and ask "Is this for CS 429 (Fall 2026), or a new course?"; ingestion finishes when `assign_syllabus_course` answers. Otherwise create the Course without asking.
+5. Determine term dates: extract if stated; otherwise use the UT term table (config: start and end of each term); otherwise ask the user (`set_term_start`), keeping relative-date Deadlines unresolved until answered.
 6. Run structured extraction (below), then chunk and embed (below).
-7. Reply with a summary ("Found 14 deadlines and a grading scheme for CS 429") and create a `propose_action` to bulk-add deadlines to the calendar.
+7. Reply with a server-written summary ("Found 14 deadlines for CS 429"), the grading scheme in plain English (components, weights, Grading Rules, any uncomputed rule quoted), the "Please check these" list, any open question, and a `add_deadlines_to_calendar` Pending Action for the confident Deadlines.
+
+Unreadable input gets a short reason and stores nothing: no text layer (scanned; no OCR in v1), encrypted, over the size or page cap.
+
+When a Syllabus joins an existing Course, its Deadlines are deduplicated against the Course's by type, due date and fuzzy title ("3 new, 11 already known"). A Course has one grading scheme: the first Syllabus with weights sets it, and a later one with different weights is reported ("Ignored a different grading scheme in this file") and not stored. There is no "replace syllabus" in v1.
+
+### Deadline projection onto the calendar
+
+- Assignments, quizzes, projects and other: a zero-length Free (transparent) event at `due_at`, titled "CS 429: HW3 due".
+- Exams with a stated time: a Busy timed event over the stated span. If only a start is stated, the event is 1 hour long and the exam is listed under "Please check these".
+- Exams without a time: an all-day Free event.
+- Every projected event is a Bot-created Event. Edits to it never flow back to the Deadline.
 
 ### Structured extraction
 
-- One LLM call with a strict JSON schema (validated by Pydantic; retry once on validation failure).
-- Output: `deadlines[]` with `title`, `type`, `date_text` (verbatim), `resolved_date`, `time`?, `confidence`; plus `grading_components[]` with `name`, `weight`, `drop_lowest`.
+- One LLM call with a strict JSON schema: a single forced tool call whose input schema is the Pydantic model, on `LLM_MODEL` (validated by Pydantic; retry once on validation failure). Each call is logged as an `agent_runs` row with `kind = ingestion`.
+- Output: `deadlines[]` with `title`, `type`, `date_text` (verbatim), `resolved_date`, `time`?, `confidence`; `grading_components[]` with `name`, `weight`; `grading_rules[]` (a primitive with its params, or `uncomputed` with the verbatim sentence); `grading_scale[]` with `letter`, `min_percent`.
 - Relative dates ("Week 6, Thursday", "two weeks after spring break") are resolved in Python, not by the LLM: the LLM returns `week_number` and `weekday`, and code computes the date from `term_start_date`.
-- Deadlines without a time default to 11:59 PM local time, flagged as assumed.
-- Low-confidence items (below 0.7) are listed separately in the summary for the user to check.
-- Validate: grading weights must sum to roughly 1.0; dates must fall within the term.
+- Deadlines without a time default to 11:59 PM in the User Timezone, flagged as assumed (`time_assumed`).
+- `needs_check` Deadlines are stored, listed under "Please check these" in the summary, and left out of the bulk-add until the user asks ("add those too"). A Deadline needs checking when its confidence is below 0.7, its date falls outside the term, or it is an exam with an assumed time.
+- Validate: grading weights must sum to roughly 1.0 (stored anyway, and flagged); dates must fall within the term.
 
 ### Chunking and embedding
 
 - Split by detected section headings (Late Work, Grading, Academic Integrity). Sections longer than about 400 tokens are split further with 50-token overlap.
-- Each chunk stores `course_id`, `section` (heading text), and `content`.
+- Each chunk stores `course_id`, `section` (heading text), `page_start` and `content`. With no detected headings, chunk by page and use "p. N" as the section. Token counts are approximated by words (no tokenizer dependency).
 - Embed `"<course code> — <section>: <content>"` so the course and section name influence retrieval.
 - Store the `tsvector` of the content for keyword search.
 
@@ -226,8 +248,33 @@ Syllabi are short (5–15 pages), so the system uses two paths: structured extra
 1. Filter chunks by `user_id` and, if given, `course_id`.
 2. Run vector search (top 20 by cosine distance) and full-text search (top 20 by `ts_rank`) in parallel.
 3. Merge with reciprocal rank fusion (`score = sum(1 / (60 + rank))`); return the top 5.
-4. Each result includes the course code and section name so the agent can cite them.
+4. Each result includes the course code, section name and page so the agent can cite them ("CS 429 syllabus, Late Work (p. 3)").
 5. Optional later improvement: add a reranker and measure whether it helps (see evals).
+
+## Grading calculation
+
+A Course has one grading scheme: Grading Components with weights, Grading Rules, and a Grading Scale. All of the math is Python.
+
+### Grading Rules
+
+Computed primitives, any number per Course:
+
+| Primitive | Params | Example |
+| --- | --- | --- |
+| `drop_lowest` | `component`, `n` | Drop the 2 lowest quizzes |
+| `keep_best` | `component`, `n` | Best 10 of 12 homeworks |
+| `replace_lowest` | `source` (component), `targets` (the Grades of one component, or a list of components), `only_if_higher` | The final replaces the lowest midterm (if higher, or always) |
+| `cap` | `component` or course, `max_percent` | Homework capped at 100% |
+| `bonus` | `points`, `cap` | Up to 3% extra credit |
+| `minimum` | `component`, `percent`, `consequence` (fail, or a letter cap) | At least 60% on the final to pass |
+
+Anything else is stored as `uncomputed` with its verbatim sentence, and every calculator answer for that Course ends with "Note: this course also has a rule I can't compute: '…'". A new primitive later means a model, one scorer step and its tests.
+
+### The scorer and the solver
+
+- **Scorer:** takes the Course's components, rules, Grades and What-ifs and returns the course percent. A component's score is the mean percent of its Grades after its rules apply (a drop applies only once more Grades exist than it drops). A component with some Grades counts at its current average. A component with none is "remaining".
+- **Solver:** every primitive can only help as a score rises, so the course percent never falls as the unknown score rises. `calculate_needed_score` binary-searches, to 0.1%, one uniform percent across the remaining weight. If a component is named ("on the final"), only that component is solved, and the others count at their current averages, or as remaining if they have no Grades. What-ifs fix specific scores and are never stored.
+- **Answer:** the needed percent; "not reachable" above 100%; "already secured" at 0% or below. It says so when the weights do not sum to 100%. It asks for a letter's cutoff (`set_grading_scale`) when the Grading Scale lacks it, and never assumes one.
 
 ## Housekeeping jobs and the 24-hour rule
 
@@ -283,7 +330,7 @@ course-assistant/
 | `WHATSAPP_VERIFY_TOKEN` | Webhook setup handshake |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Calendar OAuth |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Agent and extraction |
-| `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Chunk embeddings |
+| `VOYAGE_API_KEY`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Chunk embeddings (`voyage-3.5-lite`, 1024) |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for stored Google tokens |
 | `LINK_SIGNING_SECRET` | Signs one-time account-link URLs |
 | `PUBLIC_BASE_URL` | Used to build OAuth and link URLs |
@@ -326,11 +373,11 @@ Accept when: "add X Thursday 7–9pm", "what's on tomorrow?", "move X to Friday"
 
 ### Milestone 3: Syllabus ingestion, RAG, grades
 
-- [ ] PDF download, parsing, cleaning, course detection
-- [ ] Structured extraction with relative-date resolution and validation
-- [ ] Bulk-add proposal for extracted deadlines
-- [ ] Chunking, embedding, hybrid search, `search_syllabus` tool
-- [ ] Grading scheme storage, `record_grade`, `calculate_needed_score`
+Three vertical slices, in order:
+
+- [ ] **A. Syllabus to Deadlines:** PDF download, parsing, cleaning, course detection and the Course-match question; UT term table and `set_term_start`; structured extraction with relative-date resolution, validation, dedupe and grading-scheme storage; `add_deadlines_to_calendar` proposal; `get_deadlines`, `add_deadline`, `update_deadline`, `remove_deadline`
+- [ ] **B. Syllabus Q&A:** chunking, Voyage embedding, hybrid search with RRF, `search_syllabus` with citations
+- [ ] **C. Grades:** Grading Rules primitives, scorer and solver, `get_grading_scheme`, `set_grading_scheme`, `set_grading_scale`, `record_grade`, `remove_grade`, `calculate_needed_score`
 
 Accept when: sending a real syllabus PDF yields an accurate deadline summary and calendar events after "yes"; policy questions return cited answers; the grade calculator matches hand-computed results.
 
@@ -348,7 +395,7 @@ Tests prove the code works; evals measure how well the AI parts work and produce
 
 ### Tests
 
-- Unit: signature verification (valid, invalid, missing), dedupe (Redis hit, Postgres conflict), date resolution (relative dates, DST changes, end-of-term edges), grade math, RRF merging.
+- Unit: signature verification (valid, invalid, missing), dedupe (Redis hit, Postgres conflict), date resolution (relative dates, DST changes, end-of-term edges), grade math (table-driven, hand-computed: final replaces the lowest midterm if higher; final replaces the lowest exam always; drop the 2 lowest of 12 quizzes; and each other primitive), RRF merging.
 - Integration: webhook → queue → worker → send, with WhatsApp, Google, and LLM APIs mocked.
 - Fixtures: sample webhook payloads (text, document, status update, duplicate) saved under `tests/fixtures/`.
 
