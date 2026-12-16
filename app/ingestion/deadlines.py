@@ -7,6 +7,11 @@ transaction opens). They are stored in the transaction that attaches the Syllabu
 "Please check these"). A failed extraction stores no Deadlines and says so; the Course and
 Syllabus stay.
 
+A Syllabus joining a Course that already has Deadlines (the "same course" answer) adds only the
+ones the Course does not have: same type, same due date and a title that differs at most slightly
+("HW 3" and "Homework 3") counts as already known. The reply counts both ("3 new, 11 already
+known"), and only the new ones are returned, for the calendar proposal.
+
 A relative date ("Week 6, Thursday") comes back as a week number and weekday, and Python
 dates it from the Course's term start (``Term``). The term dates come from the Syllabus if it
 states them, else the UT term table (``ut_term``), else the owner: until they answer
@@ -15,9 +20,12 @@ the reply asks when the term starts. A Deadline dated outside the term needs che
 """
 
 import logging
+import re
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime
 from datetime import time as time_of_day
+from difflib import SequenceMatcher
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -44,6 +52,20 @@ TOOL_NAME = "report_syllabus"
 MAX_TOKENS = 8000
 NEEDS_CHECK_BELOW = 0.7  # confidence under this puts a Deadline on "Please check these"
 ASSUMED_TIME = time_of_day(23, 59)  # a Deadline with no stated time is due at 11:59 PM
+SAME_TITLE_ABOVE = 0.8  # word similarity from which two titles name the same Deadline
+# Short forms syllabi use for the same word, so "HW 3" and "Homework 3" read alike.
+TITLE_WORDS = {
+    "hw": "homework",
+    "hwk": "homework",
+    "asg": "assignment",
+    "asgn": "assignment",
+    "assn": "assignment",
+    "assgn": "assignment",
+    "proj": "project",
+    "qz": "quiz",
+    "pset": "problem set",
+    "ps": "problem set",
+}
 
 EXTRACTION_FAILED = "I couldn't read the deadlines in it, sorry."
 
@@ -135,6 +157,15 @@ async def read_deadlines(
         return None
 
 
+@dataclass(frozen=True)
+class StoredDeadlines:
+    """What ``store_deadlines`` did: the deadlines part of the reply, and the Deadlines it
+    added (those already known to the Course are not among them)."""
+
+    summary: str
+    new: list[Deadline]
+
+
 async def store_deadlines(
     session: AsyncSession,
     extraction: SyllabusExtraction | None,
@@ -142,26 +173,75 @@ async def store_deadlines(
     user_id: uuid.UUID,
     course: Course,
     document: Document,
-) -> str:
+) -> StoredDeadlines:
     """Add the Deadlines ``read_deadlines`` found for a Syllabus attached to ``course`` to
-    ``session`` (the caller's transaction; the caller commits); the deadlines part of the reply
-    ("Found 3 deadlines for CS 429." and "Please check these")."""
+    ``session`` (the caller's transaction; the caller commits), leaving out any the Course
+    already has; the deadlines part of the reply ("Found 3 deadlines for CS 429.", "...: 1 new,
+    2 already known." and "Please check these") and the new Deadlines."""
     if extraction is None:
-        return EXTRACTION_FAILED
+        return StoredDeadlines(EXTRACTION_FAILED, [])
     tz = await _user_timezone(session, user_id)
     term = _settle_term(course, extraction)
-    deadlines = [
-        _deadline(found, user_id, course.id, document.id, term, tz)
-        for found in extraction.deadlines
-        if found.by_week or found.resolved_date is not None  # no date at all: nothing to store
+    found = [
+        _deadline(each, user_id, course.id, document.id, term, tz)
+        for each in extraction.deadlines
+        if each.by_week or each.resolved_date is not None  # no date at all: nothing to store
     ]
-    session.add_all(deadlines)
+    known = await _course_deadlines(session, user_id, course.id)
+    new = [d for d in found if not any(_same_deadline(d, k, tz) for k in known)]
+    session.add_all(new)
     await session.flush()
     logger.info(
         "deadlines stored",
-        extra={"user_id": str(user_id), "course_id": str(course.id), "count": len(deadlines)},
+        extra={
+            "user_id": str(user_id),
+            "course_id": str(course.id),
+            "count": len(new),
+            "already_known": len(found) - len(new),
+        },
     )
-    return _summary(course.code, deadlines, tz)
+    return StoredDeadlines(_summary(course.code, new, len(found) - len(new), tz), new)
+
+
+async def _course_deadlines(
+    session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID
+) -> list[Deadline]:
+    return list(
+        (
+            await session.execute(
+                select(Deadline).where(Deadline.user_id == user_id, Deadline.course_id == course_id)
+            )
+        ).scalars()
+    )
+
+
+def _same_deadline(a: Deadline, b: Deadline, tz: ZoneInfo) -> bool:
+    """Whether two Deadlines are the same obligation: same type, same due date (the day in the
+    User Timezone; the week and weekday while a relative date has none yet) and the same title
+    give or take abbreviations and small differences."""
+    return a.type == b.type and _due_day(a, tz) == _due_day(b, tz) and _same_title(a.title, b.title)
+
+
+def _due_day(deadline: Deadline, tz: ZoneInfo) -> date | tuple[int | None, int | None]:
+    if deadline.due_at is None:
+        return (deadline.week_number, deadline.weekday)
+    return deadline.due_at.astimezone(tz).date()
+
+
+def _same_title(a: str, b: str) -> bool:
+    """Titles that name the same Deadline: the same numbers ("Homework 3" is never "Homework
+    4") and words that match once short forms are spelled out, or nearly match."""
+    a_words, a_numbers = _title_parts(a)
+    b_words, b_numbers = _title_parts(b)
+    if a_numbers != b_numbers:
+        return False
+    return a_words == b_words or SequenceMatcher(None, a_words, b_words).ratio() >= SAME_TITLE_ABOVE
+
+
+def _title_parts(title: str) -> tuple[str, list[int]]:
+    tokens = re.findall(r"[a-z]+|\d+", title.lower())
+    words = " ".join(TITLE_WORDS.get(t, t) for t in tokens if not t.isdigit())
+    return words, [int(t) for t in tokens if t.isdigit()]
 
 
 def course_term(course: Course) -> Term | None:
@@ -264,8 +344,14 @@ async def _user_timezone(session: AsyncSession, user_id: uuid.UUID) -> ZoneInfo:
     return zone_named(zone) or ZoneInfo(get_settings().default_timezone)
 
 
-def _summary(code: str, deadlines: list[Deadline], tz: ZoneInfo) -> str:
-    lines = [f"Found {_count(len(deadlines)) if deadlines else 'no deadlines'} for {code}."]
+def _summary(code: str, deadlines: list[Deadline], known: int, tz: ZoneInfo) -> str:
+    if known:
+        lines = [
+            f"Found {_count(len(deadlines) + known)} for {code}: {len(deadlines)} new, "
+            f"{known} already known."
+        ]
+    else:
+        lines = [f"Found {_count(len(deadlines)) if deadlines else 'no deadlines'} for {code}."]
     to_check = sorted((d for d in deadlines if d.needs_check), key=_due)
     if to_check:
         lines.append("Please check these:")
