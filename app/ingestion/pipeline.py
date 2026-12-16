@@ -91,15 +91,51 @@ async def ingest_syllabus(
         return NOT_A_SYLLABUS_REPLY
 
     try:
-        course = await _store(sessions, user_id, detected, filename, sha256, pages, raw_text)
+        return await _store(sessions, user_id, detected, filename, sha256, pages, raw_text)
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
+
+
+async def new_course(session: AsyncSession, user_id: uuid.UUID, detected: DetectedCourse) -> Course:
+    """A new Course for what was detected in a Syllabus, added and flushed (so it has its id)."""
+    if detected.code is None:
+        raise ValueError("a Course needs a code")
+    course = Course(
+        user_id=user_id,
+        code=detected.code,
+        name=detected.name,
+        term=detected.term,
+        instructor=detected.instructor,
+    )
+    session.add(course)
+    await session.flush()
+    return course
+
+
+def course_label(course: Course) -> str:
+    """A Course as the owner sees it: "CS 429 (Fall 2026)", or just the code with no term."""
+    return f"{course.code} ({course.term})" if course.term else course.code
+
+
+async def finish_ingestion(
+    session: AsyncSession, *, user_id: uuid.UUID, document: Document, course: Course
+) -> str:
+    """Finish ingesting a Syllabus now attached to ``course``; the reply that reports it.
+
+    The one place ingestion continues once a Syllabus has its Course, whether the Course was
+    created with it or the owner picked it with ``assign_syllabus_course``. It runs inside the
+    caller's transaction; the caller commits.
+    """
     logger.info(
         "syllabus stored",
-        extra={"user_id": str(user_id), "course_id": str(course.id), "pages": len(pages)},
+        extra={
+            "user_id": str(user_id),
+            "course_id": str(course.id),
+            "document_id": str(document.id),
+            "pages": document.page_count,
+        },
     )
-    term = f" ({course.term})" if course.term else ""
-    return f"Got the {course.code}{term} syllabus."
+    return f"Got the {course_label(course)} syllabus."
 
 
 async def _already_have(
@@ -121,52 +157,50 @@ async def _store(
     sha256: str,
     pages: list[Page],
     raw_text: str,
-) -> Course:
-    """The Course (found or created) and the Syllabus, stored together or not at all.
+) -> str:
+    """Store the Syllabus, and its Course when it is a new one; the reply to send.
 
-    A Course with the same code and term is reused for now; the Course-match question that asks
-    the owner first is #48.
+    A Syllabus whose code and term match a Course the owner already has is stored with no Course,
+    and the reply asks which it is for; ``assign_syllabus_course`` finishes it once they answer.
+    Anything else creates its Course without asking. All of it is stored together or not at all.
     """
-    code = detected.code
-    if code is None:
-        raise ValueError("a Course needs a code")
     async with sessions() as session, session.begin():
-        course = await _matching_course(session, user_id, detected)
-        if course is None:
-            course = Course(
-                user_id=user_id,
-                code=code,
-                name=detected.name,
-                term=detected.term,
-                instructor=detected.instructor,
-            )
-            session.add(course)
-            await session.flush()
-        session.add(
-            Document(
-                user_id=user_id,
-                course_id=course.id,
-                filename=filename,
-                sha256=sha256,
-                page_count=len(pages),
-                raw_text=raw_text,
-                detected_course=detected.model_dump(),
-            )
+        document = Document(
+            user_id=user_id,
+            filename=filename,
+            sha256=sha256,
+            page_count=len(pages),
+            raw_text=raw_text,
+            detected_course=detected.model_dump(),
         )
-    return course
+        session.add(document)
+        matches = await matching_courses(session, user_id, detected)
+        if matches:
+            await session.flush()
+            logger.info(
+                "syllabus awaiting its course",
+                extra={"user_id": str(user_id), "document_id": str(document.id)},
+            )
+            return f"Is this for {course_label(matches[0])}, or a new course?"
+        course = await new_course(session, user_id, detected)
+        document.course_id = course.id
+        await session.flush()
+        return await finish_ingestion(session, user_id=user_id, document=document, course=course)
 
 
-async def _matching_course(
+async def matching_courses(
     session: AsyncSession, user_id: uuid.UUID, detected: DetectedCourse
-) -> Course | None:
+) -> list[Course]:
+    """The owner's Courses with the detected code and term, oldest first."""
     term = (
         func.lower(Course.term) == detected.term.lower() if detected.term else Course.term.is_(None)
     )
-    return (
-        await session.execute(
-            select(Course)
-            .where(Course.user_id == user_id, Course.code == detected.code, term)
-            .order_by(Course.created_at)
-            .limit(1)
-        )
-    ).scalar_one_or_none()
+    return list(
+        (
+            await session.execute(
+                select(Course)
+                .where(Course.user_id == user_id, Course.code == detected.code, term)
+                .order_by(Course.created_at)
+            )
+        ).scalars()
+    )
