@@ -362,3 +362,48 @@ class FakeGoogleTokens:
                 "token_type": "Bearer",
             },
         )
+
+
+GRAPH_BASE = "https://graph.facebook.com/v21.0"
+MEDIA_CDN = "https://lookaside.fbsbx.com/whatsapp_business/attachments"
+
+
+class FakeWhatsAppMedia:
+    """The Graph media API: ``GET /<media id>`` answers with a download URL, and that URL serves
+    the file's bytes. Both insist on the WhatsApp access token. Records every media id asked for.
+    """
+
+    def __init__(self, mock: Any, access_token: str) -> None:
+        self.files: dict[str, bytes] = {}
+        self.asked: list[str] = []
+        self._token = access_token
+        mock.get(url__regex=rf"^{re.escape(GRAPH_BASE)}/\d+$").mock(side_effect=self._lookup)
+        mock.get(url__startswith=MEDIA_CDN).mock(side_effect=self._download)
+
+    def serve(self, media_id: str, content: bytes) -> None:
+        self.files[media_id] = content
+
+    def _authorized(self, request: httpx.Request) -> bool:
+        return bool(request.headers.get("Authorization") == f"Bearer {self._token}")
+
+    def _lookup(self, request: httpx.Request) -> httpx.Response:
+        if not self._authorized(request):
+            return httpx.Response(401, json={"error": {"code": 190}})
+        media_id = request.url.path.rsplit("/", 1)[-1]
+        self.asked.append(media_id)
+        if media_id not in self.files:
+            return httpx.Response(404, json={"error": {"code": 100}})
+        return httpx.Response(
+            200,
+            json={
+                "id": media_id,
+                "url": f"{MEDIA_CDN}/?mid={media_id}",
+                "mime_type": "application/pdf",
+                "file_size": len(self.files[media_id]),
+            },
+        )
+
+    def _download(self, request: httpx.Request) -> httpx.Response:
+        if not self._authorized(request):
+            return httpx.Response(401)
+        return httpx.Response(200, content=self.files[request.url.params["mid"]])

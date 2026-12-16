@@ -8,7 +8,17 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -100,6 +110,7 @@ class Message(_Common, Base):
     type: Mapped[str] = mapped_column(String, nullable=False)
     body: Mapped[str | None] = mapped_column(Text)
     media_id: Mapped[str | None] = mapped_column(String)
+    filename: Mapped[str | None] = mapped_column(String)  # a document's file name
     # A MessageStatus value; a plain string column, so no migration.
     status: Mapped[str] = mapped_column(
         String, server_default=MessageStatus.RECEIVED.value, nullable=False
@@ -128,6 +139,8 @@ class AgentRun(_Common, Base):
     message_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
     )
+    # AgentRunKind: an agent run, or one LLM call of syllabus ingestion.
+    kind: Mapped[str] = mapped_column(String, server_default="agent", nullable=False)
     model: Mapped[str] = mapped_column(String, nullable=False)
     iterations: Mapped[int] = mapped_column(Integer, nullable=False)
     tool_calls: Mapped[list[dict[str, object]]] = mapped_column(
@@ -137,6 +150,13 @@ class AgentRun(_Common, Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(String)
+
+
+class AgentRunKind(StrEnum):
+    """Stored as these plain strings."""
+
+    AGENT = "agent"
+    INGESTION = "ingestion"
 
 
 class PendingActionStatus(StrEnum):
@@ -185,3 +205,38 @@ class PendingAction(_Common, Base):
     )
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+
+class Course(_Common, Base):
+    """One class taken in one term (a Course). Everything stored for it is purged after the term
+    (ADR 0001)."""
+
+    __tablename__ = "courses"
+    __table_args__ = (Index("ix_courses_user_id_code", "user_id", "code"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String, nullable=False)  # e.g. "CS 429"
+    name: Mapped[str | None] = mapped_column(String)
+    term: Mapped[str | None] = mapped_column(String)  # e.g. "Fall 2026"
+    instructor: Mapped[str | None] = mapped_column(String)
+
+
+class Document(_Common, Base):
+    """One uploaded Syllabus. ``sha256`` is unique per user, so the same file is stored once."""
+
+    __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("user_id", "sha256", name="uq_documents_user_id_sha256"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE")
+    )
+    filename: Mapped[str | None] = mapped_column(String)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    raw_text: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_course: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)

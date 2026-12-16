@@ -1,0 +1,38 @@
+"""PDFs for tests: real UT syllabi under ``tests/fixtures/syllabi`` and small built ones."""
+
+from pathlib import Path
+
+import pymupdf
+
+SYLLABI = Path(__file__).parent / "fixtures" / "syllabi"
+
+
+def syllabus_bytes(name: str) -> bytes:
+    return (SYLLABI / name).read_bytes()
+
+
+def text_pdf(pages: list[str]) -> bytes:
+    """A PDF whose pages carry the given text (a text layer, body-sized)."""
+    doc = pymupdf.open()
+    for text in pages:
+        page = doc.new_page()
+        page.insert_textbox(pymupdf.Rect(50, 50, 550, 780), text, fontsize=11)
+    return bytes(doc.tobytes())
+
+
+def scanned_pdf(page_count: int = 2) -> bytes:
+    """Pages that hold only a picture, so there is no text layer."""
+    doc = pymupdf.open()
+    pixmap = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+    pixmap.clear_with(255)
+    for _ in range(page_count):
+        doc.new_page().insert_image(pymupdf.Rect(50, 50, 300, 300), pixmap=pixmap)
+    return bytes(doc.tobytes())
+
+
+def encrypted_pdf() -> bytes:
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "CS 429 syllabus, Fall 2026")
+    return bytes(
+        doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
+    )

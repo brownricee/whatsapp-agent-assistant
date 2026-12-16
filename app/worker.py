@@ -5,14 +5,14 @@ Run as its own process from the same image:  ``arq app.worker.WorkerSettings``
 The job answers a text message from a linked user with the agent (``app/agent``: the reply text
 is all the agent produces; a user over the rate limit (``RATE_LIMIT_MESSAGES`` per
 ``RATE_LIMIT_WINDOW_SECONDS``, counted inside the per-user lock) gets ``RATE_LIMIT_REPLY`` and no
-LLM call), acknowledges a PDF (parsing comes later), and answers other types with what it can
-handle. A text from a user with no Google credentials gets ``CONNECT_REPLY`` with a
-fresh signed link every time and no LLM call. A PDF or unsupported-type reply from an unlinked user
-also carries a signed link, at most once per ``LINK_PROMPT_WINDOW_SECONDS`` (a Redis key, released
-if the send definitely failed). The job argument is only the internal message ID;
-everything else is reloaded from Postgres. Idempotency comes from ``messages.status``
-(received -> processing -> replied, or failed) and from the outbound row's
-``reply_to_message_id``.
+LLM call), ingests a PDF as a syllabus (``app/ingestion``, with its own reply) and answers other
+types with what it can handle. A text from a user with no Google credentials gets
+``CONNECT_REPLY`` with a fresh signed link every time and no LLM call. A PDF or unsupported-type
+reply from an unlinked user also carries a signed link, at most once per
+``LINK_PROMPT_WINDOW_SECONDS`` (a Redis key, released if the send definitely failed). The job
+argument is only the internal message ID; everything else is reloaded from Postgres.
+Idempotency comes from ``messages.status`` (received -> processing -> replied, or
+failed) and from the outbound row's ``reply_to_message_id``.
 
 Replies are at-most-once. Before the WhatsApp send the job commits the outbound row as a send
 intent (status ``sending``); after the send, the row gets the returned ``wa_message_id`` and
@@ -74,6 +74,7 @@ from app.core.logging import configure_logging
 from app.core.token_cipher import TokenCipher
 from app.db.models import Direction, GoogleCredential, Message, MessageStatus, User
 from app.google_link import link_prompt_key
+from app.ingestion.pipeline import ingest_syllabus
 from app.integrations.google_calendar import GoogleAccessLost
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 from app.queue import enqueue_process_message, enqueue_send_notice
@@ -82,7 +83,6 @@ from app.user_lock import UserLock
 
 logger = logging.getLogger(__name__)
 
-PDF_ACK = "Got your PDF. I can't read PDFs yet."
 UNSUPPORTED_REPLY = "I can handle text and PDFs"
 
 # While a user has no Google credentials, a reply carries a link at most once per this window.
@@ -427,7 +427,10 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
                 )
                 body = ACCESS_LOST_REPLY.format(url=_link_url(user_id))
     else:
-        body = _reply_text(claimed)
+        if claimed.type == "document":
+            body = await _ingest_document(ctx, claimed, redis, inbound_id)
+        else:
+            body = UNSUPPORTED_REPLY
         prompted = await _should_prompt_link(sessions, redis, user_id, prompt_key)
         if prompted:
             body = f"{body}\n\n{_link_prompt(user_id)}"
@@ -575,13 +578,27 @@ class _Claimed:
     wa_phone: str
     type: str
     body: str | None
+    media_id: str | None
+    filename: str | None
 
 
-def _reply_text(claimed: _Claimed) -> str:
-    """Non-text replies: PDFs are acknowledged; anything else gets UNSUPPORTED_REPLY."""
-    if claimed.type == "document":
-        return PDF_ACK
-    return UNSUPPORTED_REPLY
+async def _ingest_document(
+    ctx: dict[str, Any], claimed: _Claimed, redis: ArqRedis, inbound_id: uuid.UUID
+) -> str:
+    """A document is a syllabus: ingest it (it counts against the rate limit, as it costs an LLM
+    call). The reply is written by the pipeline, not by an agent run."""
+    if not await _count_against_rate_limit(redis, claimed.user_id, inbound_id):
+        return RATE_LIMIT_REPLY
+    return await ingest_syllabus(
+        sessions=ctx["sessions"],
+        whatsapp=ctx["whatsapp"],
+        llm=ctx["llm"],
+        model=get_settings().llm_model,
+        user_id=claimed.user_id,
+        inbound_message_id=inbound_id,
+        media_id=claimed.media_id,
+        filename=claimed.filename,
+    )
 
 
 async def _claim(
@@ -610,12 +627,18 @@ async def _claim(
                     Message.status != MessageStatus.REPLIED,
                 )
                 .values(status=MessageStatus.PROCESSING)
-                .returning(Message.user_id, Message.type, Message.body)
+                .returning(
+                    Message.user_id,
+                    Message.type,
+                    Message.body,
+                    Message.media_id,
+                    Message.filename,
+                )
             )
         ).one_or_none()
         if row is None:
             return None
-        user_id, msg_type, body = row
+        user_id, msg_type, body, media_id, filename = row
         reply_status = (
             await session.execute(
                 select(Message.status).where(
@@ -637,7 +660,7 @@ async def _claim(
         wa_phone = (
             await session.execute(select(User.wa_phone).where(User.id == user_id))
         ).scalar_one()
-    return _Claimed(user_id, wa_phone, msg_type, body)
+    return _Claimed(user_id, wa_phone, msg_type, body, media_id, filename)
 
 
 async def _update_status(

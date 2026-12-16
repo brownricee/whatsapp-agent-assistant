@@ -288,3 +288,15 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Bulk create does not check Conflicts.** One check per event would be one `events.list` each, and a single list over the whole span (a term of deadlines) would come back truncated. The summary lists every event, so the user sees what is booked before saying yes. **For review** if bulk study blocks start landing on classes.
 - **A partial bulk failure ends `executed`, a total one `failed`.** Each insert is tried on its own; a Calendar error on one is recorded under `failed` (title, date, time, reason) and the rest go ahead. The result carries `created`, `failed`, `partial` and a note telling the model to say which were and were not added. If at least one was created the row is `executed` (the user's calendar did change, and the row must never run again); if none was, `failed`.
 - **Lost Google access mid-bulk settles the action.** `GoogleAccessLost` on one insert marks it and the remaining events as not created and ends the run's execution normally, so the row is settled; otherwise it would stay open and a "yes" after re-linking would create duplicates of the events already added.
+
+### Syllabus intake: PDF in, Course out (#47)
+
+- **Ingestion is `app/ingestion/`, called from the worker's document branch.** `pipeline.ingest_syllabus` returns the reply text; the worker sends it like any other reply. `pdf.py` is the pure text step (bytes to cleaned pages), `detect.py` the course-detection call.
+- **Order of checks:** download (size cap while streaming), `sha256` dedupe, parse (page cap, encryption, no text layer), then the one model call. Nothing unreadable or already known reaches the model, and nothing is written until the Course is detected, so a non-syllabus leaves no `documents` row. The Course and Syllabus are stored in one transaction.
+- **Headings** are lines of at most 80 characters that are all bold, or set at least 15% bigger than the body size (the size most characters use). Bold is ignored as a signal when over half the text is bold.
+- **Tables:** `pdfplumber` finds them per page; their rows (`a | b | c`) replace the text lines they cover. A "table" covering over 60% of a page is the page layout (one real syllabus is slide-style) and is ignored.
+- **Headers and footers:** one of the first or last two lines of a page whose digits-masked text repeats on at least half the pages (three pages minimum).
+- **`raw_text`** is the cleaned pages joined by form feeds, so a later step can split it back into pages.
+- **Documents count against the rate limit**, as they cost an LLM call.
+- **A Course with the same code and term is reused for now** (no question yet). The Course-match question and the "new course" choice are #48; no unique index on (user, code, term) was added for that reason.
+- **Tests run the real pipeline over `respx`:** `FakeWhatsAppMedia` serves fixture bytes; real UT syllabi live in `tests/fixtures/syllabi`; scanned, locked and long PDFs are built with PyMuPDF in `tests/pdfs.py`.

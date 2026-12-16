@@ -21,6 +21,7 @@ class InboundMessage:
     type: str
     body: str | None  # text body, or a document's caption
     media_id: str | None
+    filename: str | None = None
 
 
 def _as_dicts(value: Any) -> list[dict[str, Any]]:
@@ -62,6 +63,7 @@ def _parse_message(raw: dict[str, Any], phone_number_id: str) -> InboundMessage 
     content = content if isinstance(content, dict) else {}
     body = content.get("body") if msg_type == "text" else content.get("caption")
     media_id = content.get("id") if msg_type != "text" else None
+    filename = content.get("filename") if msg_type == "document" else None
     return InboundMessage(
         wa_message_id=wa_message_id,
         from_phone=from_phone,
@@ -69,4 +71,5 @@ def _parse_message(raw: dict[str, Any], phone_number_id: str) -> InboundMessage 
         type=msg_type,
         body=body if isinstance(body, str) else None,
         media_id=media_id if isinstance(media_id, str) else None,
+        filename=filename if isinstance(filename, str) else None,
     )
