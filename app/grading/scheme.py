@@ -47,6 +47,23 @@ class Component(BaseModel):
         return tidy(value)
 
 
+class UnknownComponent(ValueError):
+    """A name that is none of the scheme's components."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"{name!r} is not one of the components")
+        self.name = name
+
+
+def find_component(components: list[Component], name: str) -> str:
+    """The scheme's spelling of the component ``name`` names (however cased or spaced);
+    ``UnknownComponent`` when it has none."""
+    for component in components:
+        if same_name(name, component.name):
+            return component.name
+    raise UnknownComponent(name)
+
+
 class _Rule(BaseModel):
     source_text: str | None = Field(
         default=None, description="The syllabus sentence the rule comes from, word for word."

@@ -86,6 +86,12 @@ RULES = (
     "word, and say when the weights do not add up to 100%. When the user corrects the weights "
     "or rules, call set_grading_scheme with every component (and every rule, if the rules "
     "change); for letter cutoffs call set_grading_scale with every letter.\n"
+    '- When the user reports a grade ("got 42/50 on quiz 3 in CS 429"), call record_grade and '
+    "read the stored grade back so they can correct it; remove_grade deletes one entered by "
+    'mistake. For "what do I need (on the final) to get an A?" call calculate_needed_score and '
+    "give its answer as it reads, with any notes it carries; hypothetical scores go in what_ifs "
+    "and are never recorded. Never compute grades yourself. If it asks for a letter's cutoff, "
+    "ask the user for it.\n"
     '- When a syllabus below is waiting for the answer to "Is this for <course>, or a new '
     'course?" and the user answers ("same course", "it\'s a new one"), call '
     "assign_syllabus_course with its document_id and either the course_id they mean or "

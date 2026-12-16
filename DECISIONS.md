@@ -370,3 +370,16 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **`set_grading_scheme` without `rules` keeps the stored rules**, re-linked to the new components; if any no longer fits, the call is refused and nothing changes. `rules: []` removes them.
 - **A component keeps its row when its name is kept** (however cased or spaced), so what #57 stores against a component survives a weight fix. Components and rules keep the order given (`position`); the scale is shown highest first.
 - **`bonus.cap` is the highest course grade the bonus can reach**, and `minimum.consequence` is "fail" or a letter, stored as given. #58 computes both and may tighten them.
+
+### Grades and "what do I need?" (#57)
+
+- **A component scores the mean of its Grades' percents, not their summed points**: 18/20 and 7/10 average 80%, not 25/30. Each Grade counts equally until #58's rules apply.
+- **Weights are used as stored, not rescaled.** Weights summing to 90% can reach at most 90%, and every answer for such a Course carries the weights note. Rescaling would quietly assume where the missing 10% went.
+- **The unknown is one more Grade at a uniform percent.** Without a named component, each remaining component (no Grades and no What-if) gets one. With a named component, only that one gets it. If the named component has no Grades, the answer is its score ("86.7% on Final"). If it has Grades, the unknown is one more among them ("85% on your next Exams grade"). When a component is named, the other ungraded components still count as remaining at the same uniform percent, and the answer says so ("86.7% on Final (and the same on the remaining Quizzes)"). Counting them as 0 would make every such answer needlessly pessimistic.
+- **The solver searches tenths of a percent from 0 to 100** and returns the least one that reaches the target (allowing 1e-9 of float error), so 85.0 is exact rather than 85.1. Beyond 100% is "not reachable", reported with the best possible course percent. At 0% it is "already secured", reported with the worst.
+- **`calculate_needed_score` writes the answer sentence itself** (`answer`), and the model is told to give it as it reads.
+- **A target is a percent when it parses as a number** ("85", "85%"), else a letter matched against the Grading Scale however cased. A letter the scale lacks returns `needs_cutoff` with the current scale, and nothing is computed. That result is not an error, because asking the user is the expected next step.
+- **Grade labels match however cased or spaced**, as component names do. Re-reporting "quiz 3" replaces "Quiz 3" and stores the new spelling. The result echoes the replaced Grade so the reply can say what changed.
+- **A What-if with a stored Grade's component and label stands in for it.** One without a label is an extra Grade, labelled "what-if N" in the result. N counts unlabelled What-ifs only.
+- **Until #58, an answer for a Course with Grading Rules carries a `rules_note`.** The note says the answer uses the weights only and lists the rules in plain English, so no rule is silently ignored. The `needs_cutoff` result carries the same notes as an answer, the weights note included.
+- **Grades cascade with their component.** `set_grading_scheme` keeps a component's row while its name is kept (#56), so a weight fix keeps its Grades. Dropping a component drops its Grades.
