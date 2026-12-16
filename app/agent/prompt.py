@@ -76,6 +76,11 @@ RULES = (
     "from the calendar. List them in due order with course, title and absolute date; mark "
     "assumed times and ones that need checking. If it returns none, say plainly nothing is "
     "due.\n"
+    "- Answer questions about a course's policies and rules (late work, attendance, make-up "
+    "exams, collaboration) from search_syllabus, with the course code if the user named one "
+    "and without it to search all their courses. Answer only from the passages it returns and "
+    'cite each one as its citation reads ("CS 429 syllabus, Late Work (p. 3)"). If it finds '
+    "nothing relevant, say the syllabus doesn't say; never answer from general knowledge.\n"
     '- When a syllabus below is waiting for the answer to "Is this for <course>, or a new '
     'course?" and the user answers ("same course", "it\'s a new one"), call '
     "assign_syllabus_course with its document_id and either the course_id they mean or "

@@ -2,8 +2,9 @@
 
 A deterministic pipeline, not an agent run. It runs inside the message job (under the per-user
 lock) and writes its own reply: download, size and page caps, duplicate check, read and clean the
-text, one course-detection call, then the Deadlines extraction and one transaction that stores
-the Course, the Syllabus and its Deadlines (see ``finish_ingestion``). The reply ends with one
+text and split it into chunks for search (``chunk_syllabus``), one course-detection call, then the
+Deadlines extraction and one transaction that stores the Course, the Syllabus with its chunks and
+its Deadlines (see ``finish_ingestion``). The reply ends with one
 yes-or-no question: an ``add_deadlines_to_calendar`` Pending Action for the confident Deadlines.
 Anything unreadable, a repeat or a non-syllabus gets a short reply and stores nothing. Every query
 is scoped by ``user_id``.
@@ -18,12 +19,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import anthropic
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.pending_actions import propose_new_deadlines
-from app.db.models import Course, Deadline, Document, GoogleCredential
+from app.db.models import Chunk, Course, Deadline, Document, GoogleCredential
+from app.ingestion.chunk import ChunkText, chunk_syllabus
 from app.ingestion.deadlines import (
     adopt_syllabus_term,
     read_deadlines,
@@ -91,6 +93,7 @@ async def ingest_syllabus(
         return UNREADABLE_REPLIES[exc.reason]
 
     raw_text = "\f".join(page.text for page in pages)
+    chunks = chunk_syllabus(pages)
     ingestion = IngestionLLM(
         client=llm, model=model, sessions=sessions, message_id=inbound_message_id
     )
@@ -110,7 +113,7 @@ async def ingest_syllabus(
         detected_course=detected.model_dump(),
     )
     try:
-        return await _store(ingestion, user_id, detected, document, now)
+        return await _store(ingestion, user_id, detected, document, chunks, now)
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
 
@@ -166,6 +169,11 @@ async def finish_ingestion(
     extraction = await read_deadlines(llm, user_id, raw_text)
     async with llm.sessions() as session, session.begin():
         document, course = await attach(session)
+        await session.execute(
+            update(Chunk)
+            .where(Chunk.user_id == user_id, Chunk.document_id == document.id)
+            .values(course_id=course.id)
+        )
         if adopt_syllabus_term(course, extraction):
             await redate_deadlines(session, user_id, course)
         stored = await store_deadlines(
@@ -228,9 +236,11 @@ async def _store(
     user_id: uuid.UUID,
     detected: DetectedCourse,
     document: Document,
+    chunks: list[ChunkText],
     now: datetime,
 ) -> str:
-    """Store the Syllabus, and its Course when it is a new one; the reply to send.
+    """Store the Syllabus with its chunks, and its Course when it is a new one; the reply to
+    send.
 
     A Syllabus whose code and term match a Course the owner already has is stored with no Course,
     and the reply asks which it is for; ``assign_syllabus_course`` finishes it once they answer.
@@ -242,7 +252,7 @@ async def _store(
         matches = await matching_courses(session, user_id, detected)
     if matches:
         async with llm.sessions() as session, session.begin():
-            session.add(document)
+            await _add_with_chunks(session, document, chunks)
         logger.info(
             "syllabus awaiting its course",
             extra={"user_id": str(user_id), "document_id": str(document.id)},
@@ -252,14 +262,33 @@ async def _store(
     async def attach(session: AsyncSession) -> tuple[Document, Course]:
         course = await new_course(session, user_id, detected)
         document.course_id = course.id
-        session.add(document)
-        await session.flush()
+        await _add_with_chunks(session, document, chunks)
         return document, course
 
     ingested = await finish_ingestion(
         llm=llm, user_id=user_id, raw_text=document.raw_text, attach=attach, now=now
     )
     return ingested.reply
+
+
+async def _add_with_chunks(
+    session: AsyncSession, document: Document, chunks: list[ChunkText]
+) -> None:
+    """Add the Syllabus and its chunks (with no Course yet; ``finish_ingestion`` gives them the
+    Syllabus's), flushed."""
+    session.add(document)
+    await session.flush()
+    session.add_all(
+        Chunk(
+            user_id=document.user_id,
+            document_id=document.id,
+            section=c.section,
+            page_start=c.page_start,
+            content=c.content,
+        )
+        for c in chunks
+    )
+    await session.flush()
 
 
 async def matching_courses(
