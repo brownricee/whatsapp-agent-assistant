@@ -1,4 +1,4 @@
-# WhatsApp Course Assistant
+# WhatsApp Agent Assistant
 
 A WhatsApp-based AI agent that manages a college student's calendar and coursework. Text it in plain English: it reads and writes your Google Calendar, ingests course syllabi sent as PDFs, answers policy questions with citations, and tracks deadlines and grades. It only replies to your messages and never sends reminders or digests, so it costs nothing in WhatsApp fees.
 
