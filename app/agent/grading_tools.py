@@ -123,7 +123,7 @@ class SetGradingSchemeInput(CourseInput):
     def _consistent(self) -> "SetGradingSchemeInput":
         check_components(self.components)
         if self.rules is not None:
-            link_rules(self.rules, self.components)
+            self.rules = link_rules(self.rules, self.components)
         return self
 
 
@@ -131,9 +131,9 @@ async def set_grading_scheme(ctx: ToolContext, args: SetGradingSchemeInput) -> d
     course = await _course(ctx, args, UNCHANGED)
     rules = args.rules
     if rules is None:
-        rules = (await load_scheme(ctx.session, ctx.user_id, course.id)).rules
+        stored = (await load_scheme(ctx.session, ctx.user_id, course.id)).rules
         try:
-            link_rules(rules, args.components)
+            rules = link_rules(stored, args.components)
         except ValueError as exc:
             raise ToolError(
                 f"The stored rules no longer fit: {exc}. Pass the rules too (or [] to drop "
