@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pymupdf
 
+PDF_ENCRYPT_AES_256 = 5  # pymupdf.PDF_ENCRYPT_AES_256; not in every version's type information
 SYLLABI = Path(__file__).parent / "fixtures" / "syllabi"
 
 
@@ -33,6 +34,4 @@ def scanned_pdf(page_count: int = 2) -> bytes:
 def encrypted_pdf() -> bytes:
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), "CS 429 syllabus, Fall 2026")
-    return bytes(
-        doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner")
-    )
+    return bytes(doc.tobytes(encryption=PDF_ENCRYPT_AES_256, user_pw="secret", owner_pw="owner"))
