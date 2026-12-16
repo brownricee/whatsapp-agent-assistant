@@ -6,6 +6,7 @@ from app.agent import (
     create_tools,
     deadline_tools,
     pending_actions,
+    search_tools,
     syllabus_tools,
     update_tools,
 )
@@ -29,5 +30,6 @@ def default_registry() -> ToolRegistry:
             pending_actions.CANCEL_ACTION,
             syllabus_tools.ASSIGN_SYLLABUS_COURSE,
             syllabus_tools.SET_TERM_START,
+            search_tools.SEARCH_SYLLABUS,
         ]
     )
