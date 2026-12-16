@@ -467,3 +467,61 @@ async def test_invalid_scheme_or_scale_is_refused_and_nothing_changes(
     assert is_error
     assert "Unknown tool" not in result["error"]
     assert stored_scheme(db) == before
+
+
+async def test_a_rule_naming_no_component_is_kept_word_for_word_and_the_deadlines_are_stored(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    misspelled = {
+        "kind": "drop_lowest",
+        "component": "Homeworks",
+        "n": 1,
+        "source_text": "Your lowest homework score is dropped.",
+    }
+    model.script([detect(), extract_with_scheme(COMPONENTS, [misspelled])])
+
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+
+    [reply] = sent_bodies(send)
+    assert "Found 1 deadline for CS 429." in reply
+    assert 'A rule I can\'t compute: "Your lowest homework score is dropped."' in reply
+    assert stored_scheme(db)["rules"] == [
+        ({"kind": "uncomputed"}, "Your lowest homework score is dropped.")
+    ]
+
+
+async def test_a_later_syllabus_with_different_weights_stores_none_of_its_scheme(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+) -> None:
+    model.script([detect(), extract_with_scheme(COMPONENTS), detect()])  # weights, no scale
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+    document_id, course_id = waiting_document(db)
+    lab_handout = [{"name": "Labs", "weight": 0.6}, {"name": "Final", "weight": 0.4}]
+    model.script(
+        [
+            call_tool(
+                "assign_syllabus_course", {"document_id": document_id, "course_id": course_id}
+            ),
+            extract_with_scheme(lab_handout, scale=SCALE),
+            say("Done."),
+        ]
+    )
+
+    await answer(client, db, worker_ctx, "same course")
+
+    assert tool_result(model.requests[-1])["outcome"].endswith(
+        "Ignored a different grading scheme in this file."
+    )
+    assert stored_scheme(db)["scale"] == []

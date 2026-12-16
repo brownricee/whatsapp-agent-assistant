@@ -9,7 +9,9 @@ English in ``describe_rule``, and (#57) one scorer step.
 The same models check structured extraction's answer and the owner's corrections
 (``set_grading_scheme``, ``set_grading_scale``): weights from 0 to 1, component names and scale
 letters unique (however cased or spaced), and every component a rule names is one of the
-scheme's (and is spelled as the component is).
+scheme's (and is spelled as the component is). The owner's rule that names no component is
+refused; extraction keeps one as ``uncomputed`` with its sentence (``settle_rules``), so a
+misread rule never costs the Syllabus its Deadlines.
 """
 
 import math
@@ -139,9 +141,9 @@ def check_components(components: list[Component]) -> None:
             raise ValueError(f"the component {component.name!r} is listed twice")
 
 
-def link_rules(rules: list[GradingRule], components: list[Component]) -> None:
-    """Spell every component a rule names as the scheme's component is spelled; ``ValueError``
-    for one the scheme does not have."""
+def link_rule(rule: GradingRule, components: list[Component]) -> GradingRule:
+    """``rule`` with every component it names spelled as the scheme's component is;
+    ``ValueError`` for one the scheme does not have."""
 
     def linked(name: str) -> str:
         for component in components:
@@ -149,12 +151,33 @@ def link_rules(rules: list[GradingRule], components: list[Component]) -> None:
                 return component.name
         raise ValueError(f"a rule names {name!r}, which is not one of the components")
 
+    if isinstance(rule, DropLowest | KeepBest | Minimum | Cap) and rule.component is not None:
+        return rule.model_copy(update={"component": linked(rule.component)})
+    if isinstance(rule, ReplaceLowest):
+        return rule.model_copy(
+            update={"source": linked(rule.source), "targets": [linked(t) for t in rule.targets]}
+        )
+    return rule
+
+
+def link_rules(rules: list[GradingRule], components: list[Component]) -> list[GradingRule]:
+    """``rules`` linked to ``components`` (``link_rule``); ``ValueError`` for any that names a
+    component the scheme does not have."""
+    return [link_rule(rule, components) for rule in rules]
+
+
+def settle_rules(rules: list[GradingRule], components: list[Component]) -> list[GradingRule]:
+    """``rules`` as read from a Syllabus, linked to ``components``; one that names a component
+    the scheme does not have is kept as ``uncomputed``, with its sentence (or, lacking one, its
+    plain English), so it is still quoted and never silently ignored."""
+    settled = []
     for rule in rules:
-        if isinstance(rule, DropLowest | KeepBest | Minimum | Cap) and rule.component is not None:
-            rule.component = linked(rule.component)
-        elif isinstance(rule, ReplaceLowest):
-            rule.source = linked(rule.source)
-            rule.targets = [linked(t) for t in rule.targets]
+        try:
+            settled.append(link_rule(rule, components))
+        except ValueError:
+            sentence = rule.source_text or describe_rule(rule)
+            settled.append(Uncomputed(kind="uncomputed", source_text=sentence))
+    return settled
 
 
 def check_scale(letters: list[ScaleLetter]) -> None:
@@ -227,7 +250,7 @@ def describe_rule(rule: GradingRule) -> str:
 def scheme_lines(
     components: list[Component], rules: list[GradingRule], scale: list[ScaleLetter]
 ) -> list[str]:
-    """The scheme in plain English, as the summary and ``get_grading_scheme`` read it: the
+    """The scheme in plain English, as the ingestion summary reads it back: the
     weights (flagged when they do not add up to 100%), the computed rules, each uncomputed rule
     quoted, and the scale, highest first. Nothing for a part the scheme lacks."""
     lines = []

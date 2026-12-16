@@ -164,17 +164,18 @@ async def adopt_syllabus_scheme(
     """Store the grading scheme a Syllabus of the Course states, unless the Course has one: the
     components with their rules, and the scale, each only if the Course has none yet. The
     lines of the reply that report it: what was stored in plain English (``scheme_lines``), and
-    a note for a part that differs from the stored one and was ignored."""
+    a note for a part that differs from the stored one and was ignored. A Syllabus whose
+    weights differ from the Course's stores none of its scheme, not even a scale the Course
+    lacks."""
     stored = await load_scheme(session, user_id, course_id)
+    if components and stored.components and not _same_components(components, stored.components):
+        return [IGNORED_SCHEME]
     adopted = StoredScheme([], [], [])
     ignored = []
-    if components:
-        if not stored.components:
-            await store_components(session, user_id, course_id, components)
-            await store_rules(session, user_id, course_id, rules)
-            adopted = StoredScheme(components, rules, [])
-        elif not _same_components(components, stored.components):
-            ignored.append(IGNORED_SCHEME)
+    if components and not stored.components:
+        await store_components(session, user_id, course_id, components)
+        await store_rules(session, user_id, course_id, rules)
+        adopted = StoredScheme(components, rules, [])
     if scale:
         if not stored.scale:
             await store_scale(session, user_id, course_id, scale)

@@ -48,7 +48,7 @@ from app.grading.scheme import (
     ScaleLetter,
     check_components,
     check_scale,
-    link_rules,
+    settle_rules,
 )
 from app.ingestion.forced_call import (
     ForcedCallFailed,
@@ -172,7 +172,7 @@ class SyllabusExtraction(BaseModel):
     def _check_grading(self) -> "SyllabusExtraction":
         check_components(self.grading_components)
         if self.grading_components:  # rules are only kept with the weights they apply to
-            link_rules(self.grading_rules, self.grading_components)
+            self.grading_rules = settle_rules(self.grading_rules, self.grading_components)
         check_scale(self.grading_scale)
         return self
 

@@ -358,3 +358,15 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **`EMBEDDING_DIM` must be 1024.** The settings refuse any other value at startup, since vectors must fit `chunks.embedding` (`vector(1024)`, `EMBEDDING_COLUMN_DIM` in `app.db.models`); a new size needs a migration.
 - **An unknown `course_code` is a tool error** naming the code, from the same lookup the Deadline tools use (`deadline_tools.courses_with_code`), so the model asks which course is meant. A code with several Courses (terms) searches them all.
 - **Heading detection, beyond "split by detected headings"**: a heading line right after another (a bold paragraph, a two-line title) is section text unless it looks like a title itself (all capitals, or ending in a colon); a heading line starting in lowercase never starts a section; a run of heading lines ends at a page break. Text under no heading has a null `section` and is cited by its page ("CS 429 syllabus, p. 3").
+
+### Grading scheme from a Syllabus (#56)
+
+- **Weights are fractions, 0 to 1, in the model's input and in storage** (`grading_components.weight`, as the spec's data model says). A weight above 1 is refused, which catches "30" given for 30%; the owner always sees percents.
+- **Weights add up when within 0.005 of 1.** Otherwise they are stored and the summary says "The weights add up to 90%, not 100%. Please check them."
+- **The scheme is read back after the Deadlines' count** and before "Please check these" and any question, so the reply still ends with the one yes-or-no question.
+- **A later Syllabus with different weights stores none of its scheme**, not even a scale the Course lacks: the file is reported ("Ignored a different grading scheme in this file") and left out. With the same weights (however cased or spaced) it says nothing; its scale fills in a missing one, and a different scale is reported the same way ("Ignored a different grading scale in this file").
+- **Rules come only with weights.** A Syllabus with rules but no components stores no rules: a rule needs the components it applies to.
+- **A rule from a Syllabus that names a component the scheme lacks becomes `uncomputed`**, keeping its sentence (or, lacking one, its plain English), instead of failing validation. Otherwise one misspelled component ("Homeworks") would fail the whole extraction after its retry and cost the Syllabus its Deadlines. The owner's own rule naming no component is refused (`set_grading_scheme`).
+- **`set_grading_scheme` without `rules` keeps the stored rules**, re-linked to the new components; if any no longer fits, the call is refused and nothing changes. `rules: []` removes them.
+- **A component keeps its row when its name is kept** (however cased or spaced), so what #57 stores against a component survives a weight fix. Components and rules keep the order given (`position`); the scale is shown highest first.
+- **`bonus.cap` is the highest course grade the bonus can reach**, and `minimum.consequence` is "fail" or a letter, stored as given. #58 computes both and may tighten them.
