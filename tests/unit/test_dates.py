@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -6,6 +6,7 @@ import pytest
 from app.core.dates import (
     DateRange,
     DateResolutionError,
+    Term,
     add_duration,
     resolve_datetime,
     resolve_range,
@@ -170,3 +171,50 @@ def test_unresolvable_text_raises_a_typed_error(text: str) -> None:
         resolve_datetime(text, now=NOW, tz=CHICAGO)
     with pytest.raises(DateResolutionError):
         resolve_range(text, now=NOW, tz=CHICAGO)
+
+
+# A Fall term whose classes begin on a Wednesday: Week 1 is the Monday-to-Sunday week holding it.
+FALL = Term(start=date(2026, 8, 26), end=date(2026, 12, 14))
+SPRING = Term(start=date(2026, 1, 12), end=date(2026, 5, 4))  # DST starts Sun 2026-03-08
+MONDAY, TUESDAY, THURSDAY, FRIDAY, SUNDAY = 0, 1, 3, 4, 6
+
+
+def test_week_one_is_the_week_holding_the_first_day_of_term() -> None:
+    assert FALL.day(week=1, weekday=THURSDAY) == date(2026, 8, 27)
+    assert FALL.day(week=1, weekday=MONDAY) == date(2026, 8, 24)  # before classes begin
+    assert FALL.day(week=6, weekday=THURSDAY) == date(2026, 10, 1)
+    assert SPRING.day(week=1, weekday=MONDAY) == date(2026, 1, 12)
+
+
+def test_a_week_and_weekday_keep_their_wall_clock_time_across_a_dst_change() -> None:
+    before = SPRING.due(week=8, weekday=FRIDAY, at=time(23, 59), tz=CHICAGO)
+    after = SPRING.due(week=9, weekday=FRIDAY, at=time(23, 59), tz=CHICAGO)
+
+    assert before == datetime(2026, 3, 6, 23, 59, tzinfo=CHICAGO)
+    assert after == datetime(2026, 3, 13, 23, 59, tzinfo=CHICAGO)
+    # One hour less in real time between them: the clocks went forward.
+    assert after.astimezone(UTC) - before.astimezone(UTC) == timedelta(days=7, hours=-1)
+    assert FALL.due(week=10, weekday=SUNDAY, at=time(1, 30), tz=CHICAGO) == datetime(
+        2026, 11, 1, 1, 30, tzinfo=CHICAGO, fold=0
+    )  # the fall-back hour happens twice; the first one is meant
+
+
+def test_the_term_runs_from_its_first_day_through_its_last_day() -> None:
+    assert FALL.contains(date(2026, 8, 26))
+    assert FALL.contains(date(2026, 12, 14))
+    assert not FALL.contains(date(2026, 8, 25))
+    assert not FALL.contains(date(2026, 12, 15))
+    assert not FALL.contains(FALL.day(week=1, weekday=MONDAY))
+
+
+def test_the_last_week_of_term_is_inside_and_the_week_after_is_not() -> None:
+    assert FALL.day(week=16, weekday=MONDAY) == date(2026, 12, 7)
+    assert FALL.contains(FALL.day(week=17, weekday=MONDAY))  # Dec 14, the last day of finals
+    assert not FALL.contains(FALL.day(week=17, weekday=TUESDAY))
+
+
+def test_a_term_with_no_known_end_only_bounds_the_start() -> None:
+    open_ended = Term(start=date(2026, 8, 26))
+
+    assert open_ended.contains(date(2027, 6, 1))
+    assert not open_ended.contains(date(2026, 8, 25))

@@ -68,6 +68,9 @@ RULES = (
     'course?" and the user answers ("same course", "it\'s a new one"), call '
     "assign_syllabus_course with its document_id and either the course_id they mean or "
     "new_course true, then tell them the outcome. If several syllabi or courses fit, ask which.\n"
+    '- When a course below is waiting for its term start ("When does the term start for '
+    '<course>?") and the user gives it, call set_term_start with the course code and the date '
+    "(YYYY-MM-DD, the year from the course's term), then list the Deadlines it dated.\n"
     "- If nothing is scheduled, say plainly that nothing is on the calendar for that day.\n"
     '- Mention all-day events and label them "all day". List events in time order.\n'
     "- If the request is ambiguous, ask a short question instead of guessing.\n"
@@ -87,11 +90,14 @@ def build_system_prompt(
     todays_events: list[dict[str, Any]] | None,
     pending_action: dict[str, str] | None = None,
     awaiting_syllabi: list[dict[str, Any]] | None = None,
+    awaiting_term_start: list[dict[str, Any]] | None = None,
 ) -> str:
     """``todays_events`` are described events (see ``describe_event``); None leaves the summary
     out, because Calendar could not be read. ``pending_action`` is the open Pending Action (see
     ``describe_pending``), if there is one. ``awaiting_syllabi`` are the Syllabi waiting for
-    the Course question's answer (see ``syllabus_tools.awaiting_syllabi``)."""
+    the Course question's answer (see ``syllabus_tools.awaiting_syllabi``);
+    ``awaiting_term_start`` the Courses waiting for their term start (see
+    ``syllabus_tools.awaiting_term_start``)."""
     local = now.astimezone(tz)
     today = local.replace(hour=0, minute=0, second=0, microsecond=0)
     days = [add_duration(today, timedelta(days=n)) for n in range(14)]
@@ -121,6 +127,12 @@ def build_system_prompt(
     if awaiting_syllabi:
         lines = "\n".join(_awaiting_line(s) for s in awaiting_syllabi)
         parts.append(f"Syllabi waiting for which course they are for:\n{lines}")
+    if awaiting_term_start:
+        lines = "\n".join(
+            f"- {c['course']}: {c['undated']} deadline(s) given by week, not dated yet"
+            for c in awaiting_term_start
+        )
+        parts.append(f"Courses waiting for their term start date:\n{lines}")
     return "\n\n".join(parts)
 
 

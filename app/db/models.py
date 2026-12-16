@@ -5,12 +5,13 @@ Every table has a UUID ``id`` and ``created_at`` / ``updated_at``. Every user-ow
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
 from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
     ColumnElement,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    Time,
     UniqueConstraint,
     false,
     func,
@@ -213,7 +215,12 @@ class PendingAction(_Common, Base):
 
 class Course(_Common, Base):
     """One class taken in one term (a Course). Everything stored for it is purged after the term
-    (ADR 0001)."""
+    (ADR 0001).
+
+    ``term_start_date`` (first day of classes) and ``term_end_date`` (last day of finals) come
+    from the Syllabus if it states them, else the UT term table, else the owner
+    (``set_term_start``); null while unknown.
+    """
 
     __tablename__ = "courses"
     __table_args__ = (Index("ix_courses_user_id_code", "user_id", "code"),)
@@ -225,6 +232,8 @@ class Course(_Common, Base):
     name: Mapped[str | None] = mapped_column(String)
     term: Mapped[str | None] = mapped_column(String)  # e.g. "Fall 2026"
     instructor: Mapped[str | None] = mapped_column(String)
+    term_start_date: Mapped[date | None] = mapped_column(Date)
+    term_end_date: Mapped[date | None] = mapped_column(Date)
 
     @classmethod
     def code_is(cls, code: str) -> ColumnElement[bool]:
@@ -267,7 +276,8 @@ class Deadline(_Common, Base):
     """A dated obligation for a Course (a Deadline), from a Syllabus or entered by the owner.
 
     ``due_at`` is null only while a relative date waits for the term start (``week_number`` and
-    ``weekday``, 0 = Monday, kept until then). ``time_assumed``: no time was stated, so it is
+    ``weekday``, 0 = Monday, kept until then, with any stated time in ``due_time``).
+    ``time_assumed``: no time was stated, so it is
     11:59 PM in the User Timezone. ``needs_check`` Deadlines are listed under "Please check
     these" and left out of the calendar bulk-add.
     """
@@ -291,6 +301,7 @@ class Deadline(_Common, Base):
     type: Mapped[str] = mapped_column(String, nullable=False)  # a DeadlineType value
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     time_assumed: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    due_time: Mapped[time | None] = mapped_column(Time)
     week_number: Mapped[int | None] = mapped_column(Integer)
     weekday: Mapped[int | None] = mapped_column(Integer)
     date_text: Mapped[str] = mapped_column(Text, nullable=False)
