@@ -21,7 +21,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Course, Document
-from app.ingestion.deadlines import read_deadlines, store_deadlines
+from app.ingestion.deadlines import (
+    adopt_syllabus_term,
+    read_deadlines,
+    redate_deadlines,
+    store_deadlines,
+)
 from app.ingestion.detect import DetectedCourse, DetectionFailed, detect_course
 from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import MAX_PAGES, Unreadable, UnreadablePdf, read_syllabus
@@ -153,6 +158,8 @@ async def finish_ingestion(
     extraction = await read_deadlines(llm, user_id, raw_text)
     async with llm.sessions() as session, session.begin():
         document, course = await attach(session)
+        if adopt_syllabus_term(course, extraction):
+            await redate_deadlines(session, user_id, course)
         stored = await store_deadlines(
             session, extraction, user_id=user_id, course=course, document=document
         )

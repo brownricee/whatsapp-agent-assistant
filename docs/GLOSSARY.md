@@ -40,6 +40,14 @@ _Avoid_: Class, subject
 The academic term a Course belongs to while it is still running. Courses from earlier terms are purged rather than kept, so search and answers only draw on current material.
 _Avoid_: Active semester, live term
 
+**Term start / Term end**:
+A Course's first day of classes and its last day of finals. Taken from the Syllabus if it states them, else the UT term table, else asked of the user; the user's answer outranks both. Week 1 of the term is the Monday-to-Sunday week holding the term start.
+_Avoid_: Semester start, first day (alone)
+
+**Given by week**:
+A Deadline whose Syllabus dates it as a week of the term and a weekday ("Week 6, Thursday") rather than a calendar date. It is dated from the Course's term start, and waits undated until that is known.
+_Avoid_: Relative deadline, floating deadline
+
 **Syllabus**:
 A single uploaded course document. A Course can have several, each contributing Deadlines; the Course's grading scheme comes from the first one that states weights. If a new Syllabus matches the code and term of an existing Course, the assistant asks the user whether it belongs to that Course or a new one, and never assumes; a Syllabus for a clearly new Course creates that Course without asking.
 _Avoid_: Document, file, outline
