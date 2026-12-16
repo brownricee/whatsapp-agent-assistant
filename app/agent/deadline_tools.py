@@ -1,16 +1,16 @@
 """``get_deadlines``: "what's due this week?" answered from the stored Deadlines."""
 
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.agent.calendar_tools import resolve_span
-from app.agent.event_text import clock_label, day_label, describe_range
+from app.agent.event_text import describe_range, moment_label
 from app.agent.tools import Tool, ToolContext
 from app.core.dates import DateRange, add_duration
-from app.db.models import Course, Deadline
+from app.db.models import Course, Deadline, DeadlineType
 
 DEFAULT_DAYS = 90
 NOTHING_DUE = "Nothing due in this range."
@@ -34,7 +34,7 @@ class GetDeadlinesInput(BaseModel):
         default=None,
         description="Optional last day of a longer span, same format as 'start' (included).",
     )
-    type: Literal["exam", "assignment", "quiz", "project", "other"] | None = Field(
+    type: DeadlineType | None = Field(
         default=None, description="Optional Deadline type to filter by."
     )
 
@@ -45,10 +45,6 @@ def _span(ctx: ToolContext, args: GetDeadlinesInput) -> DateRange:
     if args.end is not None:
         return DateRange(ctx.now, resolve_span(ctx, args.end, None).end)
     return DateRange(ctx.now, add_duration(ctx.now, timedelta(days=DEFAULT_DAYS)))
-
-
-def _same_code(code: str) -> str:
-    return "".join(code.split()).upper()
 
 
 async def get_deadlines(ctx: ToolContext, args: GetDeadlinesInput) -> dict[str, Any]:
@@ -65,9 +61,7 @@ async def get_deadlines(ctx: ToolContext, args: GetDeadlinesInput) -> dict[str, 
         .order_by(Deadline.due_at, Course.code, Deadline.title)
     )
     if args.course_code:
-        query = query.where(
-            func.upper(func.replace(Course.code, " ", "")) == _same_code(args.course_code)
-        )
+        query = query.where(Course.code_is(args.course_code))
     if args.type:
         query = query.where(Deadline.type == args.type)
     rows = (await ctx.session.execute(query)).all()
@@ -84,14 +78,14 @@ async def get_deadlines(ctx: ToolContext, args: GetDeadlinesInput) -> dict[str, 
 
 def _describe(ctx: ToolContext, deadline: Deadline, code: str) -> dict[str, Any]:
     if deadline.due_at is None:
-        raise ValueError("only Deadlines with a due date are listed")
+        raise ValueError("only Deadlines with a date are listed")
     local = deadline.due_at.astimezone(ctx.tz)
     return {
         "id": str(deadline.id),
         "course": code,
         "title": deadline.title,
         "type": deadline.type,
-        "due": f"{day_label(local.date())}, {clock_label(local)}",
+        "due": moment_label(local),
         "due_at": local.isoformat(),
         "time_assumed": deadline.time_assumed,
         "needs_check": deadline.needs_check,

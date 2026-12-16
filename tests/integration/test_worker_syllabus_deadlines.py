@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import Engine, text
 
+from app.core.config import get_settings
 from app.worker import process_message
 from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool, say, tool_result
 from tests.integration.test_worker_syllabus_intake import detect, send_pdf
@@ -108,6 +109,28 @@ async def test_a_syllabus_stores_its_deadlines_and_replies_with_the_count_and_th
     assert rows[2].date_text == "Oct 20"
     assert rows[2].source_text == "Quiz 3 is due Oct 20."
     assert rows[2].confidence == 0.5
+
+
+async def test_an_unusable_stored_timezone_falls_back_to_default_timezone(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DEFAULT_TIMEZONE", "Europe/London")
+    get_settings.cache_clear()
+    with db.begin() as conn:
+        conn.execute(text("UPDATE users SET timezone = 'Not/AZone'"))
+    model.script([detect(), extract(HW1)])
+
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+
+    [hw1] = stored_deadlines(db)
+    london = ZoneInfo("Europe/London")
+    assert hw1.due_at == datetime(2026, 9, 11, 23, 0, tzinfo=london).astimezone(UTC)
 
 
 async def test_a_deadline_without_a_time_is_due_at_1159_pm_in_the_user_timezone_and_marked_assumed(

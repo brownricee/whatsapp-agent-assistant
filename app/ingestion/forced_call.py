@@ -68,24 +68,21 @@ class _Attempt:
 async def forced_tool_call[OutputT: BaseModel](
     tool: ForcedTool[OutputT],
     *,
-    llm: anthropic.AsyncAnthropic,
-    model: str,
-    sessions: async_sessionmaker[AsyncSession],
+    llm: IngestionLLM,
     user_id: uuid.UUID,
-    message_id: uuid.UUID,
     text: str,
 ) -> OutputT:
     """The validated answer for ``text``; raises ``ForcedCallFailed`` after the retry."""
     for attempt_number in range(1, ATTEMPTS + 1):
         attempt = _Attempt()
         try:
-            answer = await _call(tool, llm, model, text, attempt)
+            answer = await _call(tool, llm.client, llm.model, text, attempt)
         except ForcedCallFailed:
-            await _record(sessions, user_id, message_id, model, attempt)
+            await _record(llm, user_id, attempt)
             if attempt_number == ATTEMPTS or attempt.error != INVALID_ANSWER:
                 raise
             continue
-        await _record(sessions, user_id, message_id, model, attempt)
+        await _record(llm, user_id, attempt)
         return answer
     raise ForcedCallFailed  # pragma: no cover  (the loop always returns or raises)
 
@@ -134,20 +131,14 @@ async def _call[OutputT: BaseModel](
     return answer
 
 
-async def _record(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: uuid.UUID,
-    message_id: uuid.UUID,
-    model: str,
-    attempt: _Attempt,
-) -> None:
-    async with sessions() as session, session.begin():
+async def _record(llm: IngestionLLM, user_id: uuid.UUID, attempt: _Attempt) -> None:
+    async with llm.sessions() as session, session.begin():
         session.add(
             AgentRun(
                 user_id=user_id,
-                message_id=message_id,
+                message_id=llm.message_id,
                 kind=AgentRunKind.INGESTION,
-                model=model,
+                model=llm.model,
                 iterations=1,
                 tool_calls=attempt.tool_calls,
                 input_tokens=attempt.input_tokens,

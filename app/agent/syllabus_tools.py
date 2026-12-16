@@ -73,6 +73,14 @@ def _uuid(value: str, what: str) -> uuid.UUID:
         raise ToolError(f"That is not a {what} id. Use one from the system prompt.") from None
 
 
+async def _course_id(ctx: ToolContext, course_id: uuid.UUID) -> uuid.UUID | None:
+    return (
+        await ctx.session.execute(
+            select(Course.id).where(Course.id == course_id, Course.user_id == ctx.user_id)
+        )
+    ).scalar_one_or_none()
+
+
 async def assign_syllabus_course(
     ctx: ToolContext, args: AssignSyllabusCourseInput
 ) -> dict[str, Any]:
@@ -93,28 +101,33 @@ async def assign_syllabus_course(
             "That syllabus already belongs to a course; it is not waiting for an answer. "
             "Nothing was changed."
         )
+    course_id = None
     if args.course_id is not None:
-        course = (
-            await ctx.session.execute(
-                select(Course).where(
-                    Course.id == _uuid(args.course_id, "course"), Course.user_id == ctx.user_id
-                )
-            )
-        ).scalar_one_or_none()
-        if course is None:
+        course_id = await _course_id(ctx, _uuid(args.course_id, "course"))
+        if course_id is None:
             raise ToolError("There is no such course. Nothing was changed.")
-    else:
-        detected = DetectedCourse.model_validate(document.detected_course)
-        course = await new_course(ctx.session, ctx.user_id, detected)
-    document.course_id = course.id
-    await ctx.session.flush()
-    outcome = await finish_ingestion(
-        ctx.session, user_id=ctx.user_id, document=document, course=course, llm=ctx.ingestion
-    )
+    # End the run's open transaction, so none is held while the model reads the Syllabus.
     await ctx.session.commit()
+    chosen: list[Course] = []
+
+    async def attach(session: AsyncSession) -> tuple[Document, Course]:
+        waiting = await session.get_one(Document, document.id)
+        if course_id is None:
+            detected = DetectedCourse.model_validate(waiting.detected_course)
+            course = await new_course(session, ctx.user_id, detected)
+        else:
+            course = await session.get_one(Course, course_id)
+        waiting.course_id = course.id
+        await session.flush()
+        chosen.append(course)
+        return waiting, course
+
+    outcome = await finish_ingestion(
+        llm=ctx.ingestion, user_id=ctx.user_id, raw_text=document.raw_text, attach=attach
+    )
     return {
         "assigned": True,
-        "course": course_label(course),
+        "course": course_label(chosen[0]),
         "new_course": args.new_course,
         "outcome": outcome,
     }
