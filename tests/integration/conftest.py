@@ -95,8 +95,13 @@ def echoing_model(model: ScriptedAnthropic, calendar: FakeCalendar) -> ScriptedA
 
 
 @pytest.fixture
-async def worker_ctx(redis_client: aioredis.Redis) -> AsyncIterator[dict[str, Any]]:
-    """A job context built by the worker's own startup/shutdown hooks."""
+async def worker_ctx(
+    redis_client: aioredis.Redis, request: pytest.FixtureRequest
+) -> AsyncIterator[dict[str, Any]]:
+    """A job context built by the worker's own startup/shutdown hooks. A test that uses ``voyage``
+    gets it set up first, so startup sees ``VOYAGE_API_KEY``."""
+    if "voyage" in request.fixturenames:
+        request.getfixturevalue("voyage")
     ctx: dict[str, Any] = {}
     await startup(ctx)
     ctx["redis"] = ArqRedis(connection_pool=redis_client.connection_pool)  # arq provides this

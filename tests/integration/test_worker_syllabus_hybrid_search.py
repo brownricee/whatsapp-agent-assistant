@@ -35,16 +35,17 @@ def stored_chunks(db: Engine) -> list[Any]:
         return list(
             conn.execute(
                 text(
-                    "SELECT section, content, embedding::text AS embedding, "
+                    "SELECT section, page_start, content, embedding::text AS embedding, "
                     "vector_dims(embedding) AS dims FROM chunks ORDER BY page_start, id"
                 )
             ).all()
         )
 
 
-def embed_text(code: str, section: str, content: str) -> str:
-    """What is embedded for a chunk: its course code and section name, then its text."""
-    return f"{code} — {section}: {content}"
+def embed_text(code: str, section: str | None, page: int, content: str) -> str:
+    """What is embedded for a chunk: its course code and section name ("p. 3" for text under no
+    heading), then its text."""
+    return f"{code} — {section if section is not None else f'p. {page}'}: {content}"
 
 
 @pytest.mark.usefixtures("linked_owner")
@@ -63,7 +64,7 @@ async def test_ingesting_a_syllabus_stores_an_embedding_per_chunk(
     chunks = stored_chunks(db)
     assert chunks and all(c.dims == 1024 for c in chunks)
     assert sorted(voyage.documents) == sorted(
-        embed_text("CS 429", c.section, c.content) for c in chunks
+        embed_text("CS 429", c.section, c.page_start, c.content) for c in chunks
     )
     assert {(r["model"], r["output_dimension"]) for r in voyage.requests} == {
         ("voyage-3.5-lite", 1024)
@@ -71,7 +72,7 @@ async def test_ingesting_a_syllabus_stores_an_embedding_per_chunk(
     # Each chunk has the vector of its own text.
     [late] = [c for c in chunks if c.section == LATE_POLICY]
     stored = [float(v) for v in late.embedding.strip("[]").split(",")]
-    expected = voyage.vector(embed_text("CS 429", late.section, late.content))
+    expected = voyage.vector(embed_text("CS 429", late.section, late.page_start, late.content))
     assert stored == pytest.approx(expected, abs=1e-6)
 
 
@@ -110,14 +111,15 @@ async def test_a_voyage_failure_still_stores_the_chunks_for_keyword_search_and_i
     assert voyage.requests[-1]["input_type"] == "query"
 
 
-# None of these share a word with "can I turn stuff in late?" ('turn', 'stuff', 'late').
-MISSED = ("Missed Deadlines", 3, "Work submitted after the due date loses 10% per day.")
+# A question none of whose words (stemmed: 'submit', 'due', 'date') is in any of these chunks,
+# so only the vector side can find the Late Work section.
+PARAPHRASE = "what if I submit after the due date?"
+LATE_WORK = ("Late Work", 3, "Assignments turned in late lose 10% per day.")
 OTHERS = [
     ("Grading", 1, "Exams are 60% of the grade and homework is 40%."),
     ("Attendance", 2, "Attendance is taken in every lecture."),
     ("Academic Integrity", 4, "Copying code from another student is cheating."),
 ]
-PARAPHRASE = "can I turn stuff in late?"
 
 
 def embedded_chunk(
@@ -131,12 +133,12 @@ def embedded_chunk(
     content: str,
 ) -> None:
     """A stored chunk with the embedding ingestion would have given it."""
-    vector = voyage.vector(embed_text(code, section, content))
+    vector = voyage.vector(embed_text(code, section, page, content))
     chunk(db, user_id, course_id, section, page, content, embedding=vector)
 
 
 @pytest.mark.usefixtures("calendar")
-async def test_a_paraphrased_question_finds_the_late_work_section_by_meaning(
+async def test_a_question_sharing_no_word_with_the_syllabus_finds_late_work_by_meaning(
     client: Any,
     db: Engine,
     worker_ctx: dict[str, Any],
@@ -144,16 +146,15 @@ async def test_a_paraphrased_question_finds_the_late_work_section_by_meaning(
     voyage: FakeVoyage,
     linked_owner: uuid.UUID,
 ) -> None:
-    voyage.relate(PARAPHRASE, "after the due date")  # neighbours by meaning, not by words
+    voyage.relate(PARAPHRASE, "late work")  # neighbours by meaning, not by words
     cs429 = course(db, linked_owner, "CS 429")
-    for section, page, content in [MISSED, *OTHERS]:
+    for section, page, content in [LATE_WORK, *OTHERS]:
         embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", section, page, content)
 
     result, _ = await ask(client, db, worker_ctx, model, PARAPHRASE, {"query": PARAPHRASE})
 
-    top = result["results"][0]
-    assert top["citation"] == "CS 429 syllabus, Missed Deadlines (p. 3)"
-    assert len(result["results"]) == 4  # every chunk is a vector candidate; at most 5 returned
+    # Only the vector side finds anything; the unrelated sections are under the cutoff.
+    assert [r["citation"] for r in result["results"]] == ["CS 429 syllabus, Late Work (p. 3)"]
     assert voyage.requests[-1]["input"] == [PARAPHRASE]
     assert voyage.requests[-1]["input_type"] == "query"
 
@@ -167,17 +168,17 @@ async def test_the_vector_side_keeps_to_the_owner_and_the_course_asked_about(
     voyage: FakeVoyage,
     linked_owner: uuid.UUID,
 ) -> None:
-    voyage.relate(PARAPHRASE, "after the due date")
+    voyage.relate(PARAPHRASE, "late work")
     with db.begin() as conn:
         stranger: uuid.UUID = conn.execute(
             text("INSERT INTO users (wa_phone) VALUES ('15555550199') RETURNING id")
         ).scalar_one()
     theirs = course(db, stranger, "CS 429")
-    embedded_chunk(db, voyage, stranger, theirs, "CS 429", *MISSED)
+    embedded_chunk(db, voyage, stranger, theirs, "CS 429", *LATE_WORK)
     cs429 = course(db, linked_owner, "CS 429")
     cs439 = course(db, linked_owner, "CS 439")
-    embedded_chunk(db, voyage, linked_owner, cs439, "CS 439", *MISSED)
-    embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", *OTHERS[0])
+    embedded_chunk(db, voyage, linked_owner, cs439, "CS 439", *LATE_WORK)
+    embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", "Late Work", 5, LATE_WORK[2])
 
     result, _ = await ask(
         client,
@@ -188,7 +189,30 @@ async def test_the_vector_side_keeps_to_the_owner_and_the_course_asked_about(
         {"query": PARAPHRASE, "course_code": "CS 429"},
     )
 
-    assert [r["citation"] for r in result["results"]] == ["CS 429 syllabus, Grading (p. 1)"]
+    assert [r["citation"] for r in result["results"]] == ["CS 429 syllabus, Late Work (p. 5)"]
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_question_nothing_in_the_syllabus_is_about_says_the_syllabus_does_not_say(
+    client: Any,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    voyage: FakeVoyage,
+    linked_owner: uuid.UUID,
+) -> None:
+    voyage.relate(PARAPHRASE, "late work")
+    cs429 = course(db, linked_owner, "CS 429")
+    for section, page, content in [LATE_WORK, *OTHERS]:
+        embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", section, page, content)
+
+    question = "can I bring my dog to the exam?"
+    result, _ = await ask(client, db, worker_ctx, model, question, {"query": "dog pets animals"})
+
+    # Every chunk has an embedding, but none is near enough to the question to be a candidate.
+    assert result["results"] == []
+    assert "the syllabus doesn't say" in result["note"]
+    assert voyage.requests[-1]["input_type"] == "query"
 
 
 @pytest.mark.usefixtures("calendar")
@@ -201,7 +225,7 @@ async def test_a_question_voyage_cannot_embed_is_searched_by_keyword(
     linked_owner: uuid.UUID,
 ) -> None:
     cs429 = course(db, linked_owner, "CS 429")
-    for section, page, content in [MISSED, *OTHERS]:
+    for section, page, content in [LATE_WORK, *OTHERS]:
         embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", section, page, content)
     voyage.fail_with = 500
 

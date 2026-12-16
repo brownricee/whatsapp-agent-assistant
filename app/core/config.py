@@ -4,9 +4,7 @@ from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.token_cipher import TokenCipher
-
-# The size of the ``chunks.embedding`` vector column (migration 0011).
-EMBEDDING_COLUMN_DIM = 1024
+from app.db.models import EMBEDDING_COLUMN_DIM
 
 
 class Settings(BaseSettings):

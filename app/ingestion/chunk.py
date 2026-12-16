@@ -4,8 +4,9 @@ A Syllabus is split by its detected section headings ("Late Work", "Grading"). A
 named by the heading line that starts it, without a trailing colon. Heading lines right after it
 (a bold paragraph, a two-line title) are its text, not new sections, unless one looks like a
 title of its own (all capitals, or ending in a colon); a heading line that starts in lowercase (a
-bold sentence broken over lines) never starts a section. Text before the first heading,
-and every page of a Syllabus with no headings at all, is named by its page ("p. 3"). A section
+bold sentence broken over lines) never starts a section. Text before the first heading, and
+every page of a Syllabus with no headings at all, has no section (``None``) and is named by its
+page ("p. 3", ``section_name``). A section
 longer than ``CHUNK_WORDS`` words is split into chunks of that many words, each starting
 ``OVERLAP_WORDS`` words before the previous one ended. Words stand in for tokens.
 """
@@ -20,14 +21,19 @@ OVERLAP_WORDS = 50
 
 @dataclass(frozen=True)
 class ChunkText:
-    section: str  # the heading text, or "p. N"
+    section: str | None  # the heading text; None for text under no heading
     page_start: int  # the page its first word is on (1-based)
     content: str  # the section's text, without its heading
 
 
+def section_name(section: str | None, page_start: int) -> str:
+    """What a chunk is called: its heading, or "p. 3" for text under no heading."""
+    return section if section is not None else f"p. {page_start}"
+
+
 @dataclass
 class _Section:
-    name: str
+    name: str | None
     words: list[tuple[str, int]]  # each word with its page
 
 
@@ -39,16 +45,16 @@ def chunk_syllabus(pages: list[Page]) -> list[ChunkText]:
 def _sections(pages: list[Page]) -> list[_Section]:
     has_headings = any(line.heading for page in pages for line in page.lines)
     sections: list[_Section] = []
-    previous: Line | None = None
     for page in pages:
+        previous: Line | None = None  # a run of heading lines ends at a page break
         if not has_headings:
-            sections.append(_Section(f"p. {page.number}", []))
+            sections.append(_Section(None, []))
         for line in page.lines:
             if _starts_section(line, previous):
                 sections.append(_Section(line.text.strip().rstrip(":").strip(), []))
             else:
                 if not sections:
-                    sections.append(_Section(f"p. {page.number}", []))
+                    sections.append(_Section(None, []))
                 sections[-1].words.extend((word, page.number) for word in line.text.split())
             previous = line
     return [s for s in sections if s.words]

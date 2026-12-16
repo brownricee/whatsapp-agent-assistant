@@ -198,8 +198,9 @@ def _set_when(deadline: Deadline, due: Moment | None, end: Moment | None, tz: Zo
         deadline.due_end_time = moved_end.time() if moved_end.date() == start.date() else None
 
 
-async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
-    """The owner's one Course with ``code`` (and ``term``, if given)."""
+async def courses_with_code(ctx: ToolContext, code: str, term: str | None = None) -> list[Course]:
+    """The owner's Courses with ``code`` (and ``term``, if given), oldest first; a ``ToolError``
+    telling the model to ask when there is none."""
     courses = list(
         (
             await ctx.session.execute(
@@ -215,8 +216,14 @@ async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
         named = f"{code} ({term})" if term else code
         raise ToolError(
             f"The user has no course {named}. Courses come from the syllabi they send; ask "
-            "which course they mean. Nothing was added."
+            "which course they mean."
         )
+    return courses
+
+
+async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
+    """The owner's one Course with ``code`` (and ``term``, if given)."""
+    courses = await courses_with_code(ctx, code, term)
     if len(courses) > 1:
         labels = ", ".join(course_label(c) for c in courses)
         raise ToolError(

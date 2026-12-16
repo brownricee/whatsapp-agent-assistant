@@ -164,6 +164,7 @@ async def agent_reply(
     sessions: async_sessionmaker[AsyncSession],
     http: httpx.AsyncClient,
     llm: anthropic.AsyncAnthropic,
+    voyage: VoyageClient | None,
     cipher: TokenCipher,
     user_id: uuid.UUID,
     inbound_message_id: uuid.UUID,
@@ -215,7 +216,8 @@ async def agent_reply(
             ingestion=IngestionLLM(
                 client=llm, model=model, sessions=sessions, message_id=inbound_message_id
             ),
-            voyage=VoyageClient.from_settings(http, settings),
+            sessions=sessions,
+            voyage=voyage,
         )
         pending = await open_action(session, user_id, user_now)
         system = build_system_prompt(

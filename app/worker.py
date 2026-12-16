@@ -144,6 +144,8 @@ async def startup(ctx: dict[str, Any]) -> None:
         access_token=settings.whatsapp_access_token,
     )
     ctx["llm"] = anthropic.AsyncAnthropic(api_key=api_key, timeout=LLM_TIMEOUT_SECONDS)
+    # None when VOYAGE_API_KEY is blank: Syllabus chunks are not embedded, search is by keyword.
+    ctx["voyage"] = VoyageClient.from_settings(ctx["http"], settings)
     ctx["cipher"] = TokenCipher(settings.token_encryption_key)
     ctx["clock"] = lambda: datetime.now(UTC)  # tests replace it to fix "now"
 
@@ -415,6 +417,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
                     sessions=sessions,
                     http=ctx["http"],
                     llm=ctx["llm"],
+                    voyage=ctx["voyage"],
                     cipher=ctx["cipher"],
                     user_id=user_id,
                     inbound_message_id=inbound_id,
@@ -594,7 +597,7 @@ async def _ingest_document(
         sessions=ctx["sessions"],
         whatsapp=ctx["whatsapp"],
         llm=ctx["llm"],
-        voyage=VoyageClient.from_settings(ctx["http"], get_settings()),
+        voyage=ctx["voyage"],
         model=get_settings().llm_model,
         user_id=claimed.user_id,
         inbound_message_id=inbound_id,
