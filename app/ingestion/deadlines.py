@@ -327,7 +327,7 @@ def _deadline(
             _date_by_week(deadline, term, tz)
     elif found.resolved_date is not None:
         _date(deadline, found.resolved_date, tz)
-    _check(deadline, term, tz)
+    check_deadline(deadline, term, tz)
     return deadline
 
 
@@ -349,7 +349,7 @@ def _date_by_week(deadline: Deadline, term: Term, tz: ZoneInfo) -> None:
     _date(deadline, term.day(week=day.week, weekday=day.weekday), tz)
 
 
-def _check(deadline: Deadline, term: Term | None, tz: ZoneInfo) -> None:
+def check_deadline(deadline: Deadline, term: Term | None, tz: ZoneInfo) -> None:
     """Set ``needs_check`` from what is stored, so dating again clears a flag only the old term
     caused: an uncertain reading (low confidence, or an exam with no stated time or only a start,
     so its calendar span is assumed), or a due day outside the term."""
@@ -369,7 +369,7 @@ async def redate_deadlines(
     session: AsyncSession, user_id: uuid.UUID, course: Course
 ) -> list[Deadline]:
     """Date (again) the Deadlines of ``course`` from its term dates, which just changed (the
-    owner gave them, or a later Syllabus did), and check each against the term (``_check``);
+    owner gave them, or a later Syllabus did), and check each against the term (``check_deadline``);
     those given by week, in due order."""
     term = course.term_dates
     if term is None:
@@ -379,7 +379,7 @@ async def redate_deadlines(
     for deadline in deadlines:
         if deadline.relative_day is not None:
             _date_by_week(deadline, term, tz)
-        _check(deadline, term, tz)
+        check_deadline(deadline, term, tz)
     await session.flush()
     by_week = [d for d in deadlines if d.relative_day is not None]
     return sorted(by_week, key=_due)
