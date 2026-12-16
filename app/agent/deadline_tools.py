@@ -156,6 +156,48 @@ def _set_due(deadline: Deadline, due: Moment, tz: ZoneInfo) -> None:
     deadline.week_number = deadline.weekday = None
 
 
+EXAM_SPAN_INVALID = "An exam must end after it starts, on the same day. Ask the user when it ends."
+
+
+def _exam_length(deadline: Deadline, tz: ZoneInfo) -> timedelta | None:
+    """How long an exam with a stated end lasts, on the clock; None without one."""
+    if deadline.due_at is None or deadline.due_end_time is None:
+        return None
+    start = deadline.due_at.astimezone(tz)
+    return datetime.combine(start.date(), deadline.due_end_time) - datetime.combine(
+        start.date(), start.time()
+    )
+
+
+def _set_when(deadline: Deadline, due: Moment | None, end: Moment | None, tz: ZoneInfo) -> None:
+    """Date ``deadline`` from ``due`` (if given) and set an exam's stated end: ``end`` if given,
+    else a moved exam keeps its length (dropped if that runs past midnight). Only an exam has an
+    end. ``ToolError`` for an end that is not after the start on the same day."""
+    length = _exam_length(deadline, tz)
+    if due is not None:
+        _set_due(deadline, due, tz)
+    if deadline.type != DeadlineType.EXAM:
+        if end is not None:
+            raise ToolError("Only an exam has an end time. Leave end out for this deadline.")
+        deadline.due_end_time = None
+        return
+    if deadline.due_at is None:
+        return  # still waiting for its term start; its end comes with its date
+    start = deadline.due_at.astimezone(tz)
+    if end is not None:
+        if end.day_only or deadline.time_assumed:
+            raise ToolError(
+                "An exam's end needs its start and end times, with the day. Ask the user."
+            )
+        ends = end.at.astimezone(tz)
+        if ends.date() != start.date() or ends <= start:
+            raise ToolError(EXAM_SPAN_INVALID)
+        deadline.due_end_time = ends.time()
+    elif length is not None and due is not None:
+        moved_end = datetime.combine(start.date(), start.time()) + length
+        deadline.due_end_time = moved_end.time() if moved_end.date() == start.date() else None
+
+
 async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
     """The owner's one Course with ``code`` (and ``term``, if given)."""
     courses = list(
@@ -184,13 +226,13 @@ async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
     return courses[0]
 
 
-def _stored(deadline: Deadline, course: Course, ctx: ToolContext) -> dict[str, Any]:
+def _stored(deadline: Deadline, course: Course, tz: ZoneInfo) -> dict[str, Any]:
     return {
         "id": str(deadline.id),
         "course": course_label(course),
         "title": deadline.title,
         "type": deadline.type,
-        "due": due_label(deadline, ctx.tz),
+        "due": due_label(deadline, tz),
         "time_assumed": deadline.time_assumed,
         "needs_check": deadline.needs_check,
     }
@@ -213,6 +255,14 @@ class AddDeadlineInput(BaseModel):
             "yourself."
         )
     )
+    end: str | None = Field(
+        default=None,
+        description=(
+            "Only for an exam whose end the user gave: when it ends, same format as due and "
+            "with the day ('Oct 30 9pm'). Leave out otherwise: an exam with only a start is "
+            "assumed to last 1 hour and needs checking."
+        ),
+    )
     on_calendar: bool = Field(
         default=False,
         description="True only when the user also asked to put it on their calendar.",
@@ -224,6 +274,7 @@ async def add_deadline(ctx: ToolContext, args: AddDeadlineInput) -> dict[str, An
     if not title:
         raise ToolError("The deadline has no title. Ask the user what to call it.")
     due = _resolve(ctx, args.due)
+    end = _resolve(ctx, args.end) if args.end is not None else None
     course = await _course(ctx, args.course_code, args.term)
     deadline = Deadline(
         user_id=ctx.user_id,
@@ -235,11 +286,11 @@ async def add_deadline(ctx: ToolContext, args: AddDeadlineInput) -> dict[str, An
         source_text=MANUAL,
         confidence=1.0,
     )
-    _set_due(deadline, due, ctx.tz)
+    _set_when(deadline, due, end, ctx.tz)
     check_deadline(deadline, course.term_dates, ctx.tz)
     ctx.session.add(deadline)
     await ctx.session.commit()  # stored whatever happens on the calendar
-    result: dict[str, Any] = {"added": True, "deadline": _stored(deadline, course, ctx)}
+    result: dict[str, Any] = {"added": True, "deadline": _stored(deadline, course, ctx.tz)}
     if not args.on_calendar:
         return {**result, "on_calendar": False}
     try:
@@ -310,7 +361,7 @@ async def _owned(ctx: ToolContext, deadline_id: str) -> tuple[Deadline, Course]:
     return row[0], row[1]
 
 
-def _calendar_copy(deadline: Deadline, kept: str) -> str:
+def _calendar_note(deadline: Deadline, kept: str) -> str:
     return NOT_ON_CALENDAR if deadline.calendar_event_id is None else kept
 
 
@@ -322,32 +373,42 @@ class UpdateDeadlineInput(BaseModel):
         default=None,
         description=(
             "New due date or time, in the user's own words as for add_deadline. A day alone "
-            "('Monday') keeps the deadline's time of day."
+            "('Monday') keeps the deadline's time of day. A moved exam keeps its length."
         ),
+    )
+    end: str | None = Field(
+        default=None,
+        description="Only for an exam: its new end, as for add_deadline.",
     )
 
 
 async def update_deadline(ctx: ToolContext, args: UpdateDeadlineInput) -> dict[str, Any]:
-    if args.title is None and args.type is None and args.due is None:
+    if all(v is None for v in (args.title, args.type, args.due, args.end)):
         raise ToolError("Nothing to change was given. Ask the user what to change.")
     title = " ".join(args.title.split()) if args.title is not None else None
     if title == "":
         raise ToolError("The new title is empty. Ask the user what to call it.")
     due = _resolve(ctx, args.due) if args.due is not None else None
+    end = _resolve(ctx, args.end) if args.end is not None else None
     deadline, course = await _owned(ctx, args.deadline_id)
     if title is not None:
         deadline.title = title
     if args.type is not None:
         deadline.type = args.type
-    if due is not None and args.due is not None:
-        _set_due(deadline, due, ctx.tz)
+    if args.due is not None:
         deadline.date_text = args.due
+    try:
+        _set_when(deadline, due, end, ctx.tz)
+    except ToolError:
+        await ctx.session.rollback()  # none of the change is kept
+        raise
+    deadline.confidence = 1.0  # the owner has just checked it
     check_deadline(deadline, course.term_dates, ctx.tz)
     await ctx.session.commit()
     return {
         "updated": True,
-        "deadline": _stored(deadline, course, ctx),
-        "calendar": _calendar_copy(deadline, EVENT_KEPT_ON_UPDATE),
+        "deadline": _stored(deadline, course, ctx.tz),
+        "calendar": _calendar_note(deadline, EVENT_KEPT_ON_UPDATE),
     }
 
 
@@ -369,13 +430,13 @@ class RemoveDeadlineInput(BaseModel):
 
 async def remove_deadline(ctx: ToolContext, args: RemoveDeadlineInput) -> dict[str, Any]:
     deadline, course = await _owned(ctx, args.deadline_id)
-    removed = _stored(deadline, course, ctx)
+    removed = _stored(deadline, course, ctx.tz)
     await ctx.session.delete(deadline)
     await ctx.session.commit()
     return {
         "removed": True,
         "deadline": removed,
-        "calendar": _calendar_copy(deadline, EVENT_KEPT_ON_REMOVE),
+        "calendar": _calendar_note(deadline, EVENT_KEPT_ON_REMOVE),
     }
 
 
