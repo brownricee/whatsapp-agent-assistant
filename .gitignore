@@ -48,3 +48,4 @@ evals/results/*.tmp
 .idea/
 .DS_Store
 Thumbs.db
+!tests/fixtures/syllabi/*.pdf
