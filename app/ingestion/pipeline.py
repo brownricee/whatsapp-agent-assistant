@@ -4,11 +4,11 @@ A deterministic pipeline, not an agent run. It runs inside the message job (unde
 lock) and writes its own reply: download, size and page caps, duplicate check, read and clean the
 text and split it into chunks for search (``chunk_syllabus``), one course-detection call, the
 chunks' embeddings (``embed_chunks``; on failure they are stored for keyword search only), then the
-Deadlines extraction and one transaction that stores the Course, the Syllabus with its chunks and
-its Deadlines (see ``finish_ingestion``). The reply ends with one
-yes-or-no question: an ``add_deadlines_to_calendar`` Pending Action for the confident Deadlines.
-Anything unreadable, a repeat or a non-syllabus gets a short reply and stores nothing. Every query
-is scoped by ``user_id``.
+Deadlines and grading-scheme extraction and one transaction that stores the Course, the Syllabus
+with its chunks, its Deadlines and its grading scheme (see ``finish_ingestion``). The reply ends
+with one yes-or-no question: an ``add_deadlines_to_calendar`` Pending Action for the confident
+Deadlines. Anything unreadable, a repeat or a non-syllabus gets a short reply and stores
+nothing. Every query is scoped by ``user_id``.
 """
 
 import asyncio
@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent.pending_actions import propose_new_deadlines
 from app.db.models import Chunk, Course, Deadline, Document, GoogleCredential
+from app.grading.store import adopt_syllabus_scheme
 from app.ingestion.chunk import ChunkText, chunk_syllabus
 from app.ingestion.deadlines import (
     adopt_syllabus_term,
@@ -172,7 +173,9 @@ async def finish_ingestion(
     created with it or the owner picked it with ``assign_syllabus_course``. The Deadlines are
     read first, with no transaction open (the model call is slow); then one transaction runs
     ``attach`` (which stores or attaches the Syllabus and its Course and returns them) and
-    stores the Deadlines, so all of it is stored together or not at all. Last, if the owner has
+    stores the Deadlines and the grading scheme (``adopt_syllabus_scheme``: only if the Course
+    has none), so all of it is stored together or not at all. The reply reads the scheme back
+    in plain English after the Deadlines' count. Last, if the owner has
     linked Google, the confident new Deadlines are proposed for the calendar
     (``propose_new_deadlines``, as proposed by the message ``llm`` answers), and the reply ends
     with that question.
@@ -190,9 +193,23 @@ async def finish_ingestion(
         stored = await store_deadlines(
             session, extraction, user_id=user_id, course=course, document=document
         )
+        grading = (
+            await adopt_syllabus_scheme(
+                session,
+                user_id,
+                course.id,
+                extraction.grading_components,
+                extraction.grading_rules,
+                extraction.grading_scale,
+            )
+            if extraction is not None
+            else []
+        )
         label = course_label(course)
         new_deadline_ids = [d.id for d in stored.new]
-    reply = f"Got the {label} syllabus. {stored.summary}"
+    # The count first, then the grading scheme, then what to check and any question.
+    summary = "\n".join([*stored.lines[:1], *grading, *stored.lines[1:]])
+    reply = f"Got the {label} syllabus. {summary}"
     question = await _propose_calendar(llm, user_id, stored.new, now)
     if question is not None:
         reply = f"{reply}\n\n{question}"

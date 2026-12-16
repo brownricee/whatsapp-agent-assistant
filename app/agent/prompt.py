@@ -81,6 +81,11 @@ RULES = (
     "and without it to search all their courses. Answer only from the passages it returns and "
     'cite each one as its citation reads ("CS 429 syllabus, Late Work (p. 3)"). If it finds '
     "nothing relevant, say the syllabus doesn't say; never answer from general knowledge.\n"
+    '- Answer "how is <course> graded?" from get_grading_scheme: the components with their '
+    "weights, the rules and the letter scale. Quote any rule it could not compute word for "
+    "word, and say when the weights do not add up to 100%. When the user corrects the weights "
+    "or rules, call set_grading_scheme with every component (and every rule, if the rules "
+    "change); for letter cutoffs call set_grading_scale with every letter.\n"
     '- When a syllabus below is waiting for the answer to "Is this for <course>, or a new '
     'course?" and the user answers ("same course", "it\'s a new one"), call '
     "assign_syllabus_course with its document_id and either the course_id they mean or "

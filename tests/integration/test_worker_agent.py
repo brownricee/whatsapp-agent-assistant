@@ -144,6 +144,9 @@ async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_ru
         "assign_syllabus_course",
         "set_term_start",
         "search_syllabus",
+        "get_grading_scheme",
+        "set_grading_scheme",
+        "set_grading_scale",
     ]
     assert "No pending action is open." in system
     assert request["messages"] == [{"role": "user", "content": "hello"}]
