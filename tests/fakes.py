@@ -1,13 +1,17 @@
-"""External services as fakes behind respx: the Anthropic Messages API and Google Calendar.
+"""External services as fakes behind respx: the Anthropic Messages API, Google Calendar and Voyage
+AI embeddings.
 
-Both register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
+All register on a respx router (the ``graph`` fixture), so a request to anything unmocked fails
 the test and no real call can be made. ``ScriptedAnthropic`` answers from a script and records
 every request body; ``FakeCalendar`` is a stateful in-memory calendar (the primary calendar's
 timezone, events list with ``q`` search and ``maxResults``, get, insert, patch and delete; later
-tickets extend it with more writes).
+tickets extend it with more writes); ``FakeVoyage`` gives deterministic embeddings.
 """
 
+import hashlib
 import json
+import math
+import random
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -407,3 +411,71 @@ class FakeWhatsAppMedia:
         if not self._authorized(request):
             return httpx.Response(401)
         return httpx.Response(200, content=self.files[request.url.params["mid"]])
+
+
+VOYAGE_URL = "https://api.voyageai.com/v1/embeddings"
+VOYAGE_DIM = 1024
+_NOISE_FROM = 512  # topic axes below this, hashed noise from here up
+
+
+class FakeVoyage:
+    """Voyage AI's embeddings endpoint with deterministic vectors that a test can make similar.
+
+    ``relate(*phrases)`` adds a topic: every text containing any of the phrases (ignoring case)
+    gets 1.0 on that topic's axis, so "can I turn stuff in late" and "after the due date" can be
+    made neighbours. Every text also gets small noise from a hash of it, so each text has its own
+    vector and unrelated texts are near-orthogonal. Vectors are unit length, as Voyage's are.
+    Insists on the Bearer key and on ``output_dimension``; ``fail_with`` answers every request
+    with that status. Records every request body.
+    """
+
+    def __init__(self, mock: Any, api_key: str) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.fail_with: int | None = None
+        self._key = api_key
+        self._topics: list[tuple[str, ...]] = []
+        mock.post(VOYAGE_URL).mock(side_effect=self._respond)
+
+    def relate(self, *phrases: str) -> None:
+        self._topics.append(tuple(p.lower() for p in phrases))
+
+    @property
+    def documents(self) -> list[str]:
+        """Every text embedded as a document, in order."""
+        return [t for r in self.requests if r["input_type"] == "document" for t in r["input"]]
+
+    def vector(self, text: str) -> list[float]:
+        lowered = text.lower()
+        values = [0.0] * VOYAGE_DIM
+        for axis, phrases in enumerate(self._topics):
+            if any(p in lowered for p in phrases):
+                values[axis] = 1.0
+        noise = random.Random(hashlib.sha256(text.encode()).digest())  # noqa: S311
+        for axis in range(_NOISE_FROM, VOYAGE_DIM):
+            values[axis] = noise.uniform(-0.02, 0.02)
+        norm = math.sqrt(sum(v * v for v in values))
+        return [v / norm for v in values]
+
+    def _respond(self, request: httpx.Request) -> httpx.Response:
+        if request.headers.get("Authorization") != f"Bearer {self._key}":
+            return httpx.Response(401, json={"detail": "Provided API key is invalid."})
+        body = json.loads(request.content)
+        self.requests.append(body)
+        if self.fail_with is not None:
+            return httpx.Response(self.fail_with, json={"detail": "boom"})
+        assert body["output_dimension"] == VOYAGE_DIM
+        assert body["input_type"] in {"document", "query"}
+        data = [
+            {"object": "embedding", "embedding": self.vector(text), "index": i}
+            for i, text in enumerate(body["input"])
+        ]
+        tokens = sum(len(text.split()) for text in body["input"])
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": data,
+                "model": body["model"],
+                "usage": {"total_tokens": tokens},
+            },
+        )

@@ -76,6 +76,7 @@ from app.db.models import Direction, GoogleCredential, Message, MessageStatus, U
 from app.google_link import link_prompt_key
 from app.ingestion.pipeline import ingest_syllabus
 from app.integrations.google_calendar import GoogleAccessLost
+from app.integrations.voyage import VoyageClient
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
 from app.queue import enqueue_process_message, enqueue_send_notice
 from app.rate_limit import allow_message
@@ -593,6 +594,7 @@ async def _ingest_document(
         sessions=ctx["sessions"],
         whatsapp=ctx["whatsapp"],
         llm=ctx["llm"],
+        voyage=VoyageClient.from_settings(ctx["http"], get_settings()),
         model=get_settings().llm_model,
         user_id=claimed.user_id,
         inbound_message_id=inbound_id,

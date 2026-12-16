@@ -31,6 +31,7 @@ from app.db.models import AgentRun, Direction, Message, MessageStatus, User
 from app.google_access import StoredGoogleToken
 from app.ingestion.forced_call import IngestionLLM
 from app.integrations.google_calendar import CalendarClient, CalendarError, GoogleAccessLost
+from app.integrations.voyage import VoyageClient
 from app.user_calendar import UserCalendar, zone_named
 
 logger = logging.getLogger(__name__)
@@ -214,6 +215,7 @@ async def agent_reply(
             ingestion=IngestionLLM(
                 client=llm, model=model, sessions=sessions, message_id=inbound_message_id
             ),
+            voyage=VoyageClient.from_settings(http, settings),
         )
         pending = await open_action(session, user_id, user_now)
         system = build_system_prompt(

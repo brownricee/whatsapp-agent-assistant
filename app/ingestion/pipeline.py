@@ -2,7 +2,8 @@
 
 A deterministic pipeline, not an agent run. It runs inside the message job (under the per-user
 lock) and writes its own reply: download, size and page caps, duplicate check, read and clean the
-text and split it into chunks for search (``chunk_syllabus``), one course-detection call, then the
+text and split it into chunks for search (``chunk_syllabus``), one course-detection call, the
+chunks' embeddings (``embed_chunks``; on failure they are stored for keyword search only), then the
 Deadlines extraction and one transaction that stores the Course, the Syllabus with its chunks and
 its Deadlines (see ``finish_ingestion``). The reply ends with one
 yes-or-no question: an ``add_deadlines_to_calendar`` Pending Action for the confident Deadlines.
@@ -34,8 +35,10 @@ from app.ingestion.deadlines import (
     user_timezone,
 )
 from app.ingestion.detect import DetectedCourse, DetectionFailed, detect_course
+from app.ingestion.embed import embed_chunks
 from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import MAX_PAGES, Unreadable, UnreadablePdf, read_syllabus
+from app.integrations.voyage import VoyageClient
 from app.integrations.whatsapp_client import MediaDownloadError, WhatsAppClient
 
 logger = logging.getLogger(__name__)
@@ -58,12 +61,16 @@ UNREADABLE_REPLIES = {
 }
 TOO_LARGE_REPLY = f"That PDF is too large (the limit is {MAX_PDF_BYTES // (1024 * 1024)} MB)."
 
+# A chunk to store, with its embedding (None when it could not be embedded).
+type StoredChunk = tuple[ChunkText, list[float] | None]
+
 
 async def ingest_syllabus(
     *,
     sessions: async_sessionmaker[AsyncSession],
     whatsapp: WhatsAppClient,
     llm: anthropic.AsyncAnthropic,
+    voyage: VoyageClient | None,
     model: str,
     user_id: uuid.UUID,
     inbound_message_id: uuid.UUID,
@@ -103,6 +110,10 @@ async def ingest_syllabus(
         return TRY_AGAIN_REPLY
     if detected.code is None:
         return NOT_A_SYLLABUS_REPLY
+    # Embedded here, with no transaction open: this covers a Syllabus waiting for its Course too
+    # (its code is the matched Course's).
+    embeddings = await embed_chunks(voyage, user_id, detected.code, chunks)
+    stored_chunks = list(zip(chunks, embeddings, strict=True))
 
     document = Document(
         user_id=user_id,
@@ -113,7 +124,7 @@ async def ingest_syllabus(
         detected_course=detected.model_dump(),
     )
     try:
-        return await _store(ingestion, user_id, detected, document, chunks, now)
+        return await _store(ingestion, user_id, detected, document, stored_chunks, now)
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
 
@@ -236,7 +247,7 @@ async def _store(
     user_id: uuid.UUID,
     detected: DetectedCourse,
     document: Document,
-    chunks: list[ChunkText],
+    chunks: list[StoredChunk],
     now: datetime,
 ) -> str:
     """Store the Syllabus with its chunks, and its Course when it is a new one; the reply to
@@ -272,7 +283,7 @@ async def _store(
 
 
 async def _add_with_chunks(
-    session: AsyncSession, document: Document, chunks: list[ChunkText]
+    session: AsyncSession, document: Document, chunks: list[StoredChunk]
 ) -> None:
     """Add the Syllabus and its chunks (with no Course yet; ``finish_ingestion`` gives them the
     Syllabus's), flushed."""
@@ -285,8 +296,9 @@ async def _add_with_chunks(
             section=c.section,
             page_start=c.page_start,
             content=c.content,
+            embedding=embedding,
         )
-        for c in chunks
+        for c, embedding in chunks
     )
     await session.flush()
 

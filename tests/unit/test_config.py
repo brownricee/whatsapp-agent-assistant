@@ -102,3 +102,31 @@ def test_encryption_key_that_is_not_a_fernet_key_fails_naming_it(
 
     assert "token_encryption_key" in str(excinfo.value).lower()
     assert "not-a-fernet-key" not in str(excinfo.value)
+
+
+def test_the_voyage_embedding_settings_default_to_voyage_3_5_lite_at_1024(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VOYAGE_API_KEY", "test-voyage-key")
+
+    settings = get_settings()
+
+    assert settings.voyage_api_key.get_secret_value() == "test-voyage-key"
+    assert "test-voyage-key" not in repr(settings)
+    assert (settings.embedding_model, settings.embedding_dim) == ("voyage-3.5-lite", 1024)
+
+
+def test_the_voyage_key_is_optional() -> None:
+    # Without it Syllabi are still stored and searched by keyword (see app.ingestion.embed).
+    assert get_settings().voyage_api_key.get_secret_value() == ""
+
+
+def test_an_embedding_dim_other_than_the_vector_column_fails_naming_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EMBEDDING_DIM", "512")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings()
+
+    assert "embedding_dim" in str(excinfo.value)

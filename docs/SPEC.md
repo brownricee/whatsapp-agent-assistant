@@ -188,7 +188,7 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `remove_deadline` | `deadline_id` | Deletes a Deadline; same calendar note as `update_deadline` |
 | `set_term_start` | `course_code`, `term_start_date`, `term_end_date`? | Answers ingestion's term-start question; resolves the Course's pending relative-date Deadlines |
 | `assign_syllabus_course` | `document_id`, `choice` (existing/new) | Answers ingestion's Course-match question and finishes that Syllabus's ingestion |
-| `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks` (keyword only until embeddings land); returns top 5 with course code, section, page and a ready citation, or a note to say "the syllabus doesn't say". An unknown course code is an error result |
+| `search_syllabus` | `query`, `course_code`? | Hybrid search over `chunks` (vector plus full-text, fused by RRF; keyword only when the question cannot be embedded); returns top 5 with course code, section, page and a ready citation, or a note to say "the syllabus doesn't say". An unknown course code is an error result |
 | `get_grading_scheme` | `course_code` | Components, weights, Grading Rules (plain English), Grading Scale |
 | `set_grading_scheme` | `course_code`, `components[]`, `rules[]`? | Corrects or replaces the Course's grading scheme |
 | `set_grading_scale` | `course_code`, `letters[]` (letter, min_percent) | Stores or corrects the Grading Scale |
@@ -213,7 +213,7 @@ Ingestion is a deterministic pipeline inside the `process_message` job (under th
 3. Clean text: fix hyphenated line breaks, remove repeated headers and footers, normalize whitespace.
 4. Identify the course: LLM call returns `code`, `name`, `term`, `instructor`. No course code → "This doesn't look like a syllabus", nothing stored. If a Course with the same code and term exists, store the document with `course_id` null and ask "Is this for CS 429 (Fall 2026), or a new course?"; ingestion finishes when `assign_syllabus_course` answers. Otherwise create the Course without asking.
 5. Determine term dates: extract if stated; otherwise use the UT term table (config: start and end of each term); otherwise ask the user (`set_term_start`), keeping relative-date Deadlines unresolved until answered.
-6. Run structured extraction (below), then chunk and embed (below).
+6. Chunk and embed (below; the embedding call runs after course detection, before any transaction opens), then run structured extraction (below).
 7. Reply with a server-written summary ("Found 14 deadlines for CS 429"), the grading scheme in plain English (components, weights, Grading Rules, any uncomputed rule quoted), the "Please check these" list, any open question, and a `add_deadlines_to_calendar` Pending Action for the confident Deadlines.
 
 Unreadable input gets a short reason and stores nothing: no text layer (scanned; no OCR in v1), encrypted, over the size or page cap.
@@ -240,14 +240,15 @@ When a Syllabus joins an existing Course, its Deadlines are deduplicated against
 
 - Split by detected section headings (Late Work, Grading, Academic Integrity). Sections longer than about 400 tokens are split further with 50-token overlap. A heading line right after another (a bold paragraph, a two-line title) is section text, unless it looks like a title itself (all capitals, or ending in a colon); one starting in lowercase never starts a section. Text before the first heading is named by its page.
 - Each chunk stores `course_id`, `section` (heading text), `page_start` and `content`. With no detected headings, chunk by page and use "p. N" as the section. Token counts are approximated by words (no tokenizer dependency).
-- Embed `"<course code> — <section>: <content>"` so the course and section name influence retrieval.
+- Embed `"<course code> — <section>: <content>"` so the course and section name influence retrieval: Voyage `voyage-3.5-lite`, `input_type` `document`, 1024 dimensions, batches of 128, into `chunks.embedding` (`vector(1024)`, HNSW index with `vector_cosine_ops`). `EMBEDDING_DIM` must equal the column size (startup fails otherwise).
+- Embedding never fails ingestion: if Voyage fails (or `VOYAGE_API_KEY` is blank) the chunks are stored with a null embedding, the run is logged (error, chunk count, latency), and those chunks are found by keyword search only. No backfill in v1.
 - Store the `tsvector` of the section and content for keyword search.
 
 ### Retrieval (`search_syllabus`)
 
 1. Filter chunks by `user_id` and, if given, `course_id`.
-2. Run vector search (top 20 by cosine distance) and full-text search (top 20 by `ts_rank`) in parallel. Full-text search matches any of the query's words (its `plainto_tsquery` lexemes joined with OR), so "late policy" finds a section that never says "policy".
-3. Merge with reciprocal rank fusion (`score = sum(1 / (60 + rank))`); return the top 5.
+2. Run vector search (top 20 by cosine distance to the question embedded with `input_type` `query`, over chunks that have an embedding) and full-text search (top 20 by `ts_rank`); the question is embedded while the full-text search runs, then the vector query runs on the same session. If the question cannot be embedded, the search is full-text only. Full-text search matches any of the query's words (its `plainto_tsquery` lexemes joined with OR), so "late policy" finds a section that never says "policy".
+3. Merge with reciprocal rank fusion (`score = sum(1 / (60 + rank))`, rank from 1; ties keep the order first seen, reading the vector then the full-text ranking rank by rank); return the top 5. The vector side always returns candidates, so "the syllabus doesn't say" is mostly the model's judgement of the passages (the prompt rule), not an empty result.
 4. Each result includes the course code, section name and page so the agent can cite them ("CS 429 syllabus, Late Work (p. 3)").
 5. Optional later improvement: add a reranker and measure whether it helps (see evals).
 
@@ -330,7 +331,7 @@ course-assistant/
 | `WHATSAPP_VERIFY_TOKEN` | Webhook setup handshake |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Calendar OAuth |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Agent and extraction |
-| `VOYAGE_API_KEY`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Chunk embeddings (`voyage-3.5-lite`, 1024) |
+| `VOYAGE_API_KEY`, `EMBEDDING_MODEL`, `EMBEDDING_DIM` | Chunk embeddings (`voyage-3.5-lite`, 1024). The key is optional: blank means keyword-only syllabus search |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for stored Google tokens |
 | `LINK_SIGNING_SECRET` | Signs one-time account-link URLs |
 | `PUBLIC_BASE_URL` | Used to build OAuth and link URLs |

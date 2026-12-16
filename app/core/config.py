@@ -5,6 +5,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.token_cipher import TokenCipher
 
+# The size of the ``chunks.embedding`` vector column (migration 0011).
+EMBEDDING_COLUMN_DIM = 1024
+
 
 class Settings(BaseSettings):
     """All configuration, read from environment variables.
@@ -44,11 +47,13 @@ class Settings(BaseSettings):
     token_encryption_key: SecretStr
     link_signing_secret: SecretStr
 
-    # LLM (the worker, Milestone 2) and embeddings (Milestone 3)
+    # LLM (the worker, Milestone 2) and Syllabus chunk embeddings (Voyage AI). Without a Voyage
+    # key, chunks are stored with no embedding and search_syllabus searches by keyword only.
     anthropic_api_key: SecretStr = SecretStr("")
     llm_model: str = "claude-sonnet-5-5"
-    embedding_model: str = ""
-    embedding_dim: int = 1024
+    voyage_api_key: SecretStr = SecretStr("")
+    embedding_model: str = "voyage-3.5-lite"
+    embedding_dim: int = EMBEDDING_COLUMN_DIM
 
     @field_validator(
         "database_url",
@@ -71,6 +76,15 @@ class Settings(BaseSettings):
         raw = value.get_secret_value() if isinstance(value, SecretStr) else value
         if not raw.strip():
             raise ValueError("must not be blank")
+        return value
+
+    @field_validator("embedding_dim")
+    @classmethod
+    def _must_fit_the_vector_column(cls, value: int) -> int:
+        """Fail at startup, not at the first Syllabus, when vectors would not fit
+        ``chunks.embedding`` (a new size needs a migration)."""
+        if value != EMBEDDING_COLUMN_DIM:
+            raise ValueError(f"must be {EMBEDDING_COLUMN_DIM}, the size of chunks.embedding")
         return value
 
     @field_validator("token_encryption_key")
