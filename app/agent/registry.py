@@ -5,6 +5,7 @@ from app.agent import (
     calendar_tools,
     create_tools,
     deadline_tools,
+    grading_tools,
     pending_actions,
     search_tools,
     syllabus_tools,
@@ -31,5 +32,8 @@ def default_registry() -> ToolRegistry:
             syllabus_tools.ASSIGN_SYLLABUS_COURSE,
             syllabus_tools.SET_TERM_START,
             search_tools.SEARCH_SYLLABUS,
+            grading_tools.GET_GRADING_SCHEME,
+            grading_tools.SET_GRADING_SCHEME,
+            grading_tools.SET_GRADING_SCALE,
         ]
     )

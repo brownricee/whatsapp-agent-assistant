@@ -392,3 +392,67 @@ class Deadline(_Common, Base):
     def awaiting_term_start(cls) -> ColumnElement[bool]:
         """The Deadlines given by week still undated, waiting for their Course's term start."""
         return and_(cls.due_at.is_(None), cls.week_number.is_not(None))
+
+
+class GradingComponent(_Common, Base):
+    """A weighted part of a Course's grade (a Grading Component). A Course's components, with
+    its Grading Rules, are its one grading scheme, listed in ``position`` order. ``weight`` is a
+    fraction (0.3 is 30%); the weights should sum to 1 and are flagged when they do not."""
+
+    __tablename__ = "grading_components"
+    __table_args__ = (
+        UniqueConstraint("course_id", "name", name="uq_grading_components_course_id_name"),
+        Index("ix_grading_components_user_id_course_id", "user_id", "course_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    weight: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class GradingRuleRow(_Common, Base):
+    """A Grading Rule of a Course, in ``position`` order: ``kind`` is a primitive with its
+    ``params`` (validated as ``app.grading.scheme.GradingRule``), or ``uncomputed`` with the
+    verbatim sentence in ``source_text``."""
+
+    __tablename__ = "grading_rules"
+    __table_args__ = (Index("ix_grading_rules_user_id_course_id", "user_id", "course_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    params: Mapped[dict[str, object]] = mapped_column(
+        JSONB, server_default=text("'{}'::jsonb"), nullable=False
+    )
+    source_text: Mapped[str | None] = mapped_column(Text)
+
+
+class GradingScaleLetter(_Common, Base):
+    """One letter of a Course's Grading Scale, as the Syllabus writes it ("A-"), and the minimum
+    percent for it."""
+
+    __tablename__ = "grading_scale"
+    __table_args__ = (
+        UniqueConstraint("course_id", "letter", name="uq_grading_scale_course_id_letter"),
+        Index("ix_grading_scale_user_id_course_id", "user_id", "course_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False
+    )
+    letter: Mapped[str] = mapped_column(String, nullable=False)
+    min_percent: Mapped[float] = mapped_column(Float, nullable=False)
