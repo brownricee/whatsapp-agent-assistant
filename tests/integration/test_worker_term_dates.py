@@ -19,6 +19,7 @@ from sqlalchemy import Engine, text
 
 from app.worker import process_message
 from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool, say, tool_result
+from tests.integration.test_worker_deadline_dedup import second_syllabus_same_course
 from tests.integration.test_worker_syllabus_deadlines import deadline
 from tests.integration.test_worker_syllabus_intake import detect, send_pdf
 from tests.pdfs import syllabus_bytes
@@ -242,3 +243,222 @@ async def test_a_deadline_dated_by_set_term_start_is_known_to_a_later_syllabus_o
     homework, new_lab = stored(db)
     assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
     assert new_lab.title == "Lab 1"
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_later_syllabus_stating_the_term_start_dates_the_deadlines_waiting_for_it(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    # Fall 2030 is not in the UT table: the first syllabus leaves Homework 3 undated. The
+    # second states the first day of classes, Mon Aug 26, 2030, and lists Homework 3 again.
+    result = await second_syllabus_same_course(
+        client,
+        db,
+        worker_ctx,
+        media,
+        model,
+        first=[HW3],
+        second=[HW3, deadline("Lab 1", "assignment", "2030-09-03")],
+        term="Fall 2030",
+        stated={"term_start_date": "2030-08-26"},
+    )
+
+    assert result["outcome"] == (
+        "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429: 1 new, 1 already known."
+    )
+    homework, lab = stored(db)
+    assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
+    assert lab.title == "Lab 1"
+    assert term_of_course(db) == (date(2030, 8, 26), None)
+
+
+def needs_check(db: Engine) -> dict[str, bool]:
+    return {row.title: row.needs_check for row in stored(db)}
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_term_start_given_later_checks_every_deadline_and_a_corrected_one_clears_the_check(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    # Fall 2030 is not in the UT table: nothing can be outside the term yet.
+    lab = deadline("Lab 0", "assignment", "2030-08-20")
+    unsure = deadline("Quiz 1", "quiz", "2030-09-10", confidence=0.5)
+    model.script([detect(term="Fall 2030"), extract(HW3, lab, unsure)])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    assert needs_check(db) == {"Homework 3": False, "Lab 0": False, "Quiz 1": True}
+
+    # Classes start Mon Aug 26: Lab 0, on Aug 20, is before the term.
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2030-08-26"}),
+            say("Dated."),
+        ]
+    )
+    reply = await receive_text(client, db, "wamid.IN1", "classes start Aug 26")
+    await process_message(worker_ctx, str(reply))
+    assert needs_check(db) == {"Homework 3": False, "Lab 0": True, "Quiz 1": True}
+
+    # The owner corrects it to Mon Aug 19: Lab 0 is inside the term; Quiz 1 is still unsure.
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2030-08-19"}),
+            say("Fixed."),
+        ]
+    )
+    correction = await receive_text(client, db, "wamid.IN2", "sorry, Aug 19")
+    await process_message(worker_ctx, str(correction))
+    assert needs_check(db) == {"Homework 3": False, "Lab 0": False, "Quiz 1": True}
+
+
+async def test_term_dates_a_later_syllabus_states_replace_the_ut_tables_and_recheck_deadlines(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+    calendar: Any,
+) -> None:
+    # The table's Fall 2026 ends Mon Dec 14, so a Dec 18 project needs checking at first; the
+    # second syllabus says finals run to Fri Dec 18.
+    project = deadline("Project", "project", "2026-12-18", time="17:00")
+    await second_syllabus_same_course(
+        client,
+        db,
+        worker_ctx,
+        media,
+        model,
+        first=[project],
+        second=[],
+        stated={"term_start_date": "2026-08-24", "term_end_date": "2026-12-18"},
+    )
+
+    assert term_of_course(db) == (date(2026, 8, 24), date(2026, 12, 18))
+    assert needs_check(db) == {"Project": False}
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_the_owners_term_start_outranks_the_one_a_later_syllabus_states(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    model.script([detect(term="Fall 2030"), extract(HW3)])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2030-08-26"}),
+            say("Dated."),
+            detect(term="Fall 2030"),
+        ]
+    )
+    reply = await receive_text(client, db, "wamid.IN1", "it started Aug 26")
+    await process_message(worker_ctx, str(reply))
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+    with db.connect() as conn:
+        document_id = str(
+            conn.execute(text("SELECT id FROM documents WHERE course_id IS NULL")).scalar_one()
+        )
+        course_id = str(conn.execute(text("SELECT id FROM courses")).scalar_one())
+    model.script(
+        [
+            call_tool(
+                "assign_syllabus_course", {"document_id": document_id, "course_id": course_id}
+            ),
+            extract(term_start_date="2030-09-02", term_end_date="2030-12-20"),
+            say("Done."),
+        ]
+    )
+    same = await receive_text(client, db, "wamid.IN2", "same course")
+    await process_message(worker_ctx, str(same))
+
+    # The owner gave no end, so the syllabus's is taken; their start is kept.
+    assert term_of_course(db) == (date(2030, 8, 26), date(2030, 12, 20))
+    [homework] = stored(db)
+    assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_term_start_after_the_courses_term_end_is_refused_and_changes_nothing(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    # UT Fall 2026 ends Mon Dec 14; a start in January with no new end makes no term.
+    model.script([detect(), extract(HW3)])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2027-01-11"}),
+            say("That can't be right."),
+        ]
+    )
+    reply = await receive_text(client, db, "wamid.IN1", "classes start Jan 11")
+    await process_message(worker_ctx, str(reply))
+
+    assert "after the term ends" in tool_result(model.requests[-1])["error"]
+    assert term_of_course(db) == (date(2026, 8, 24), date(2026, 12, 14))
+    assert needs_check(db) == {"Homework 3": False}
+
+
+def terms_of_courses(db: Engine) -> dict[str, date | None]:
+    with db.connect() as conn:
+        rows = conn.execute(text("SELECT term, term_start_date FROM courses")).all()
+    return {row.term: row.term_start_date for row in rows}
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_set_term_start_asks_which_course_when_several_with_the_code_wait_unless_given_a_term(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    # Neither term is in the UT table, so both CS 429 Courses wait for their term start.
+    model.script([detect(term="Fall 2030"), extract(HW3), detect(term="Spring 2031"), extract(HW3)])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2031-01-13"}),
+            say("Which one?"),
+            call_tool(
+                "set_term_start",
+                {"course_code": "CS 429", "term": "spring 2031", "term_start_date": "2031-01-13"},
+            ),
+            say("Dated."),
+        ]
+    )
+    reply = await receive_text(client, db, "wamid.IN1", "it starts Jan 13")
+    await process_message(worker_ctx, str(reply))
+    error = tool_result(model.requests[-1])["error"]
+    assert "CS 429 (Fall 2030)" in error
+    assert "CS 429 (Spring 2031)" in error
+    assert terms_of_courses(db) == {"Fall 2030": None, "Spring 2031": None}
+
+    which = await receive_text(client, db, "wamid.IN2", "the spring one")
+    await process_message(worker_ctx, str(which))
+    assert tool_result(model.requests[-1])["course"] == "CS 429 (Spring 2031)"
+    assert terms_of_courses(db) == {"Fall 2030": None, "Spring 2031": date(2031, 1, 13)}

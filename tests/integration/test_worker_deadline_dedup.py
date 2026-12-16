@@ -18,7 +18,7 @@ from tests.integration.test_worker_course_match import answer, waiting_document
 from tests.integration.test_worker_syllabus_deadlines import deadline, extract
 from tests.integration.test_worker_syllabus_intake import detect, send_pdf
 from tests.pdfs import syllabus_bytes
-from tests.support import SEND_URL, send_ok
+from tests.support import SEND_URL, send_ok, sent_bodies
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner", "calendar")]
 
@@ -40,10 +40,14 @@ async def second_syllabus_same_course(
     model: ScriptedAnthropic,
     first: list[dict[str, Any]],
     second: list[dict[str, Any]],
+    *,
+    term: str = "Fall 2026",
+    stated: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The owner sends a CS 429 syllabus with ``first``, then another CS 429 file with
-    ``second`` and answers "same course"; what ``assign_syllabus_course`` returned."""
-    model.script([detect(), extract(*first), detect()])
+    """The owner sends a CS 429 syllabus for ``term`` with ``first``, then another CS 429 file
+    with ``second`` (and the term dates it ``stated``, if any) and answers "same course"; what
+    ``assign_syllabus_course`` returned."""
+    model.script([detect(term=term), extract(*first), detect(term=term)])
     await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
     await send_pdf(
         client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
@@ -54,7 +58,7 @@ async def second_syllabus_same_course(
             call_tool(
                 "assign_syllabus_course", {"document_id": document_id, "course_id": course_id}
             ),
-            extract(*second),
+            call_tool("report_syllabus", {"deadlines": second, **(stated or {})}),
             say("Done."),
         ]
     )
@@ -198,3 +202,64 @@ async def test_the_new_deadlines_needing_a_check_are_listed_and_the_known_ones_a
         "Please check these:\n"
         "- Quiz 2: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)"
     )
+
+
+async def test_a_deadline_listed_twice_in_one_syllabus_is_stored_once(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    # Fall 2030 is not in the UT table, so the homework given by week stays undated.
+    homework_3 = {
+        **deadline("Homework 3", "assignment", None, date_text="Week 6, Thursday"),
+        "week_number": 6,
+        "weekday": "Thursday",
+    }
+    model.script(
+        [
+            detect(term="Fall 2030"),
+            extract(
+                deadline("Homework 1", "assignment", "2030-09-11"),
+                homework_3,
+                deadline("HW 1", "assignment", "2030-09-11"),  # the schedule table repeats it
+                {**homework_3, "title": "HW 3"},
+            ),
+        ]
+    )
+
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+
+    assert sent_bodies(send) == [
+        "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429.\n"
+        "When does the term start for CS 429? I need the first day of classes to date "
+        "1 deadline given by week."
+    ]
+    assert [r.title for r in stored(db)] == ["Homework 1", "Homework 3"]
+
+
+async def test_a_title_whose_words_are_all_in_the_other_on_the_same_date_is_already_known(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    result = await second_syllabus_same_course(
+        client,
+        db,
+        worker_ctx,
+        media,
+        model,
+        first=[deadline("Midterm", "exam", "2026-10-08", time="19:00")],
+        second=[
+            deadline("Midterm Exam", "exam", "2026-10-08", time="19:00"),
+            deadline("Midterm 2 Exam", "exam", "2026-10-08", time="19:00"),  # numbers differ
+        ],
+    )
+
+    assert result["outcome"].endswith("Found 2 deadlines for CS 429: 1 new, 1 already known.")
+    assert [(r.syllabus, r.title) for r in stored(db)] == [(1, "Midterm"), (2, "Midterm 2 Exam")]

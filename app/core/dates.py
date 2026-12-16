@@ -117,6 +117,15 @@ def resolve_moment(text: str, *, now: datetime, tz: ZoneInfo) -> Moment:
 
 
 @dataclass(frozen=True)
+class RelativeDay:
+    """A day given as a week of the term and a weekday ("Week 6, Thursday"): ``weekday`` 0 is
+    Monday. It becomes a date once the term start is known (``Term.day``)."""
+
+    week: int
+    weekday: int
+
+
+@dataclass(frozen=True)
 class Term:
     """A Course's term: ``start`` is its first day of classes, ``end`` (when known) its last day,
     finals included. Both days are inside the term.

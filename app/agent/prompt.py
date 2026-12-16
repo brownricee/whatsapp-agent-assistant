@@ -70,7 +70,8 @@ RULES = (
     "new_course true, then tell them the outcome. If several syllabi or courses fit, ask which.\n"
     '- When a course below is waiting for its term start ("When does the term start for '
     '<course>?") and the user gives it, call set_term_start with the course code and the date '
-    "(YYYY-MM-DD, the year from the course's term), then list the Deadlines it dated.\n"
+    "(YYYY-MM-DD, the year from the course's term), and the term too if several courses "
+    "share that code, then list the Deadlines it dated.\n"
     "- If nothing is scheduled, say plainly that nothing is on the calendar for that day.\n"
     '- Mention all-day events and label them "all day". List events in time order.\n'
     "- If the request is ambiguous, ask a short question instead of guessing.\n"

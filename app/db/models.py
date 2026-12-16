@@ -21,12 +21,15 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    and_,
     false,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.core.dates import RelativeDay, Term
 
 
 class Base(DeclarativeBase):
@@ -213,13 +216,23 @@ class PendingAction(_Common, Base):
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB)
 
 
+class TermSource(StrEnum):
+    """Where a Course's term dates came from, stored as these plain strings. A later source
+    replaces the dates only when it ranks higher or equal: owner > syllabus > table."""
+
+    TABLE = "table"
+    SYLLABUS = "syllabus"
+    OWNER = "owner"
+
+
 class Course(_Common, Base):
     """One class taken in one term (a Course). Everything stored for it is purged after the term
     (ADR 0001).
 
     ``term_start_date`` (first day of classes) and ``term_end_date`` (last day of finals) come
     from the Syllabus if it states them, else the UT term table, else the owner
-    (``set_term_start``); null while unknown.
+    (``set_term_start``); null while unknown. ``term_source`` (a ``TermSource``) says where they
+    came from: the owner's answer outranks a Syllabus, and a Syllabus outranks the table.
     """
 
     __tablename__ = "courses"
@@ -234,6 +247,14 @@ class Course(_Common, Base):
     instructor: Mapped[str | None] = mapped_column(String)
     term_start_date: Mapped[date | None] = mapped_column(Date)
     term_end_date: Mapped[date | None] = mapped_column(Date)
+    term_source: Mapped[str | None] = mapped_column(String)  # a TermSource value
+
+    @property
+    def term_dates(self) -> Term | None:
+        """The Course's term dates, once its start is known."""
+        if self.term_start_date is None:
+            return None
+        return Term(self.term_start_date, self.term_end_date)
 
     @classmethod
     def code_is(cls, code: str) -> ColumnElement[bool]:
@@ -309,3 +330,15 @@ class Deadline(_Common, Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     needs_check: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     calendar_event_id: Mapped[str | None] = mapped_column(String)
+
+    @property
+    def relative_day(self) -> RelativeDay | None:
+        """The week and weekday a Deadline given by week is due on; None for one given a date."""
+        if self.week_number is None or self.weekday is None:
+            return None
+        return RelativeDay(self.week_number, self.weekday)
+
+    @classmethod
+    def awaiting_term_start(cls) -> ColumnElement[bool]:
+        """The Deadlines given by week still undated, waiting for their Course's term start."""
+        return and_(cls.due_at.is_(None), cls.week_number.is_not(None))

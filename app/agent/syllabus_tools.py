@@ -21,8 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.event_text import day_label
 from app.agent.tools import Tool, ToolContext, ToolError
-from app.db.models import Course, Deadline, Document
-from app.ingestion.deadlines import resolve_by_week, when
+from app.db.models import Course, Deadline, Document, TermSource
+from app.ingestion.deadlines import due_label, redate_deadlines
 from app.ingestion.detect import DetectedCourse
 from app.ingestion.pipeline import (
     course_label,
@@ -166,8 +166,7 @@ async def awaiting_term_start(session: AsyncSession, user_id: uuid.UUID) -> list
             .where(
                 Course.user_id == user_id,
                 Deadline.user_id == user_id,
-                Deadline.due_at.is_(None),
-                Deadline.week_number.is_not(None),
+                Deadline.awaiting_term_start(),
             )
             .group_by(Course.id)
             .order_by(Course.created_at)
@@ -178,6 +177,11 @@ async def awaiting_term_start(session: AsyncSession, user_id: uuid.UUID) -> list
 
 class SetTermStartInput(BaseModel):
     course_code: str = Field(description="The course code, e.g. 'CS 429'.")
+    term: str | None = Field(
+        default=None,
+        description="The course's term, e.g. 'Fall 2026', to say which course when the user "
+        "has several with that code.",
+    )
     term_start_date: date = Field(
         description="The term's first day of classes as the user gave it, YYYY-MM-DD."
     )
@@ -193,37 +197,54 @@ class SetTermStartInput(BaseModel):
         return self
 
 
-async def _course_for_term_start(ctx: ToolContext, code: str) -> Course:
-    """The owner's Course with ``code``: the newest still waiting for its term start, else the
-    newest."""
+async def _course_for_term_start(ctx: ToolContext, code: str, term: str | None) -> Course:
+    """The owner's one Course with ``code`` (and ``term``, if given) that is waiting for its term
+    start, else their one Course with them; several is a question for the owner."""
     waiting = (
         select(Deadline.id)
-        .where(
-            Deadline.course_id == Course.id,
-            Deadline.due_at.is_(None),
-            Deadline.week_number.is_not(None),
-        )
+        .where(Deadline.course_id == Course.id, Deadline.awaiting_term_start())
         .exists()
     )
-    course = (
+    rows = (
         await ctx.session.execute(
-            select(Course)
+            select(Course, waiting)
             .where(Course.user_id == ctx.user_id, Course.code_is(code))
-            .order_by(waiting.desc(), Course.created_at.desc())
-            .limit(1)
+            .order_by(Course.created_at)
         )
-    ).scalar_one_or_none()
-    if course is None:
-        raise ToolError(f"There is no course {code}. Nothing was changed.")
-    return course
+    ).all()
+    if term is not None:
+        rows = [row for row in rows if _same_term(row[0].term, term)]
+    if not rows:
+        named = f"{code} ({term})" if term else code
+        raise ToolError(f"There is no course {named}. Nothing was changed.")
+    candidates = [course for course, is_waiting in rows if is_waiting] or [c for c, _ in rows]
+    if len(candidates) > 1:
+        labels = ", ".join(course_label(c) for c in candidates)
+        raise ToolError(
+            f"The user has several {code} courses: {labels}. Ask which one they mean and pass "
+            "its term. Nothing was changed."
+        )
+    return candidates[0]
+
+
+def _same_term(stored: str | None, given: str) -> bool:
+    return stored is not None and stored.lower().split() == given.lower().split()
 
 
 async def set_term_start(ctx: ToolContext, args: SetTermStartInput) -> dict[str, Any]:
-    course = await _course_for_term_start(ctx, args.course_code)
+    course = await _course_for_term_start(ctx, args.course_code, args.term)
+    end = args.term_end_date or course.term_end_date
+    if end is not None and args.term_start_date > end:
+        raise ToolError(
+            f"That start is after the term ends ({day_label(end)}) for {course_label(course)}. "
+            "Check the date with the user, or pass the term's new last day too. "
+            "Nothing was changed."
+        )
     course.term_start_date = args.term_start_date
+    course.term_source = TermSource.OWNER
     if args.term_end_date is not None:
         course.term_end_date = args.term_end_date
-    deadlines = await resolve_by_week(ctx.session, ctx.user_id, course)
+    deadlines = await redate_deadlines(ctx.session, ctx.user_id, course)
     return {
         "course": course_label(course),
         "term_start": day_label(args.term_start_date),
@@ -232,7 +253,7 @@ async def set_term_start(ctx: ToolContext, args: SetTermStartInput) -> dict[str,
         "deadlines": [
             {
                 "title": d.title,
-                "due": when(d, ctx.tz),
+                "due": due_label(d, ctx.tz),
                 "time_assumed": d.time_assumed,
                 "needs_check": d.needs_check,
             }
@@ -247,7 +268,8 @@ SET_TERM_START = Tool(
         'Answer "When does the term start for <course>?": store the Course\'s first day of '
         "classes (and last day, if the user gave it) and date its Deadlines given by week "
         '("Week 6, Thursday"). Give the dates as YYYY-MM-DD, taking the year from the Course\'s '
-        "term. Tell the user the dated Deadlines, marking those that need checking."
+        "term, and the term too when the user has several courses with that code. Tell the "
+        "user the dated Deadlines, marking those that need checking."
     ),
     input_model=SetTermStartInput,
     handler=set_term_start,
