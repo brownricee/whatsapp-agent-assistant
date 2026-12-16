@@ -131,7 +131,11 @@ async def assign_syllabus_course(
         return waiting, course
 
     ingested = await finish_ingestion(
-        llm=ctx.ingestion, user_id=ctx.user_id, raw_text=document.raw_text, attach=attach
+        llm=ctx.ingestion,
+        user_id=ctx.user_id,
+        raw_text=document.raw_text,
+        attach=attach,
+        now=ctx.now,
     )
     return {
         "assigned": True,
@@ -252,6 +256,7 @@ async def set_term_start(ctx: ToolContext, args: SetTermStartInput) -> dict[str,
         "count": len(deadlines),
         "deadlines": [
             {
+                "id": str(d.id),
                 "title": d.title,
                 "due": due_label(d, ctx.tz),
                 "time_assumed": d.time_assumed,

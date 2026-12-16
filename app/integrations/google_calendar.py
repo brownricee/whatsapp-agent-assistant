@@ -90,6 +90,12 @@ def _parse_time(value: dict[str, str]) -> datetime | date:
     return date.fromisoformat(value["date"])
 
 
+def _time_field(moment: datetime | date) -> dict[str, str]:
+    if isinstance(moment, datetime):
+        return {"dateTime": moment.isoformat()}
+    return {"date": moment.isoformat()}
+
+
 def _event_url(event_id: str) -> str:
     return f"{CALENDAR_API_BASE}/calendars/primary/events/{quote(event_id, safe='')}"
 
@@ -181,19 +187,23 @@ class CalendarClient:
         self,
         *,
         title: str,
-        start: datetime,
-        end: datetime,
+        start: datetime | date,
+        end: datetime | date,
         description: str | None = None,
         location: str | None = None,
+        transparent: bool = False,
     ) -> CalendarEvent:
-        """Create one event on the primary calendar (aware datetimes), marked as bot-created.
-        The new event as Google stored it."""
+        """Create one event on the primary calendar, marked as bot-created: timed (aware
+        datetimes) or all-day (dates, ``end`` exclusive as in Google); ``transparent`` shows it
+        as Free. The new event as Google stored it."""
         payload: dict[str, Any] = {
             "summary": title,
-            "start": {"dateTime": start.isoformat()},
-            "end": {"dateTime": end.isoformat()},
+            "start": _time_field(start),
+            "end": _time_field(end),
             "extendedProperties": {"private": {BOT_CREATED_PROPERTY: "true"}},
         }
+        if transparent:
+            payload["transparency"] = "transparent"
         if description:
             payload["description"] = description
         if location:

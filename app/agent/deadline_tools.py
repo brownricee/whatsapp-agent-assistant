@@ -89,6 +89,7 @@ def _describe(ctx: ToolContext, deadline: Deadline, code: str) -> dict[str, Any]
         "due_at": local.isoformat(),
         "time_assumed": deadline.time_assumed,
         "needs_check": deadline.needs_check,
+        "on_calendar": deadline.calendar_event_id is not None,
     }
 
 
@@ -98,8 +99,9 @@ GET_DEADLINES = Tool(
         "List the user's stored Deadlines (exams, assignments, quizzes, projects from their "
         'syllabi) due in a span, in due order: "what\'s due this week?", "CS 429 exams this '
         'month". Optional course, range and type filters. time_assumed means the syllabus gave '
-        "no time, so 11:59 PM was assumed; needs_check means the date is uncertain. An empty "
-        "list means nothing is due."
+        "no time, so 11:59 PM was assumed; needs_check means the date is uncertain; on_calendar "
+        "means it was already put on the calendar. Ids are what add_deadlines_to_calendar "
+        "takes. An empty list means nothing is due."
     ),
     input_model=GetDeadlinesInput,
     handler=get_deadlines,

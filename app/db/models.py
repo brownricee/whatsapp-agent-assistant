@@ -298,6 +298,7 @@ class Deadline(_Common, Base):
 
     ``due_at`` is null only while a relative date waits for the term start (``week_number`` and
     ``weekday``, 0 = Monday, kept until then, with any stated time in ``due_time``).
+    ``due_end_time``: the stated end of an exam's span (its calendar event runs to it).
     ``time_assumed``: no time was stated, so it is
     11:59 PM in the User Timezone. ``needs_check`` Deadlines are listed under "Please check
     these" and left out of the calendar bulk-add.
@@ -323,6 +324,7 @@ class Deadline(_Common, Base):
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     time_assumed: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     due_time: Mapped[time | None] = mapped_column(Time)
+    due_end_time: Mapped[time | None] = mapped_column(Time)  # an exam's stated end, same day
     week_number: Mapped[int | None] = mapped_column(Integer)
     weekday: Mapped[int | None] = mapped_column(Integer)
     date_text: Mapped[str] = mapped_column(Text, nullable=False)

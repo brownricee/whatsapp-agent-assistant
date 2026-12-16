@@ -125,14 +125,22 @@ class UserCalendar:
         self,
         *,
         title: str,
-        start: datetime,
-        end: datetime,
+        start: datetime | date,
+        end: datetime | date,
         description: str | None = None,
         location: str | None = None,
+        transparent: bool = False,
     ) -> Event:
-        """Add one event (aware datetimes), marked as a Bot-created Event; the event as stored."""
+        """Add one event, marked as a Bot-created Event; the event as stored. Timed (aware
+        datetimes) or all-day (dates, ``end`` the day after the last); ``transparent`` shows it
+        as Free, so it is never a Conflict."""
         created = await self._client.insert_event(
-            title=title, start=start, end=end, description=description, location=location
+            title=title,
+            start=start,
+            end=end,
+            description=description,
+            location=location,
+            transparent=transparent,
         )
         return self._in_user_timezone(created)
 

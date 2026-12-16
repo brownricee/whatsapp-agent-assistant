@@ -3,7 +3,8 @@
 A deterministic pipeline, not an agent run. It runs inside the message job (under the per-user
 lock) and writes its own reply: download, size and page caps, duplicate check, read and clean the
 text, one course-detection call, then the Deadlines extraction and one transaction that stores
-the Course, the Syllabus and its Deadlines (see ``finish_ingestion``).
+the Course, the Syllabus and its Deadlines (see ``finish_ingestion``). The reply ends with one
+yes-or-no question: an ``add_deadlines_to_calendar`` Pending Action for the confident Deadlines.
 Anything unreadable, a repeat or a non-syllabus gets a short reply and stores nothing. Every query
 is scoped by ``user_id``.
 """
@@ -14,18 +15,21 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import Course, Document
+from app.agent.pending_actions import propose_new_deadlines
+from app.db.models import Course, Deadline, Document, GoogleCredential
 from app.ingestion.deadlines import (
     adopt_syllabus_term,
     read_deadlines,
     redate_deadlines,
     store_deadlines,
+    user_timezone,
 )
 from app.ingestion.detect import DetectedCourse, DetectionFailed, detect_course
 from app.ingestion.forced_call import IngestionLLM
@@ -63,8 +67,9 @@ async def ingest_syllabus(
     inbound_message_id: uuid.UUID,
     media_id: str | None,
     filename: str | None,
+    now: datetime,
 ) -> str:
-    """Ingest the PDF the owner sent; the reply to send."""
+    """Ingest the PDF the owner sent at ``now`` (aware); the reply to send."""
     if media_id is None:
         return DOWNLOAD_FAILED_REPLY
     try:
@@ -105,7 +110,7 @@ async def ingest_syllabus(
         detected_course=detected.model_dump(),
     )
     try:
-        return await _store(ingestion, user_id, detected, document)
+        return await _store(ingestion, user_id, detected, document, now)
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
 
@@ -144,7 +149,7 @@ class Ingested:
 
 
 async def finish_ingestion(
-    *, llm: IngestionLLM, user_id: uuid.UUID, raw_text: str, attach: Attach
+    *, llm: IngestionLLM, user_id: uuid.UUID, raw_text: str, attach: Attach, now: datetime
 ) -> Ingested:
     """Finish ingesting a Syllabus as it gets its Course; the reply that reports it and the
     Deadlines it added.
@@ -153,7 +158,10 @@ async def finish_ingestion(
     created with it or the owner picked it with ``assign_syllabus_course``. The Deadlines are
     read first, with no transaction open (the model call is slow); then one transaction runs
     ``attach`` (which stores or attaches the Syllabus and its Course and returns them) and
-    stores the Deadlines, so all of it is stored together or not at all.
+    stores the Deadlines, so all of it is stored together or not at all. Last, if the owner has
+    linked Google, the confident new Deadlines are proposed for the calendar
+    (``propose_new_deadlines``, as proposed by the message ``llm`` answers), and the reply ends
+    with that question.
     """
     extraction = await read_deadlines(llm, user_id, raw_text)
     async with llm.sessions() as session, session.begin():
@@ -165,6 +173,10 @@ async def finish_ingestion(
         )
         label = course_label(course)
         new_deadline_ids = [d.id for d in stored.new]
+    reply = f"Got the {label} syllabus. {stored.summary}"
+    question = await _propose_calendar(llm, user_id, stored.new, now)
+    if question is not None:
+        reply = f"{reply}\n\n{question}"
     logger.info(
         "syllabus stored",
         extra={
@@ -174,7 +186,30 @@ async def finish_ingestion(
             "pages": document.page_count,
         },
     )
-    return Ingested(f"Got the {label} syllabus. {stored.summary}", new_deadline_ids)
+    return Ingested(reply, new_deadline_ids)
+
+
+async def _propose_calendar(
+    llm: IngestionLLM, user_id: uuid.UUID, deadlines: list[Deadline], now: datetime
+) -> str | None:
+    """Propose the confident ones of ``deadlines`` for the calendar; the question, or None (none
+    to propose, or no Google Calendar linked to put them on)."""
+    async with llm.sessions() as session:
+        linked = (
+            await session.execute(
+                select(GoogleCredential.id).where(GoogleCredential.user_id == user_id)
+            )
+        ).first() is not None
+        if not linked:
+            return None
+        return await propose_new_deadlines(
+            session,
+            user_id=user_id,
+            tz=await user_timezone(session, user_id),
+            now=now,
+            message_id=llm.message_id,
+            deadlines=deadlines,
+        )
 
 
 async def _already_have(
@@ -189,7 +224,11 @@ async def _already_have(
 
 
 async def _store(
-    llm: IngestionLLM, user_id: uuid.UUID, detected: DetectedCourse, document: Document
+    llm: IngestionLLM,
+    user_id: uuid.UUID,
+    detected: DetectedCourse,
+    document: Document,
+    now: datetime,
 ) -> str:
     """Store the Syllabus, and its Course when it is a new one; the reply to send.
 
@@ -218,7 +257,7 @@ async def _store(
         return document, course
 
     ingested = await finish_ingestion(
-        llm=llm, user_id=user_id, raw_text=document.raw_text, attach=attach
+        llm=llm, user_id=user_id, raw_text=document.raw_text, attach=attach, now=now
     )
     return ingested.reply
 

@@ -7,7 +7,9 @@ action out, but never in the run that proposed it, and never once it has expired
 whenever it is read (``open_action``, confirm or cancel).
 
 The action types (``delete_event``, ``update_event``, ``bulk_create_events``) are in
-``action_types``: each validates its payload, prepares a snapshot and summary, and executes.
+``action_types``, and ``add_deadlines_to_calendar`` in ``deadline_events``: each validates its
+payload, prepares a snapshot and summary, and executes. Syllabus ingestion proposes its confident
+Deadlines itself (``propose_new_deadlines``), with no agent run, through the same ``store_pending``.
 """
 
 import uuid
@@ -19,13 +21,29 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.action_types import ACTION_TYPES, MAX_BULK_EVENTS, Refused
+from app.agent.action_types import (
+    EVENT_ACTION_TYPES,
+    MAX_BULK_EVENTS,
+    ActionType,
+    Prepared,
+    Refused,
+)
+from app.agent.deadline_events import (
+    ADD_DEADLINES_TO_CALENDAR,
+    MAX_DEADLINES,
+    plan_deadline_events,
+)
 from app.agent.event_text import clock_label
 from app.agent.tools import Tool, ToolContext, ToolError
-from app.db.models import PendingAction, PendingActionStatus
+from app.db.models import Deadline, PendingAction, PendingActionStatus
+from app.ingestion.deadlines import deadlines_count
 
 EXPIRY = timedelta(minutes=15)
 EXPIRY_TEXT = f"{EXPIRY // timedelta(minutes=1)} minutes"
+
+ACTION_TYPES: dict[str, ActionType[Any]] = {
+    t.name: t for t in (*EVENT_ACTION_TYPES, ADD_DEADLINES_TO_CALENDAR)
+}
 
 
 # --- Reading ------------------------------------------------------------------------------------
@@ -120,10 +138,13 @@ def _not_done(action: PendingAction, flag: str, note: str | None = None) -> dict
 
 
 class ProposeActionInput(BaseModel):
-    action_type: Literal["delete_event", "update_event", "bulk_create_events"] = Field(
+    action_type: Literal[
+        "delete_event", "update_event", "bulk_create_events", "add_deadlines_to_calendar"
+    ] = Field(
         description=(
             "What to do. delete_event deletes one event; update_event moves or edits one of the "
-            "user's own events; bulk_create_events adds more than 3 events at once."
+            "user's own events; bulk_create_events adds more than 3 events at once; "
+            "add_deadlines_to_calendar puts stored Deadlines on the calendar."
         )
     )
     payload: dict[str, Any] = Field(
@@ -136,7 +157,9 @@ class ProposeActionInput(BaseModel):
             "repeats an item that many weeks in a row, so 'Tue and Thu 7-9pm for 3 weeks' is two "
             "items ('Tuesday 7pm' to 'Tuesday 9pm', and Thursday) with repeat_weekly 3. 2 to "
             f"{MAX_BULK_EVENTS} events in all; location and description optional. Ids come from "
-            "search_events or list_events."
+            'search_events or list_events. add_deadlines_to_calendar: {"deadline_ids": '
+            f'["<id>", ...]}}: 1 to {MAX_DEADLINES} ids from get_deadlines; any already on the '
+            "calendar is skipped."
         )
     )
 
@@ -154,24 +177,14 @@ async def propose_action(ctx: ToolContext, args: ProposeActionInput) -> dict[str
         prepared = await action_type.prepare(ctx, payload)
     except Refused as refused:
         return refused.result
-    superseded = await ctx.session.execute(
-        update(PendingAction)
-        .where(
-            PendingAction.user_id == ctx.user_id, PendingAction.status == PendingActionStatus.OPEN
-        )
-        .values(status=PendingActionStatus.SUPERSEDED)
-    )
-    action = PendingAction(
+    action, superseded = await store_pending(
+        ctx.session,
         user_id=ctx.user_id,
+        now=ctx.now,
+        message_id=ctx.inbound_message_id,
         action_type=action_type.name,
-        payload=prepared.payload,
-        summary=prepared.summary,
-        status=PendingActionStatus.OPEN,
-        expires_at=ctx.now + EXPIRY,
-        created_by_message_id=ctx.inbound_message_id,
+        prepared=prepared,
     )
-    ctx.session.add(action)
-    await ctx.session.commit()
     result: dict[str, Any] = {
         "proposed": True,
         "pending_action_id": str(action.id),
@@ -183,9 +196,71 @@ async def propose_action(ctx: ToolContext, args: ProposeActionInput) -> dict[str
             f"out only when they say yes in their next message, within {EXPIRY_TEXT}."
         ),
     }
-    if cast(CursorResult[Any], superseded).rowcount:
+    if superseded:
         result["superseded_previous"] = True
     return result
+
+
+async def store_pending(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    now: datetime,
+    message_id: uuid.UUID,
+    action_type: str,
+    prepared: Prepared,
+) -> tuple[PendingAction, bool]:
+    """Store ``prepared`` as the user's open Pending Action, proposed by the message
+    ``message_id`` (so it cannot be confirmed in that message's run), superseding any open one,
+    and commit; the row, and whether one was superseded."""
+    superseded = await session.execute(
+        update(PendingAction)
+        .where(PendingAction.user_id == user_id, PendingAction.status == PendingActionStatus.OPEN)
+        .values(status=PendingActionStatus.SUPERSEDED)
+    )
+    action = PendingAction(
+        user_id=user_id,
+        action_type=action_type,
+        payload=prepared.payload,
+        summary=prepared.summary,
+        status=PendingActionStatus.OPEN,
+        expires_at=now + EXPIRY,
+        created_by_message_id=message_id,
+    )
+    session.add(action)
+    await session.commit()
+    return action, bool(cast(CursorResult[Any], superseded).rowcount)
+
+
+async def propose_new_deadlines(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    tz: ZoneInfo,
+    now: datetime,
+    message_id: uuid.UUID,
+    deadlines: list[Deadline],
+) -> str | None:
+    """Propose putting the confident ones of a Syllabus's new ``deadlines`` on the calendar (dated,
+    not needing checking, not on it yet) as an ``add_deadlines_to_calendar`` Pending Action; the
+    question that ends ingestion's reply, or None when there are none."""
+    confident = [
+        d.id
+        for d in deadlines
+        if d.due_at is not None and not d.needs_check and d.calendar_event_id is None
+    ]
+    if not confident:
+        return None
+    planned = await plan_deadline_events(session, user_id, tz, confident)
+    await store_pending(
+        session,
+        user_id=user_id,
+        now=now,
+        message_id=message_id,
+        action_type=ADD_DEADLINES_TO_CALENDAR.name,
+        prepared=planned.prepared,
+    )
+    return f"Add {deadlines_count(planned.count)} to your calendar? Reply yes or no."
 
 
 class ConfirmActionInput(BaseModel):
@@ -241,11 +316,11 @@ PROPOSE_ACTION = Tool(
     name="propose_action",
     description=(
         "Store a change that needs the user's yes first as the open pending action: the only way "
-        "to delete an event (bot-created or not), to move or edit one of the user's own events, "
-        "or to add more than 3 events at once. A move onto a conflict is not stored: the "
-        "conflicts come back with proposed false. Supersedes any other open one and "
-        "returns a summary to show the user with a yes-or-no question. Nothing changes until "
-        "confirm_action runs on the user's yes in a later message."
+        "to delete an event (bot-created or not), to move or edit one of the user's own events, to "
+        "add more than 3 events at once, or to put stored Deadlines on the calendar. A move onto a "
+        "conflict is not stored: the conflicts come back with proposed false. Supersedes any other "
+        "open one and returns a summary to show the user with a yes-or-no question. Nothing "
+        "changes until confirm_action runs on the user's yes in a later message."
     ),
     input_model=ProposeActionInput,
     handler=propose_action,

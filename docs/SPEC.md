@@ -141,7 +141,7 @@ All tables have `id` (UUID primary key), `created_at`, and `updated_at`. Every u
 | `pending_actions` | `action_type`, `payload` (JSONB), `expires_at`, `status` | Holds proposed changes awaiting "yes" (bulk adds, deletes, moves) |
 | `courses` | `code` (e.g. CS 429), `name`, `term`, `term_start_date`?, `term_end_date`?, `instructor` | Unique per user on (`code`, `term`) unless the user chose "new course". Term dates come from the Syllabus, else the UT term table, else the user (`set_term_start`) |
 | `documents` | `course_id`?, `filename`, `sha256`, `page_count`, `raw_text`, `detected_course` (JSONB) | One per Syllabus; `sha256` unique per user prevents re-ingesting the same file. `course_id` is null while the Course-match question is open (see ingestion) |
-| `deadlines` | `course_id`, `document_id`?, `title`, `type` (exam/assignment/quiz/project/other), `due_at`? (timestamptz), `time_assumed`, `week_number`?, `weekday`?, `date_text`, `source_text`, `confidence`, `needs_check`, `calendar_event_id`? | Structured extraction output or manual entry (`document_id` null). `due_at` is null only while the term start is unknown (`week_number`/`weekday` kept until it is) |
+| `deadlines` | `course_id`, `document_id`?, `title`, `type` (exam/assignment/quiz/project/other), `due_at`? (timestamptz), `time_assumed`, `due_time`?, `due_end_time`? (an exam's stated end), `week_number`?, `weekday`?, `date_text`, `source_text`, `confidence`, `needs_check`, `calendar_event_id`? | Structured extraction output or manual entry (`document_id` null). `due_at` is null only while the term start is unknown (`week_number`/`weekday` kept until it is) |
 | `grading_components` | `course_id`, `name`, `weight` (0–1) | The Course's one grading scheme. Weights should sum to 1.0; flag if not |
 | `grading_rules` | `course_id`, `kind`, `params` (JSONB), `source_text` | Grading Rules (see "Grading calculation"). `kind` is a computed primitive or `uncomputed` (verbatim caveat in `source_text`) |
 | `grading_scale` | `course_id`, `letter`, `min_percent` | Letters exactly as the Syllabus lists them (A, A−, B+ ...); unique on (`course_id`, `letter`) |
@@ -230,10 +230,10 @@ When a Syllabus joins an existing Course, its Deadlines are deduplicated against
 ### Structured extraction
 
 - One LLM call with a strict JSON schema: a single forced tool call whose input schema is the Pydantic model, on `LLM_MODEL` (validated by Pydantic; retry once on validation failure). Each call is logged as an `agent_runs` row with `kind = ingestion`.
-- Output: `deadlines[]` with `title`, `type`, `date_text` (verbatim), `resolved_date`, `time`?, `confidence`; `grading_components[]` with `name`, `weight`; `grading_rules[]` (a primitive with its params, or `uncomputed` with the verbatim sentence); `grading_scale[]` with `letter`, `min_percent`.
+- Output: `deadlines[]` with `title`, `type`, `date_text` (verbatim), `resolved_date`, `time`?, `end_time`? (an exam's stated end), `confidence`; `grading_components[]` with `name`, `weight`; `grading_rules[]` (a primitive with its params, or `uncomputed` with the verbatim sentence); `grading_scale[]` with `letter`, `min_percent`.
 - Relative dates ("Week 6, Thursday", "two weeks after spring break") are resolved in Python, not by the LLM: the LLM returns `week_number` and `weekday`, and code computes the date from `term_start_date`.
 - Deadlines without a time default to 11:59 PM in the User Timezone, flagged as assumed (`time_assumed`).
-- `needs_check` Deadlines are stored, listed under "Please check these" in the summary, and left out of the bulk-add until the user asks ("add those too"). A Deadline needs checking when its confidence is below 0.7, its date falls outside the term, or it is an exam with an assumed time.
+- `needs_check` Deadlines are stored, listed under "Please check these" in the summary, and left out of the bulk-add until the user asks ("add those too"). A Deadline needs checking when its confidence is below 0.7, its date falls outside the term, or it is an exam with an assumed time or with only a start stated (its span is assumed).
 - Validate: grading weights must sum to roughly 1.0 (stored anyway, and flagged); dates must fall within the term.
 
 ### Chunking and embedding

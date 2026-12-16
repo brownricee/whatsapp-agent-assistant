@@ -598,6 +598,7 @@ async def _ingest_document(
         inbound_message_id=inbound_id,
         media_id=claimed.media_id,
         filename=claimed.filename,
+        now=ctx["clock"](),
     )
 
 
