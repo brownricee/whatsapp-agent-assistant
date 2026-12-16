@@ -13,6 +13,7 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 import anthropic
 from sqlalchemy import func, select
@@ -128,10 +129,20 @@ def course_label(course: Course) -> str:
 type Attach = Callable[[AsyncSession], Awaitable[tuple[Document, Course]]]
 
 
+@dataclass(frozen=True)
+class Ingested:
+    """A Syllabus ingested with its Course: the reply that reports it, and the ids of the
+    Deadlines it added (not those the Course already had), for the calendar proposal."""
+
+    reply: str
+    new_deadline_ids: list[uuid.UUID]
+
+
 async def finish_ingestion(
     *, llm: IngestionLLM, user_id: uuid.UUID, raw_text: str, attach: Attach
-) -> str:
-    """Finish ingesting a Syllabus as it gets its Course; the reply that reports it.
+) -> Ingested:
+    """Finish ingesting a Syllabus as it gets its Course; the reply that reports it and the
+    Deadlines it added.
 
     The one place ingestion continues once a Syllabus has its Course, whether the Course is
     created with it or the owner picked it with ``assign_syllabus_course``. The Deadlines are
@@ -142,10 +153,11 @@ async def finish_ingestion(
     extraction = await read_deadlines(llm, user_id, raw_text)
     async with llm.sessions() as session, session.begin():
         document, course = await attach(session)
-        found = await store_deadlines(
+        stored = await store_deadlines(
             session, extraction, user_id=user_id, course=course, document=document
         )
         label = course_label(course)
+        new_deadline_ids = [d.id for d in stored.new]
     logger.info(
         "syllabus stored",
         extra={
@@ -155,7 +167,7 @@ async def finish_ingestion(
             "pages": document.page_count,
         },
     )
-    return f"Got the {label} syllabus. {found}"
+    return Ingested(f"Got the {label} syllabus. {stored.summary}", new_deadline_ids)
 
 
 async def _already_have(
@@ -198,9 +210,10 @@ async def _store(
         await session.flush()
         return document, course
 
-    return await finish_ingestion(
+    ingested = await finish_ingestion(
         llm=llm, user_id=user_id, raw_text=document.raw_text, attach=attach
     )
+    return ingested.reply
 
 
 async def matching_courses(
