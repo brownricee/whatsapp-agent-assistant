@@ -1,16 +1,35 @@
-"""``get_deadlines``: "what's due this week?" answered from the stored Deadlines."""
+"""The owner's Deadlines by text.
 
-from datetime import timedelta
+``get_deadlines`` answers "what's due this week?" from the stored Deadlines. ``add_deadline``
+stores one the owner gives ("HW5 for CS 429 due Friday"), with no Syllabus, dated by the same date
+resolution as events (a day alone is due at 11:59 PM, time assumed). ``update_deadline`` fixes
+its title, due date or type and ``remove_deadline`` deletes it.
+"""
+
+import uuid
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.agent.calendar_tools import resolve_span
-from app.agent.event_text import describe_range, moment_label
-from app.agent.tools import Tool, ToolContext
-from app.core.dates import DateRange, add_duration
+from app.agent.deadline_events import insert_projected, project_deadline
+from app.agent.event_text import describe_event, describe_range, moment_label
+from app.agent.tools import Tool, ToolContext, ToolError
+from app.core.dates import (
+    DateRange,
+    DateResolutionError,
+    Moment,
+    add_duration,
+    localize,
+    resolve_moment,
+)
 from app.db.models import Course, Deadline, DeadlineType
+from app.ingestion.deadlines import ASSUMED_TIME, check_deadline, due_label
+from app.ingestion.pipeline import course_label
+from app.integrations.google_calendar import CalendarError
 
 DEFAULT_DAYS = 90
 NOTHING_DUE = "Nothing due in this range."
@@ -100,9 +119,272 @@ GET_DEADLINES = Tool(
         'syllabi) due in a span, in due order: "what\'s due this week?", "CS 429 exams this '
         'month". Optional course, range and type filters. time_assumed means the syllabus gave '
         "no time, so 11:59 PM was assumed; needs_check means the date is uncertain; on_calendar "
-        "means it was already put on the calendar. Ids are what add_deadlines_to_calendar "
-        "takes. An empty list means nothing is due."
+        "means it was already put on the calendar. Ids are what add_deadlines_to_calendar, "
+        "update_deadline and remove_deadline take. An empty list means nothing is due."
     ),
     input_model=GetDeadlinesInput,
     handler=get_deadlines,
+)
+
+
+MANUAL = "Added by the owner."  # the source_text of a Deadline the owner gave by text
+
+
+def _resolve(ctx: ToolContext, words: str) -> Moment:
+    try:
+        return resolve_moment(words, now=ctx.now, tz=ctx.tz)
+    except DateResolutionError as exc:
+        raise ToolError(f"{exc}. Ask the user when it is due; do not guess.") from None
+
+
+def _set_due(deadline: Deadline, due: Moment, tz: ZoneInfo) -> None:
+    """Date ``deadline`` from ``due``. A day alone keeps the time of day it had (and whether
+    that time was assumed); a new Deadline is then due at 11:59 PM, time assumed. A date given
+    by the owner replaces one given by week."""
+    if due.day_only:
+        if deadline.due_at is not None:
+            clock = deadline.due_at.astimezone(tz).time()
+        elif deadline.due_time is not None:
+            clock = deadline.due_time
+        else:
+            clock, deadline.time_assumed = ASSUMED_TIME, True
+    else:
+        clock = due.at.timetz().replace(tzinfo=None)
+        deadline.due_time = clock
+        deadline.time_assumed = False
+    deadline.due_at = localize(datetime.combine(due.at.date(), clock), tz)
+    deadline.week_number = deadline.weekday = None
+
+
+async def _course(ctx: ToolContext, code: str, term: str | None) -> Course:
+    """The owner's one Course with ``code`` (and ``term``, if given)."""
+    courses = list(
+        (
+            await ctx.session.execute(
+                select(Course)
+                .where(Course.user_id == ctx.user_id, Course.code_is(code))
+                .order_by(Course.created_at)
+            )
+        ).scalars()
+    )
+    if term is not None:
+        courses = [c for c in courses if c.term and c.term.lower().split() == term.lower().split()]
+    if not courses:
+        named = f"{code} ({term})" if term else code
+        raise ToolError(
+            f"The user has no course {named}. Courses come from the syllabi they send; ask "
+            "which course they mean. Nothing was added."
+        )
+    if len(courses) > 1:
+        labels = ", ".join(course_label(c) for c in courses)
+        raise ToolError(
+            f"The user has several {code} courses: {labels}. Ask which one they mean and pass "
+            "its term. Nothing was added."
+        )
+    return courses[0]
+
+
+def _stored(deadline: Deadline, course: Course, ctx: ToolContext) -> dict[str, Any]:
+    return {
+        "id": str(deadline.id),
+        "course": course_label(course),
+        "title": deadline.title,
+        "type": deadline.type,
+        "due": due_label(deadline, ctx.tz),
+        "time_assumed": deadline.time_assumed,
+        "needs_check": deadline.needs_check,
+    }
+
+
+class AddDeadlineInput(BaseModel):
+    course_code: str = Field(description="The course code, e.g. 'CS 429'.")
+    term: str | None = Field(
+        default=None,
+        description="The course's term, e.g. 'Fall 2026', only when the user has several "
+        "courses with that code.",
+    )
+    title: str = Field(description="A short title, as the user names it: 'HW5', 'Midterm 2'.")
+    type: DeadlineType = Field(description="exam, assignment, quiz, project or other.")
+    due: str = Field(
+        description=(
+            "When it is due, in the user's own words, resolved by the server in the user's "
+            "timezone: 'Friday', 'Oct 30 5pm', 'tomorrow 11am', or an ISO local date or time. "
+            "With a day alone it is due at 11:59 PM (time assumed). Do not work out dates "
+            "yourself."
+        )
+    )
+    on_calendar: bool = Field(
+        default=False,
+        description="True only when the user also asked to put it on their calendar.",
+    )
+
+
+async def add_deadline(ctx: ToolContext, args: AddDeadlineInput) -> dict[str, Any]:
+    title = " ".join(args.title.split())
+    if not title:
+        raise ToolError("The deadline has no title. Ask the user what to call it.")
+    due = _resolve(ctx, args.due)
+    course = await _course(ctx, args.course_code, args.term)
+    deadline = Deadline(
+        user_id=ctx.user_id,
+        course_id=course.id,
+        document_id=None,
+        title=title,
+        type=args.type,
+        date_text=args.due,
+        source_text=MANUAL,
+        confidence=1.0,
+    )
+    _set_due(deadline, due, ctx.tz)
+    check_deadline(deadline, course.term_dates, ctx.tz)
+    ctx.session.add(deadline)
+    await ctx.session.commit()  # stored whatever happens on the calendar
+    result: dict[str, Any] = {"added": True, "deadline": _stored(deadline, course, ctx)}
+    if not args.on_calendar:
+        return {**result, "on_calendar": False}
+    try:
+        event = await insert_projected(
+            ctx.calendar, project_deadline(deadline, course.code, ctx.tz)
+        )
+    except CalendarError as exc:
+        return {
+            **result,
+            "on_calendar": False,
+            "note": (
+                f"The deadline was stored, but Google Calendar failed ({exc.reason}), so it is "
+                "not on the calendar. Tell the user; they can ask again later."
+            ),
+        }
+    deadline.calendar_event_id = event.id
+    await ctx.session.commit()
+    return {**result, "on_calendar": True, "event": describe_event(event)}
+
+
+ADD_DEADLINE = Tool(
+    name="add_deadline",
+    description=(
+        'Store a Deadline the user gives by text ("HW5 for CS 429 due Friday") for one of '
+        "their courses. A day alone means due 11:59 PM (time_assumed). on_calendar=true (the "
+        'user said "and put it on my calendar") also adds its calendar event at once. Confirm '
+        "with the course, title and absolute due date."
+    ),
+    input_model=AddDeadlineInput,
+    handler=add_deadline,
+)
+
+
+NOT_ON_CALENDAR = "It was not on the calendar."
+# Edits to a Deadline never reach its calendar event; the owner is told so.
+EVENT_KEPT_ON_UPDATE = (
+    "Its calendar event was not changed and still shows the old details. Tell the user; they can "
+    "ask to move or edit the event too."
+)
+EVENT_KEPT_ON_REMOVE = (
+    "Its calendar event was not changed and is still on the calendar. Tell the user; they can "
+    "ask to delete the event too."
+)
+NO_SUCH_DEADLINE = (
+    "There is no such deadline. Use an id from get_deadlines; do not guess. Nothing was changed."
+)
+
+
+async def _owned(ctx: ToolContext, deadline_id: str) -> tuple[Deadline, Course]:
+    """The owner's Deadline ``deadline_id`` and its Course; ``ToolError`` for any other id."""
+    try:
+        wanted = uuid.UUID(deadline_id)
+    except ValueError:
+        raise ToolError(NO_SUCH_DEADLINE) from None
+    row = (
+        await ctx.session.execute(
+            select(Deadline, Course)
+            .join(Course, Course.id == Deadline.course_id)
+            .where(
+                Deadline.id == wanted,
+                Deadline.user_id == ctx.user_id,
+                Course.user_id == ctx.user_id,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise ToolError(NO_SUCH_DEADLINE)
+    return row[0], row[1]
+
+
+def _calendar_copy(deadline: Deadline, kept: str) -> str:
+    return NOT_ON_CALENDAR if deadline.calendar_event_id is None else kept
+
+
+class UpdateDeadlineInput(BaseModel):
+    deadline_id: str = Field(description="The Deadline's id, from get_deadlines.")
+    title: str | None = Field(default=None, description="New title.")
+    type: DeadlineType | None = Field(default=None, description="New type.")
+    due: str | None = Field(
+        default=None,
+        description=(
+            "New due date or time, in the user's own words as for add_deadline. A day alone "
+            "('Monday') keeps the deadline's time of day."
+        ),
+    )
+
+
+async def update_deadline(ctx: ToolContext, args: UpdateDeadlineInput) -> dict[str, Any]:
+    if args.title is None and args.type is None and args.due is None:
+        raise ToolError("Nothing to change was given. Ask the user what to change.")
+    title = " ".join(args.title.split()) if args.title is not None else None
+    if title == "":
+        raise ToolError("The new title is empty. Ask the user what to call it.")
+    due = _resolve(ctx, args.due) if args.due is not None else None
+    deadline, course = await _owned(ctx, args.deadline_id)
+    if title is not None:
+        deadline.title = title
+    if args.type is not None:
+        deadline.type = args.type
+    if due is not None and args.due is not None:
+        _set_due(deadline, due, ctx.tz)
+        deadline.date_text = args.due
+    check_deadline(deadline, course.term_dates, ctx.tz)
+    await ctx.session.commit()
+    return {
+        "updated": True,
+        "deadline": _stored(deadline, course, ctx),
+        "calendar": _calendar_copy(deadline, EVENT_KEPT_ON_UPDATE),
+    }
+
+
+UPDATE_DEADLINE = Tool(
+    name="update_deadline",
+    description=(
+        "Fix a stored Deadline's title, due date or type, by its id from get_deadlines. It never "
+        "touches the Deadline's calendar event: tell the user what the result's calendar field "
+        "says."
+    ),
+    input_model=UpdateDeadlineInput,
+    handler=update_deadline,
+)
+
+
+class RemoveDeadlineInput(BaseModel):
+    deadline_id: str = Field(description="The Deadline's id, from get_deadlines.")
+
+
+async def remove_deadline(ctx: ToolContext, args: RemoveDeadlineInput) -> dict[str, Any]:
+    deadline, course = await _owned(ctx, args.deadline_id)
+    removed = _stored(deadline, course, ctx)
+    await ctx.session.delete(deadline)
+    await ctx.session.commit()
+    return {
+        "removed": True,
+        "deadline": removed,
+        "calendar": _calendar_copy(deadline, EVENT_KEPT_ON_REMOVE),
+    }
+
+
+REMOVE_DEADLINE = Tool(
+    name="remove_deadline",
+    description=(
+        "Delete a stored Deadline, by its id from get_deadlines. It never touches the "
+        "Deadline's calendar event: tell the user what the result's calendar field says."
+    ),
+    input_model=RemoveDeadlineInput,
+    handler=remove_deadline,
 )

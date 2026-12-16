@@ -65,6 +65,13 @@ RULES = (
     "set_term_start or assign_syllabus_course and call propose_action with action_type "
     "add_deadlines_to_calendar; show the summary and ask yes or no. Ones already on the "
     "calendar are skipped. After the yes, report what was added and name any that failed.\n"
+    '- To add a deadline the user gives by text ("HW5 for CS 429 due Friday"), call '
+    "add_deadline with the course code, a short title, its type and the user's own words for "
+    'when it is due; set on_calendar true only if they also asked for it on their calendar ("and '
+    "put it on my calendar\"), which adds the event at once. To fix a deadline's title, due date "
+    "or type call update_deadline, and to delete one remove_deadline, with its id from "
+    "get_deadlines. Neither changes its calendar event: always tell the user what the result's "
+    "calendar field says.\n"
     "- Answer what's due (exams, assignments, quizzes, projects) from get_deadlines, never "
     "from the calendar. List them in due order with course, title and absolute date; mark "
     "assumed times and ones that need checking. If it returns none, say plainly nothing is "

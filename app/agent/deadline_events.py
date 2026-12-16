@@ -8,11 +8,12 @@ The projection rule (one Deadline, one Bot-created Event):
   a start is stated (such an exam needs checking);
 - an exam with no stated time: an all-day Free event on its day.
 
-``add_deadlines_to_calendar`` takes 1 to N Deadline ids. ``plan_deadline_events`` snapshots the
-events they become; ingestion uses it directly to propose the confident Deadlines of a Syllabus,
-and the agent through ``propose_action`` ("add those too"). A Deadline already on the calendar,
-or still waiting for its date, is skipped. On the yes, each event is inserted and its id written
-back to the Deadline at once; a failed insert does not stop the rest, as for
+``add_deadline`` with ``on_calendar`` creates its event at once (``insert_projected``), with no
+Pending Action. ``add_deadlines_to_calendar`` takes 1 to N Deadline ids. ``plan_deadline_events``
+snapshots the events they become; ingestion uses it directly to propose the confident Deadlines
+of a Syllabus, and the agent through ``propose_action`` ("add those too"). A Deadline already on
+the calendar, or still waiting for its date, is skipped. On the yes, each event is inserted and
+its id written back to the Deadline at once; a failed insert does not stop the rest, as for
 ``bulk_create_events``.
 """
 
@@ -34,6 +35,7 @@ from app.core.dates import add_duration, localize
 from app.db.models import Course, Deadline, DeadlineType
 from app.ingestion.deadlines import deadlines_count
 from app.integrations.google_calendar import CalendarError, GoogleAccessLost
+from app.user_calendar import Event, UserCalendar
 
 MAX_DEADLINES = 100
 EXAM_WITH_ONLY_A_START = timedelta(hours=1)
@@ -83,6 +85,18 @@ def project_deadline(deadline: Deadline, code: str, tz: ZoneInfo) -> PlannedDead
         end = add_duration(due, EXAM_WITH_ONLY_A_START)
     return PlannedDeadlineEvent(
         deadline_id=deadline.id, title=title, start=due, end=end, all_day=False, free=False
+    )
+
+
+async def insert_projected(calendar: UserCalendar, planned: PlannedDeadlineEvent) -> Event:
+    """Create the Bot-created Event ``planned``; writing its id back to the Deadline is the
+    caller's."""
+    start: datetime | date = planned.start
+    end: datetime | date = planned.end
+    if planned.all_day:
+        start, end = planned.start.date(), planned.end.date()
+    return await calendar.insert(
+        title=planned.title, start=start, end=end, transparent=planned.free
     )
 
 
@@ -210,14 +224,8 @@ async def _execute(ctx: ToolContext, payload: dict[str, Any]) -> Outcome:
         if access_lost:
             failed.append({**not_created, "reason": "not tried: Google access was lost"})
             continue
-        start: datetime | date = planned.start
-        end: datetime | date = planned.end
-        if planned.all_day:
-            start, end = planned.start.date(), planned.end.date()
         try:
-            event = await ctx.calendar.insert(
-                title=planned.title, start=start, end=end, transparent=planned.free
-            )
+            event = await insert_projected(ctx.calendar, planned)
         except CalendarError as exc:
             failed.append({**not_created, "reason": f"Google Calendar error ({exc.reason})"})
             continue
