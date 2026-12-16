@@ -29,6 +29,10 @@ class WhatsAppSendError(Exception):
         super().__init__(f"send failed ({detail}); may have delivered: {may_have_delivered}")
 
 
+class MediaDownloadError(Exception):
+    """The media could not be fetched (never carries the token or the file)."""
+
+
 class WhatsAppClient:
     def __init__(
         self, http: httpx.AsyncClient, *, phone_number_id: str, access_token: SecretStr
@@ -71,3 +75,32 @@ class WhatsAppClient:
                 status_code=response.status_code,
             ) from None
         return str(wa_message_id)
+
+    async def download_media(self, media_id: str, *, max_bytes: int) -> bytes | None:
+        """The bytes of an inbound media file, or None when it is larger than ``max_bytes``.
+
+        Two calls, as the Cloud API wants: the media id gives a short-lived URL, and that URL
+        serves the file (both with the access token). The size is checked against what Graph
+        reports first, then against the bytes received, so a huge file is not read in full.
+        Raises ``MediaDownloadError`` when either call fails.
+        """
+        headers = {"Authorization": f"Bearer {self._access_token.get_secret_value()}"}
+        try:
+            lookup = await self._http.get(f"{GRAPH_API_BASE}/{media_id}", headers=headers)
+            lookup.raise_for_status()
+            info = lookup.json()
+            size = info.get("file_size")
+            if isinstance(size, int) and size > max_bytes:
+                return None
+            chunks: list[bytes] = []
+            received = 0
+            async with self._http.stream("GET", str(info["url"]), headers=headers) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes():
+                    received += len(chunk)
+                    if received > max_bytes:
+                        return None
+                    chunks.append(chunk)
+        except (httpx.HTTPError, KeyError, TypeError, ValueError) as exc:
+            raise MediaDownloadError(type(exc).__name__) from None
+        return b"".join(chunks)

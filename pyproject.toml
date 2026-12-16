@@ -17,6 +17,8 @@ dependencies = [
     "dateparser>=1.2,<2",
     "anthropic>=0.100,<1",
     "tzdata>=2024",
+    "pymupdf>=1.24,<2",
+    "pdfplumber>=0.11,<1",
 ]
 
 [project.optional-dependencies]
@@ -52,6 +54,15 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["app", "tests"]
+
+# PyMuPDF and pdfplumber ship no type information for most calls.
+[[tool.mypy.overrides]]
+module = ["pymupdf.*", "pdfplumber.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["app.ingestion.pdf", "tests.pdfs"]
+disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

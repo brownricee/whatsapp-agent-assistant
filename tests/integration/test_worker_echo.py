@@ -20,7 +20,10 @@ from arq.connections import ArqRedis
 from arq.worker import Retry
 from sqlalchemy import Engine, text
 
+from app.ingestion.pdf import Unreadable
+from app.ingestion.pipeline import UNREADABLE_REPLIES
 from app.worker import WorkerSettings, process_message
+from tests.fakes import FakeWhatsAppMedia
 from tests.support import (
     FIRST_TEXT,
     OWNER,
@@ -273,24 +276,26 @@ async def test_two_quick_messages_are_echoed_in_the_order_sent_even_if_picked_up
 
 # --- replies to non-text messages (#7) -------------------------------------------------------
 
-PDF_ACK = "Got your PDF. I can't read PDFs yet."
+PDF_REPLY = UNREADABLE_REPLIES[Unreadable.NOT_A_PDF]  # the file served below is not a PDF
 UNSUPPORTED_REPLY = "I can handle text and PDFs"
 DOCUMENT_MEDIA_ID = "900000000000001"  # the media id in fixtures/document_message.json
 
 
-async def test_pdf_is_recorded_with_its_media_id_and_acknowledged_once(
+async def test_a_document_is_recorded_with_its_media_id_and_answered_once(
     client: httpx.AsyncClient,
     db: Engine,
     redis_client: aioredis.Redis,
     worker_ctx: dict[str, Any],
     graph: Any,
+    media: FakeWhatsAppMedia,
 ) -> None:
+    media.serve(DOCUMENT_MEDIA_ID, b"not a pdf")
     send = graph.post(SEND_URL).mock(return_value=send_ok(OUT_WAMID))
     message_id = await _receive_message(client, redis_client, "document_message.json")
 
     await process_message(worker_ctx, message_id)
 
-    assert sent_bodies(send) == [PDF_ACK]
+    assert sent_bodies(send) == [PDF_REPLY]
     [inbound] = _rows(db, "SELECT type, media_id, status FROM messages WHERE direction = 'in'")
     assert (inbound.type, inbound.media_id, inbound.status) == (
         "document",
@@ -298,7 +303,7 @@ async def test_pdf_is_recorded_with_its_media_id_and_acknowledged_once(
         "replied",
     )
     [outbound] = _rows(db, "SELECT body FROM messages WHERE direction = 'out'")
-    assert outbound.body == PDF_ACK
+    assert outbound.body == PDF_REPLY
 
 
 async def test_unsupported_type_gets_the_capabilities_reply_once(
@@ -325,8 +330,10 @@ async def test_replaying_a_non_text_payload_produces_no_second_reply(
     redis_client: aioredis.Redis,
     worker_ctx: dict[str, Any],
     graph: Any,
+    media: FakeWhatsAppMedia,
     fixture: str,
 ) -> None:
+    media.serve(DOCUMENT_MEDIA_ID, b"not a pdf")
     send = graph.post(SEND_URL).mock(return_value=send_ok(OUT_WAMID))
     message_id = await _receive_message(client, redis_client, fixture)
     await process_message(worker_ctx, message_id)

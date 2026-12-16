@@ -22,7 +22,7 @@ from sqlalchemy import Engine, text
 import app.worker as worker_module
 from app.core.token_cipher import TokenCipher
 from app.worker import WorkerSettings, shutdown, startup
-from tests.fakes import FakeCalendar, ScriptedAnthropic
+from tests.fakes import FakeCalendar, FakeWhatsAppMedia, ScriptedAnthropic
 from tests.support import GOOGLE_ACCESS_TOKEN, OWNER, TEST_TOKEN_ENCRYPTION_KEY, Run
 
 
@@ -156,3 +156,9 @@ async def run_worker(redis_client: aioredis.Redis) -> AsyncIterator[Run]:
     # Worker.close() raises SIGUSR1, which Windows lacks; only the shutdown hook matters here.
     for worker in started:
         await shutdown(worker.ctx)
+
+
+@pytest.fixture
+def media(graph: Any) -> FakeWhatsAppMedia:
+    """The Graph media API: serves the bytes a test registers under a media id."""
+    return FakeWhatsAppMedia(graph, "test-access-token")

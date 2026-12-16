@@ -18,11 +18,24 @@ import redis.asyncio as aioredis
 from sqlalchemy import Engine, text
 
 from app.core.link_token import verify_token
-from app.worker import PDF_ACK, process_message
-from tests.fakes import ScriptedAnthropic
+from app.ingestion.pdf import Unreadable
+from app.ingestion.pipeline import UNREADABLE_REPLIES
+from app.worker import process_message
+from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic
 from tests.support import FIRST_TEXT, SEND_URL, load_fixture, send_ok, sent_bodies, sign
 
 pytestmark = pytest.mark.services
+
+# The file in fixtures/document_message.json, served as bytes that are not a PDF: the reply is then
+# fixed and needs no model, which is all these tests need from a document.
+PDF_ACK = UNREADABLE_REPLIES[Unreadable.NOT_A_PDF]
+DOCUMENT_MEDIA_ID = "900000000000001"
+
+
+@pytest.fixture(autouse=True)
+def _serve_the_document(media: FakeWhatsAppMedia) -> None:
+    media.serve(DOCUMENT_MEDIA_ID, b"not a pdf")
+
 
 SIGNING_SECRET = "test-link-signing-secret"
 LINK_RE = re.compile(r"https://example\.test/auth/google/start\?token=(\S+)")

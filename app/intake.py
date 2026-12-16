@@ -90,6 +90,7 @@ async def _store(message: InboundMessage, sessions: async_sessionmaker[AsyncSess
                     type=message.type,
                     body=message.body,
                     media_id=message.media_id,
+                    filename=message.filename,
                 )
                 .on_conflict_do_nothing(index_elements=["wa_message_id"])
                 .returning(Message.id)
