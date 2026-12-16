@@ -60,6 +60,10 @@ RULES = (
     "if they say no, call cancel_action. If they say yes and none is open, call confirm_action "
     "without an id and tell them what it says (for example that it expired). Report the "
     "result as it is: if the event was already gone, say so.\n"
+    '- When a syllabus below is waiting for the answer to "Is this for <course>, or a new '
+    'course?" and the user answers ("same course", "it\'s a new one"), call '
+    "assign_syllabus_course with its document_id and either the course_id they mean or "
+    "new_course true, then tell them the outcome. If several syllabi or courses fit, ask which.\n"
     "- If nothing is scheduled, say plainly that nothing is on the calendar for that day.\n"
     '- Mention all-day events and label them "all day". List events in time order.\n'
     "- If the request is ambiguous, ask a short question instead of guessing.\n"
@@ -78,10 +82,12 @@ def build_system_prompt(
     tz: ZoneInfo,
     todays_events: list[dict[str, Any]] | None,
     pending_action: dict[str, str] | None = None,
+    awaiting_syllabi: list[dict[str, Any]] | None = None,
 ) -> str:
     """``todays_events`` are described events (see ``describe_event``); None leaves the summary
     out, because Calendar could not be read. ``pending_action`` is the open Pending Action (see
-    ``describe_pending``), if there is one."""
+    ``describe_pending``), if there is one. ``awaiting_syllabi`` are the Syllabi waiting for
+    the Course question's answer (see ``syllabus_tools.awaiting_syllabi``)."""
     local = now.astimezone(tz)
     today = local.replace(hour=0, minute=0, second=0, microsecond=0)
     days = [add_duration(today, timedelta(days=n)) for n in range(14)]
@@ -108,4 +114,11 @@ def build_system_prompt(
         )
     else:
         parts.append("No pending action is open.")
+    if awaiting_syllabi:
+        lines = "\n".join(
+            f"- document_id {s['document_id']} ({s['filename'] or 'unnamed file'}): matches "
+            + ", ".join(f"{c['label']} (course_id {c['id']})" for c in s["courses"])
+            for s in awaiting_syllabi
+        )
+        parts.append(f"Syllabi waiting for which course they are for:\n{lines}")
     return "\n\n".join(parts)

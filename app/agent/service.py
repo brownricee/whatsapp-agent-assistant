@@ -22,6 +22,7 @@ from app.agent.loop import ERROR_ACCESS_LOST, AgentResult, run_agent
 from app.agent.pending_actions import describe_pending, open_action
 from app.agent.prompt import build_system_prompt
 from app.agent.registry import default_registry
+from app.agent.syllabus_tools import awaiting_syllabi
 from app.agent.tools import ToolContext
 from app.core.config import get_settings
 from app.core.dates import resolve_range
@@ -216,6 +217,7 @@ async def agent_reply(
             tz=tz,
             todays_events=todays,
             pending_action=describe_pending(pending, tz) if pending else None,
+            awaiting_syllabi=await awaiting_syllabi(session, user_id),
         )
         result = await run_agent(
             client=llm,
