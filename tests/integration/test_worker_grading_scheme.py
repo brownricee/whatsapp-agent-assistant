@@ -525,3 +525,58 @@ async def test_a_later_syllabus_with_different_weights_stores_none_of_its_scheme
         "Ignored a different grading scheme in this file."
     )
     assert stored_scheme(db)["scale"] == []
+
+
+async def test_every_rule_reads_in_plain_english(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+) -> None:
+    course(db, linked_owner, "CS 429")
+    components = [
+        {"name": "Midterm 1", "weight": 0.2},
+        {"name": "Midterm 2", "weight": 0.2},
+        {"name": "Final", "weight": 0.3},
+        {"name": "Quizzes", "weight": 0.2},
+        {"name": "Homework", "weight": 0.1},
+    ]
+    rules = [
+        {"kind": "drop_lowest", "component": "Quizzes", "n": 2},
+        {"kind": "keep_best", "component": "Homework", "n": 10},
+        {"kind": "replace_lowest", "source": "Final", "targets": ["Midterm 1", "Midterm 2"],
+         "only_if_higher": True},
+        {"kind": "replace_lowest", "source": "Final", "targets": ["Quizzes"],
+         "only_if_higher": False},
+        {"kind": "cap", "component": "Homework", "max_percent": 100},
+        {"kind": "cap", "max_percent": 100},
+        {"kind": "bonus", "points": 3, "cap": 100},
+        {"kind": "minimum", "component": "Final", "percent": 60, "consequence": "fail"},
+        {"kind": "minimum", "component": "Final", "percent": 50, "consequence": "C"},
+        {"kind": "uncomputed", "source_text": "Attendance can raise a borderline grade."},
+    ]  # fmt: skip
+    _, is_error = await ask(
+        client, db, worker_ctx, model, "set up", "set_grading_scheme",
+        {"course_code": "CS 429", "components": components, "rules": rules},
+    )  # fmt: skip
+    assert not is_error
+
+    result, is_error = await ask(
+        client, db, worker_ctx, model, "How is CS 429 graded?", "get_grading_scheme",
+        {"course_code": "CS 429"},
+    )  # fmt: skip
+
+    assert not is_error
+    assert [r["rule"] for r in result["rules"]] == [
+        "the 2 lowest Quizzes grades are dropped",
+        "only the best 10 Homework grades count",
+        "Final replaces the lowest of Midterm 1, Midterm 2 if higher",
+        "Final always replaces the lowest Quizzes grade",
+        "Homework is capped at 100%",
+        "the course grade is capped at 100%",
+        "up to 3% extra credit, up to a course grade of 100%",
+        "at least 60% on Final is needed to pass",
+        "under 50% on Final caps the grade at C",
+        '"Attendance can raise a borderline grade."',
+    ]
