@@ -60,6 +60,10 @@ RULES = (
     "if they say no, call cancel_action. If they say yes and none is open, call confirm_action "
     "without an id and tell them what it says (for example that it expired). Report the "
     "result as it is: if the event was already gone, say so.\n"
+    "- Answer what's due (exams, assignments, quizzes, projects) from get_deadlines, never "
+    "from the calendar. List them in due order with course, title and absolute date; mark "
+    "assumed times and ones that need checking. If it returns none, say plainly nothing is "
+    "due.\n"
     "- If nothing is scheduled, say plainly that nothing is on the calendar for that day.\n"
     '- Mention all-day events and label them "all day". List events in time order.\n'
     "- If the request is ambiguous, ask a short question instead of guessing.\n"
