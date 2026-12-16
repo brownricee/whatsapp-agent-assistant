@@ -192,3 +192,53 @@ async def test_a_deadline_dated_outside_the_term_is_listed_under_please_check_th
         ("Project", True),
         ("Quiz 9", True),
     ]
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_deadline_dated_by_set_term_start_is_known_to_a_later_syllabus_of_the_course(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    model.script([detect(term="Fall 2030"), extract(HW3)])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    model.script(
+        [
+            call_tool("set_term_start", {"course_code": "CS 429", "term_start_date": "2030-08-26"}),
+            say("Dated."),
+            detect(term="Fall 2030"),
+        ]
+    )
+    reply = await receive_text(client, db, "wamid.IN1", "it started Aug 26")
+    await process_message(worker_ctx, str(reply))
+    # A second CS 429 file: the same homework, abbreviated, and a new lab.
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+    with db.connect() as conn:
+        document_id = str(
+            conn.execute(text("SELECT id FROM documents WHERE course_id IS NULL")).scalar_one()
+        )
+        course_id = str(conn.execute(text("SELECT id FROM courses")).scalar_one())
+    lab = deadline("Lab 1", "assignment", "2030-09-03")
+    model.script(
+        [
+            call_tool(
+                "assign_syllabus_course", {"document_id": document_id, "course_id": course_id}
+            ),
+            extract(by_week("HW 3", "assignment", 6, "Thursday"), lab),
+            say("Done."),
+        ]
+    )
+    same = await receive_text(client, db, "wamid.IN2", "same course")
+    await process_message(worker_ctx, str(same))
+
+    assert tool_result(model.requests[-1])["outcome"] == (
+        "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429: 1 new, 1 already known."
+    )
+    homework, new_lab = stored(db)
+    assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
+    assert new_lab.title == "Lab 1"

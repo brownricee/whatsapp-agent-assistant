@@ -130,14 +130,16 @@ async def assign_syllabus_course(
         chosen.append(course)
         return waiting, course
 
-    outcome = await finish_ingestion(
+    ingested = await finish_ingestion(
         llm=ctx.ingestion, user_id=ctx.user_id, raw_text=document.raw_text, attach=attach
     )
     return {
         "assigned": True,
         "course": course_label(chosen[0]),
         "new_course": args.new_course,
-        "outcome": outcome,
+        "outcome": ingested.reply,
+        # Only the Deadlines this Syllabus added; those the Course already had are left out.
+        "new_deadline_ids": [str(i) for i in ingested.new_deadline_ids],
     }
 
 
