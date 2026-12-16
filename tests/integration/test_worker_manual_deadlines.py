@@ -8,7 +8,7 @@ UTC-5).
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from itertools import count
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -315,3 +315,119 @@ async def test_another_users_deadline_is_refused(
 
     assert "no such deadline" in _error(model)
     assert [d["title"] for d in _deadlines(db)] == ["Their HW"]
+
+
+def _sql(db: Engine, statement: str, **params: Any) -> None:
+    with db.begin() as conn:
+        conn.execute(text(statement), params)
+
+
+def _row(db: Engine, title: str) -> dict[str, Any]:
+    with db.connect() as conn:
+        row = conn.execute(text("SELECT * FROM deadlines WHERE title = :t"), {"t": title}).one()
+    return dict(row._mapping)
+
+
+async def test_add_an_exam_with_its_end_puts_its_whole_span_on_the_calendar(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    cs429: uuid.UUID,
+) -> None:
+    await _say(
+        client,
+        db,
+        worker_ctx,
+        model,
+        "CS 429 midterm Oct 8 7-9pm, put it on my calendar",
+        "add_deadline",
+        {
+            "course_code": "CS 429",
+            "title": "Midterm 1",
+            "type": "exam",
+            "due": "Oct 8 7pm",
+            "end": "Oct 8 9pm",
+            "on_calendar": True,
+        },
+    )
+
+    [inserted] = calendar.inserts
+    assert inserted["start"]["dateTime"] == "2026-10-08T19:00:00-05:00"
+    assert inserted["end"]["dateTime"] == "2026-10-08T21:00:00-05:00"
+    assert _row(db, "Midterm 1")["needs_check"] is False  # its span is stated, not assumed
+
+
+async def test_moving_an_exam_keeps_its_length_and_a_new_type_drops_its_end(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    linked_owner: uuid.UUID,
+    cs429: uuid.UUID,
+) -> None:
+    deadline(
+        db, linked_owner, cs429, "Midterm", datetime(2026, 10, 8, 10, 0, tzinfo=CHICAGO), "exam"
+    )
+    _sql(
+        db,
+        "UPDATE deadlines SET due_time = :s, due_end_time = :e WHERE title = 'Midterm'",
+        s=time(10, 0),
+        e=time(12, 0),
+    )
+
+    await _say(
+        client,
+        db,
+        worker_ctx,
+        model,
+        "the midterm moved to Oct 9 2pm",
+        "update_deadline",
+        {"deadline_id": _id(db, "Midterm"), "due": "Oct 9 2pm"},
+    )
+
+    moved = _row(db, "Midterm")
+    assert moved["due_at"] == datetime(2026, 10, 9, 14, 0, tzinfo=CHICAGO)
+    assert moved["due_end_time"] == time(16, 0)  # still 2 hours, not ending before it starts
+
+    await _say(
+        client,
+        db,
+        worker_ctx,
+        model,
+        "actually it's a project",
+        "update_deadline",
+        {"deadline_id": _id(db, "Midterm"), "type": "project"},
+    )
+
+    assert _row(db, "Midterm")["due_end_time"] is None
+
+
+async def test_a_deadline_the_owner_fixed_no_longer_needs_checking(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+    linked_owner: uuid.UUID,
+    cs429: uuid.UUID,
+) -> None:
+    deadline(
+        db, linked_owner, cs429, "Quiz 3", datetime(2026, 10, 20, 23, 59, tzinfo=CHICAGO), "quiz"
+    )
+    # An unsure reading of the Syllabus.
+    _sql(db, "UPDATE deadlines SET confidence = 0.5, needs_check = true WHERE title = 'Quiz 3'")
+
+    await _say(
+        client,
+        db,
+        worker_ctx,
+        model,
+        "Quiz 3 is on Oct 22",
+        "update_deadline",
+        {"deadline_id": _id(db, "Quiz 3"), "due": "Oct 22"},
+    )
+
+    assert _row(db, "Quiz 3")["needs_check"] is False

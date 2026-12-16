@@ -183,8 +183,8 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `confirm_action` | `pending_action_id`? | Executes a pending action after the user says yes; rejects expired (15 min), settled or superseded ones, and any confirm in the run that proposed it |
 | `cancel_action` | `pending_action_id`? | Marks the open pending action cancelled when the user says no |
 | `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table |
-| `add_deadline` | `course_code`, `title`, `due_at`, `type`, `on_calendar`? | Manual deadline entry; `on_calendar` creates its Calendar Event directly (projection rule), with no Pending Action |
-| `update_deadline` | `deadline_id`, `title`?, `due_at`?, `type`? | Fixes a Deadline. Never touches its Calendar Event; the result says the calendar copy, if any, was not changed |
+| `add_deadline` | `course_code`, `term`?, `title`, `due`, `end`?, `type`, `on_calendar`? | Manual deadline entry; `on_calendar` creates its Calendar Event directly (projection rule), with no Pending Action |
+| `update_deadline` | `deadline_id`, `title`?, `due`?, `end`?, `type`? | Fixes a Deadline. Never touches its Calendar Event; the result says the calendar copy, if any, was not changed |
 | `remove_deadline` | `deadline_id` | Deletes a Deadline; same calendar note as `update_deadline` |
 | `set_term_start` | `course_code`, `term_start_date`, `term_end_date`? | Answers ingestion's term-start question; resolves the Course's pending relative-date Deadlines |
 | `assign_syllabus_course` | `document_id`, `choice` (existing/new) | Answers ingestion's Course-match question and finishes that Syllabus's ingestion |
