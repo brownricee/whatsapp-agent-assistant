@@ -134,6 +134,7 @@ async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_ru
         "find_free_time",
         "create_event",
         "update_event",
+        "get_deadlines",
         "propose_action",
         "confirm_action",
         "cancel_action",

@@ -9,13 +9,16 @@ from datetime import datetime
 from enum import StrEnum
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -240,3 +243,50 @@ class Document(_Common, Base):
     page_count: Mapped[int] = mapped_column(Integer, nullable=False)
     raw_text: Mapped[str] = mapped_column(Text, nullable=False)
     detected_course: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+
+
+class DeadlineType(StrEnum):
+    """Stored as these plain strings."""
+
+    EXAM = "exam"
+    ASSIGNMENT = "assignment"
+    QUIZ = "quiz"
+    PROJECT = "project"
+    OTHER = "other"
+
+
+class Deadline(_Common, Base):
+    """A dated obligation for a Course (a Deadline), from a Syllabus or entered by the owner.
+
+    ``due_at`` is null only while a relative date waits for the term start (``week_number`` and
+    ``weekday``, 0 = Monday, kept until then). ``time_assumed``: no time was stated, so it is
+    11:59 PM in the User Timezone. ``needs_check`` Deadlines are listed under "Please check
+    these" and left out of the calendar bulk-add.
+    """
+
+    __tablename__ = "deadlines"
+    __table_args__ = (
+        Index("ix_deadlines_user_id_due_at", "user_id", "due_at"),
+        Index("ix_deadlines_course_id", "course_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False
+    )
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("documents.id", ondelete="SET NULL")
+    )
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    type: Mapped[str] = mapped_column(String, nullable=False)  # a DeadlineType value
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    time_assumed: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    week_number: Mapped[int | None] = mapped_column(Integer)
+    weekday: Mapped[int | None] = mapped_column(Integer)
+    date_text: Mapped[str] = mapped_column(Text, nullable=False)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    needs_check: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    calendar_event_id: Mapped[str | None] = mapped_column(String)

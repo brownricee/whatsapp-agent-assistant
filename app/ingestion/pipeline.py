@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Course, Document
+from app.ingestion.deadlines import extract_deadlines
 from app.ingestion.detect import DetectedCourse, DetectionFailed, detect_course
 from app.ingestion.pdf import MAX_PAGES, Page, Unreadable, UnreadablePdf, read_syllabus
 from app.integrations.whatsapp_client import MediaDownloadError, WhatsAppClient
@@ -91,15 +92,27 @@ async def ingest_syllabus(
         return NOT_A_SYLLABUS_REPLY
 
     try:
-        course = await _store(sessions, user_id, detected, filename, sha256, pages, raw_text)
+        course, document = await _store(
+            sessions, user_id, detected, filename, sha256, pages, raw_text
+        )
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
     logger.info(
         "syllabus stored",
         extra={"user_id": str(user_id), "course_id": str(course.id), "pages": len(pages)},
     )
+    found = await extract_deadlines(
+        sessions=sessions,
+        llm=llm,
+        model=model,
+        user_id=user_id,
+        inbound_message_id=inbound_message_id,
+        course_id=course.id,
+        document_id=document.id,
+        text=raw_text,
+    )
     term = f" ({course.term})" if course.term else ""
-    return f"Got the {course.code}{term} syllabus."
+    return f"Got the {course.code}{term} syllabus. {found}"
 
 
 async def _already_have(
@@ -121,7 +134,7 @@ async def _store(
     sha256: str,
     pages: list[Page],
     raw_text: str,
-) -> Course:
+) -> tuple[Course, Document]:
     """The Course (found or created) and the Syllabus, stored together or not at all.
 
     A Course with the same code and term is reused for now; the Course-match question that asks
@@ -142,18 +155,18 @@ async def _store(
             )
             session.add(course)
             await session.flush()
-        session.add(
-            Document(
-                user_id=user_id,
-                course_id=course.id,
-                filename=filename,
-                sha256=sha256,
-                page_count=len(pages),
-                raw_text=raw_text,
-                detected_course=detected.model_dump(),
-            )
+        document = Document(
+            user_id=user_id,
+            course_id=course.id,
+            filename=filename,
+            sha256=sha256,
+            page_count=len(pages),
+            raw_text=raw_text,
+            detected_course=detected.model_dump(),
         )
-    return course
+        session.add(document)
+        await session.flush()
+    return course, document
 
 
 async def _matching_course(

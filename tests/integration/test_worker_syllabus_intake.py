@@ -36,6 +36,10 @@ def detect(**fields: Any) -> tuple[int, dict[str, Any]]:
     return call_tool("report_course", {**CS429, **fields})
 
 
+NO_DEADLINES = call_tool("report_syllabus", {"deadlines": []})  # the extraction call after it
+GOT_CS429 = "Got the CS 429 (Fall 2026) syllabus. Found no deadlines for CS 429."
+
+
 async def send_pdf(
     client: httpx.AsyncClient,
     db: Engine,
@@ -78,12 +82,12 @@ async def test_a_syllabus_pdf_stores_a_course_and_a_syllabus_and_names_them_in_t
     model: ScriptedAnthropic,
     send: Any,
 ) -> None:
-    model.script([detect()])
+    model.script([detect(), NO_DEADLINES])
     pdf = syllabus_bytes("ee306-fall2019.pdf")
 
     await send_pdf(client, db, worker_ctx, media, pdf)
 
-    assert sent_bodies(send) == ["Got the CS 429 (Fall 2026) syllabus."]
+    assert sent_bodies(send) == [GOT_CS429]
     with db.connect() as conn:
         [course] = conn.execute(
             text("SELECT id, user_id, code, name, term, instructor FROM courses")
@@ -116,13 +120,16 @@ async def test_the_course_detection_call_is_an_ingestion_agent_run(
     model: ScriptedAnthropic,
     send: Any,
 ) -> None:
-    model.script([detect()])
+    model.script([detect(), NO_DEADLINES])
 
     await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
 
     with db.connect() as conn:
-        [run] = conn.execute(
-            text("SELECT kind, model, input_tokens, output_tokens, error FROM agent_runs")
+        [run, _extraction] = conn.execute(
+            text(
+                "SELECT kind, model, input_tokens, output_tokens, error FROM agent_runs "
+                "ORDER BY created_at"
+            )
         ).all()
     assert (run.kind, run.input_tokens, run.output_tokens, run.error) == ("ingestion", 10, 5, None)
     request = model.requests[0]
@@ -138,7 +145,7 @@ async def test_sending_the_same_file_again_stores_nothing_new(
     model: ScriptedAnthropic,
     send: Any,
 ) -> None:
-    model.script([detect()])
+    model.script([detect(), NO_DEADLINES])
     pdf = syllabus_bytes("ee306-fall2019.pdf")
     await send_pdf(client, db, worker_ctx, media, pdf, wamid="wamid.PDF1")
 
@@ -146,7 +153,7 @@ async def test_sending_the_same_file_again_stores_nothing_new(
 
     assert sent_bodies(send)[1] == "Already have this one."
     assert (count(db, "courses"), count(db, "documents")) == (1, 1)
-    assert len(model.requests) == 1  # no second model call for a file already known
+    assert len(model.requests) == 2  # no model call for a file already known
 
 
 async def test_another_users_copy_of_the_file_does_not_count_as_already_had(
@@ -158,7 +165,7 @@ async def test_another_users_copy_of_the_file_does_not_count_as_already_had(
     send: Any,
 ) -> None:
     pdf = syllabus_bytes("ee306-fall2019.pdf")
-    model.script([detect(), detect()])
+    model.script([detect(), NO_DEADLINES, detect(), NO_DEADLINES])
     await send_pdf(client, db, worker_ctx, media, pdf, wamid="wamid.PDF1")
     with db.begin() as conn:  # hand the stored Syllabus to a different user
         other: uuid.UUID = conn.execute(
@@ -169,7 +176,7 @@ async def test_another_users_copy_of_the_file_does_not_count_as_already_had(
 
     await send_pdf(client, db, worker_ctx, media, pdf, wamid="wamid.PDF2")
 
-    assert sent_bodies(send)[1] == "Got the CS 429 (Fall 2026) syllabus."
+    assert sent_bodies(send)[1] == GOT_CS429
     assert count(db, "documents") == 2
 
 

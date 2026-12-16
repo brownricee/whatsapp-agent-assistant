@@ -4,6 +4,7 @@ from app.agent import (
     availability_tools,
     calendar_tools,
     create_tools,
+    deadline_tools,
     pending_actions,
     update_tools,
 )
@@ -18,6 +19,7 @@ def default_registry() -> ToolRegistry:
             availability_tools.FIND_FREE_TIME,
             create_tools.CREATE_EVENT,
             update_tools.UPDATE_EVENT,
+            deadline_tools.GET_DEADLINES,
             pending_actions.PROPOSE_ACTION,
             pending_actions.CONFIRM_ACTION,
             pending_actions.CANCEL_ACTION,
