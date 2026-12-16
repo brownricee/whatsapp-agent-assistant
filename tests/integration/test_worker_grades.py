@@ -301,7 +301,7 @@ async def test_a_named_component_says_what_the_other_remaining_work_needs(
     )
 
 
-async def test_the_answer_notes_bad_weights_and_rules_it_does_not_apply(
+async def test_the_rules_apply_and_an_uncomputed_one_is_quoted_at_the_end(
     client: httpx.AsyncClient,
     db: Engine,
     worker_ctx: dict[str, Any],
@@ -312,17 +312,60 @@ async def test_the_answer_notes_bad_weights_and_rules_it_does_not_apply(
     scheme = {
         "course_code": "CS 429",
         "components": [{"name": "Exams", "weight": 0.5}, {"name": "Quizzes", "weight": 0.4}],
-        "rules": [{"kind": "drop_lowest", "component": "Quizzes", "n": 1}],
+        "rules": [
+            {"kind": "drop_lowest", "component": "Quizzes", "n": 1},
+            {"kind": "uncomputed", "source_text": "Attendance can raise a borderline grade."},
+        ],
     }
     await ask(client, db, worker_ctx, model, "set up", "set_grading_scheme", scheme)
+    await record(client, db, worker_ctx, model, "Quizzes", "Quiz 1", 40, 100)
+    await record(client, db, worker_ctx, model, "Quizzes", "Quiz 2", 80, 100)
 
-    asked = await needed(client, db, worker_ctx, model, {"target": "A"}, "what for an A?")
-    answered = await needed(client, db, worker_ctx, model, {"target": "45"}, "what for 45%?")
+    # Quiz 1 dropped: Quizzes 80, 32 points. 32 + 0.5x >= 45  ->  x >= 26 (42 without the drop)
+    result = await needed(client, db, worker_ctx, model, {"target": "45"}, "what for 45%?")
 
-    for result in (asked, answered):
-        assert result["weights_note"] == "The weights add up to 90%, not 100%. Please check them."
-        assert result["rules_note"] == (
-            "This answer uses the weights only; the course's grading rules are not applied: "
-            "the lowest Quizzes grade is dropped."
-        )
-    assert asked["needs_cutoff"] == "A"
+    assert result["answer"] == (
+        "To reach 45% in CS 429 (Fall 2026) you need 26% on Exams. Note: this course also has a "
+        "rule I can't compute: 'Attendance can raise a borderline grade.'"
+    )
+    assert result["weights_note"] == "The weights add up to 90%, not 100%. Please check them."
+    assert "rules_note" not in result
+
+
+@pytest.mark.usefixtures("cs429")
+async def test_a_minimum_capping_a_letter_the_scale_lacks_asks_for_its_cutoff(
+    client: httpx.AsyncClient, db: Engine, worker_ctx: dict[str, Any], model: ScriptedAnthropic
+) -> None:
+    scheme = {
+        "course_code": "CS 429",
+        "components": [
+            {"name": "Exams", "weight": 0.4},
+            {"name": "Final", "weight": 0.3},
+            {"name": "Quizzes", "weight": 0.3},
+        ],
+        "rules": [{"kind": "minimum", "component": "Final", "percent": 60, "consequence": "C"}],
+    }
+    await ask(client, db, worker_ctx, model, "set up", "set_grading_scheme", scheme)
+    await record(client, db, worker_ctx, model, "Exams", "Exam 1", 85, 100)
+    await record(client, db, worker_ctx, model, "Quizzes", "Quiz 1", 50, 50)
+
+    asked = await needed(client, db, worker_ctx, model, {"target": "B+", "component": "Final"})
+
+    assert asked["needs_cutoff"] == "C"
+    assert "status" not in asked
+    assert asked["message"].startswith(
+        "The CS 429 (Fall 2026) grading scale has no cutoff for C. Ask the user"
+    )
+    _, is_error = await ask(
+        client, db, worker_ctx, model, "a C is 73", "set_grading_scale",
+        {"course_code": "CS 429", "letters": [{"letter": "A-", "min_percent": 90},
+         {"letter": "B+", "min_percent": 87}, {"letter": "C", "min_percent": 73}]},
+    )  # fmt: skip
+    assert not is_error
+
+    # Exams 34 + Quizzes 30 + 0.3x >= 87  ->  x >= 76.67, over the minimum of 60
+    answered = await needed(client, db, worker_ctx, model, {"target": "B+", "component": "Final"})
+
+    assert answered["answer"] == (
+        "To reach B+ (87%) in CS 429 (Fall 2026) you need 76.7% on Final."
+    )
