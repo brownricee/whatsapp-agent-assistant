@@ -5,7 +5,8 @@ A Course has one grading scheme. The first Syllabus with weights sets it (with i
 later one with different weights is reported ("Ignored a different grading scheme in this
 file") and not stored. The Grading Scale is taken the same way: the first Syllabus that lists one
 sets it. The owner corrects or replaces any part by text (``set_grading_scheme``,
-``set_grading_scale``). Every query is scoped by ``user_id``.
+``set_grading_scale``). The owner's Grades are kept against the components: one per component and
+label, so reporting a label again corrects it. Every query is scoped by ``user_id``.
 """
 
 import math
@@ -16,11 +17,13 @@ from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import GradingComponent, GradingRuleRow, GradingScaleLetter
+from app.db.models import GradeRow, GradingComponent, GradingRuleRow, GradingScaleLetter
+from app.grading.calculator import Grade
 from app.grading.scheme import (
     Component,
     GradingRule,
     ScaleLetter,
+    UnknownComponent,
     same_name,
     scheme_lines,
 )
@@ -196,3 +199,85 @@ def _same_scale(a: list[ScaleLetter], b: list[ScaleLetter]) -> bool:
         any(same_name(x.letter, y.letter) and math.isclose(x.min_percent, y.min_percent) for y in b)
         for x in a
     )
+
+
+async def load_grades(
+    session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID
+) -> list[Grade]:
+    """The Course's Grades, each named by its component's name."""
+    rows = await session.execute(
+        select(GradeRow, GradingComponent.name)
+        .join(GradingComponent, GradingComponent.id == GradeRow.component_id)
+        .where(GradeRow.user_id == user_id, GradeRow.course_id == course_id)
+        .order_by(GradingComponent.position, GradeRow.created_at)
+    )
+    return [_grade(row, name) for row, name in rows]
+
+
+def _grade(row: GradeRow, component: str) -> Grade:
+    return Grade(component=component, label=row.label, score=row.score, max_score=row.max_score)
+
+
+async def _component(
+    session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID, name: str
+) -> GradingComponent | None:
+    rows = (
+        await session.execute(
+            select(GradingComponent).where(
+                GradingComponent.user_id == user_id, GradingComponent.course_id == course_id
+            )
+        )
+    ).scalars()
+    return next((row for row in rows if same_name(row.name, name)), None)
+
+
+async def _grade_row(
+    session: AsyncSession, user_id: uuid.UUID, component: GradingComponent, label: str
+) -> GradeRow | None:
+    rows = (
+        await session.execute(
+            select(GradeRow).where(
+                GradeRow.user_id == user_id, GradeRow.component_id == component.id
+            )
+        )
+    ).scalars()
+    return next((row for row in rows if same_name(row.label, label)), None)
+
+
+async def store_grade(
+    session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID, grade: Grade
+) -> tuple[Grade, Grade | None]:
+    """Store ``grade``, in place of the component's Grade with that label (however cased or
+    spaced) if it has one: the Grade as stored, and the one it replaced.
+    ``UnknownComponent`` when the Course has no such component."""
+    component = await _component(session, user_id, course_id, grade.component)
+    if component is None:
+        raise UnknownComponent(grade.component)
+    row = await _grade_row(session, user_id, component, grade.label)
+    replaced = None if row is None else _grade(row, component.name)
+    if row is None:
+        row = GradeRow(user_id=user_id, course_id=course_id, component_id=component.id)
+        session.add(row)
+    row.label, row.score, row.max_score = grade.label, grade.score, grade.max_score
+    await session.flush()
+    return _grade(row, component.name), replaced
+
+
+async def delete_grade(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    course_id: uuid.UUID,
+    component_name: str,
+    label: str,
+) -> Grade | None:
+    """Delete the component's Grade with that label: the Grade deleted, or None when there is
+    none. ``UnknownComponent`` when the Course has no such component."""
+    component = await _component(session, user_id, course_id, component_name)
+    if component is None:
+        raise UnknownComponent(component_name)
+    row = await _grade_row(session, user_id, component, label)
+    if row is None:
+        return None
+    await session.delete(row)
+    await session.flush()
+    return _grade(row, component.name)

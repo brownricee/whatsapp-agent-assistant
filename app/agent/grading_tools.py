@@ -45,7 +45,7 @@ class CourseInput(BaseModel):
     )
 
 
-async def _course(ctx: ToolContext, args: CourseInput, unchanged: str = "") -> Course:
+async def one_course(ctx: ToolContext, args: CourseInput, unchanged: str = "") -> Course:
     """The owner's one Course with the code (and term, if given)."""
     courses = await courses_with_code(ctx, args.course_code, args.term)
     if len(courses) > 1:
@@ -83,7 +83,7 @@ def _described(course: Course, scheme: StoredScheme) -> dict[str, Any]:
 
 
 async def get_grading_scheme(ctx: ToolContext, args: CourseInput) -> dict[str, Any]:
-    course = await _course(ctx, args)
+    course = await one_course(ctx, args)
     return _described(course, await load_scheme(ctx.session, ctx.user_id, course.id))
 
 
@@ -128,7 +128,7 @@ class SetGradingSchemeInput(CourseInput):
 
 
 async def set_grading_scheme(ctx: ToolContext, args: SetGradingSchemeInput) -> dict[str, Any]:
-    course = await _course(ctx, args, UNCHANGED)
+    course = await one_course(ctx, args, UNCHANGED)
     rules = args.rules
     if rules is None:
         stored = (await load_scheme(ctx.session, ctx.user_id, course.id)).rules
@@ -173,7 +173,7 @@ class SetGradingScaleInput(CourseInput):
 
 
 async def set_grading_scale(ctx: ToolContext, args: SetGradingScaleInput) -> dict[str, Any]:
-    course = await _course(ctx, args, UNCHANGED)
+    course = await one_course(ctx, args, UNCHANGED)
     await store_scale(ctx.session, ctx.user_id, course.id, args.letters)
     await ctx.session.commit()
     scheme = await load_scheme(ctx.session, ctx.user_id, course.id)

@@ -456,3 +456,28 @@ class GradingScaleLetter(_Common, Base):
     )
     letter: Mapped[str] = mapped_column(String, nullable=False)
     min_percent: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class GradeRow(_Common, Base):
+    """A Grade the owner reported for a Grading Component: ``score`` out of ``max_score``,
+    named by ``label`` ("Quiz 3"). Reporting the same label again corrects it. A Grade goes
+    with its component."""
+
+    __tablename__ = "grades"
+    __table_args__ = (
+        UniqueConstraint("component_id", "label", name="uq_grades_component_id_label"),
+        Index("ix_grades_user_id_course_id", "user_id", "course_id"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE"), nullable=False
+    )
+    component_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("grading_components.id", ondelete="CASCADE"), nullable=False
+    )
+    label: Mapped[str] = mapped_column(String, nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    max_score: Mapped[float] = mapped_column(Float, nullable=False)
