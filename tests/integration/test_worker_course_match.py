@@ -75,6 +75,25 @@ async def test_a_second_pdf_for_the_same_code_and_term_is_stored_with_no_course_
     assert courses[1] is None
 
 
+async def test_the_same_code_written_without_its_space_still_asks(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    model.script([detect(), NO_DEADLINES, detect(code="cs429")])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+
+    assert sent_bodies(send) == [GOT_CS429, QUESTION]
+    assert count(db, "courses") == 1
+
+
 def waiting_document(db: Engine) -> tuple[str, str]:
     """The Syllabus awaiting the answer and the Course it matched, as the agent is shown them."""
     with db.connect() as conn:
@@ -195,6 +214,27 @@ async def test_a_pdf_for_a_different_code_or_term_creates_its_course_without_ask
         assert conn.execute(
             text("SELECT count(*) FROM documents WHERE course_id IS NULL")
         ).scalar_one() == 0  # fmt: skip
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_a_waiting_syllabus_whose_course_is_gone_can_only_be_a_new_course(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    await send_two_cs429_pdfs(client, db, worker_ctx, media, model)
+    document_id, _ = waiting_document(db)
+    with db.begin() as conn:  # the matching Course is purged (its term is over)
+        conn.execute(text("DELETE FROM courses"))
+    model.script([say("Is it a new course?")])
+
+    await answer(client, db, worker_ctx, "which course was that?")
+
+    [line] = [ln for ln in model.requests[-1]["system"].splitlines() if document_id in ln]
+    assert line.endswith("matches no course any more; it can only be a new course")
 
 
 def attached_document(db: Engine) -> str:

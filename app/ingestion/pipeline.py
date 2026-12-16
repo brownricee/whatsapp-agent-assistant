@@ -2,7 +2,8 @@
 
 A deterministic pipeline, not an agent run. It runs inside the message job (under the per-user
 lock) and writes its own reply: download, size and page caps, duplicate check, read and clean the
-text, one course-detection call, then store the Course and the Syllabus in one transaction.
+text, one course-detection call, then the Deadlines extraction and one transaction that stores
+the Course, the Syllabus and its Deadlines (see ``finish_ingestion``).
 Anything unreadable, a repeat or a non-syllabus gets a short reply and stores nothing. Every query
 is scoped by ``user_id``.
 """
@@ -11,6 +12,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 
 import anthropic
 from sqlalchemy import func, select
@@ -18,10 +20,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import Course, Document
-from app.ingestion.deadlines import extract_deadlines
+from app.ingestion.deadlines import read_deadlines, store_deadlines
 from app.ingestion.detect import DetectedCourse, DetectionFailed, detect_course
 from app.ingestion.forced_call import IngestionLLM
-from app.ingestion.pdf import MAX_PAGES, Page, Unreadable, UnreadablePdf, read_syllabus
+from app.ingestion.pdf import MAX_PAGES, Unreadable, UnreadablePdf, read_syllabus
 from app.integrations.whatsapp_client import MediaDownloadError, WhatsAppClient
 
 logger = logging.getLogger(__name__)
@@ -78,31 +80,26 @@ async def ingest_syllabus(
         return UNREADABLE_REPLIES[exc.reason]
 
     raw_text = "\f".join(page.text for page in pages)
+    ingestion = IngestionLLM(
+        client=llm, model=model, sessions=sessions, message_id=inbound_message_id
+    )
     try:
-        detected = await detect_course(
-            llm=llm,
-            model=model,
-            sessions=sessions,
-            user_id=user_id,
-            message_id=inbound_message_id,
-            text=raw_text,
-        )
+        detected = await detect_course(llm=ingestion, user_id=user_id, text=raw_text)
     except DetectionFailed:
         return TRY_AGAIN_REPLY
     if detected.code is None:
         return NOT_A_SYLLABUS_REPLY
 
+    document = Document(
+        user_id=user_id,
+        filename=filename,
+        sha256=sha256,
+        page_count=len(pages),
+        raw_text=raw_text,
+        detected_course=detected.model_dump(),
+    )
     try:
-        return await _store(
-            sessions,
-            user_id,
-            detected,
-            filename,
-            sha256,
-            pages,
-            raw_text,
-            IngestionLLM(client=llm, model=model, sessions=sessions, message_id=inbound_message_id),
-        )
+        return await _store(ingestion, user_id, detected, document)
     except IntegrityError:
         return ALREADY_HAVE_REPLY  # the same file was stored since the check above
 
@@ -128,20 +125,27 @@ def course_label(course: Course) -> str:
     return f"{course.code} ({course.term})" if course.term else course.code
 
 
-async def finish_ingestion(
-    session: AsyncSession,
-    *,
-    user_id: uuid.UUID,
-    document: Document,
-    course: Course,
-    llm: IngestionLLM,
-) -> str:
-    """Finish ingesting a Syllabus now attached to ``course``; the reply that reports it.
+type Attach = Callable[[AsyncSession], Awaitable[tuple[Document, Course]]]
 
-    The one place ingestion continues once a Syllabus has its Course, whether the Course was
-    created with it or the owner picked it with ``assign_syllabus_course``. It runs inside the
-    caller's transaction; the caller commits.
+
+async def finish_ingestion(
+    *, llm: IngestionLLM, user_id: uuid.UUID, raw_text: str, attach: Attach
+) -> str:
+    """Finish ingesting a Syllabus as it gets its Course; the reply that reports it.
+
+    The one place ingestion continues once a Syllabus has its Course, whether the Course is
+    created with it or the owner picked it with ``assign_syllabus_course``. The Deadlines are
+    read first, with no transaction open (the model call is slow); then one transaction runs
+    ``attach`` (which stores or attaches the Syllabus and its Course and returns them) and
+    stores the Deadlines, so all of it is stored together or not at all.
     """
+    extraction = await read_deadlines(llm, user_id, raw_text)
+    async with llm.sessions() as session, session.begin():
+        document, course = await attach(session)
+        found = await store_deadlines(
+            session, extraction, user_id=user_id, course=course, document=document
+        )
+        label = course_label(course)
     logger.info(
         "syllabus stored",
         extra={
@@ -151,10 +155,7 @@ async def finish_ingestion(
             "pages": document.page_count,
         },
     )
-    found = await extract_deadlines(
-        session, llm=llm, user_id=user_id, course=course, document=document
-    )
-    return f"Got the {course_label(course)} syllabus. {found}"
+    return f"Got the {label} syllabus. {found}"
 
 
 async def _already_have(
@@ -169,51 +170,46 @@ async def _already_have(
 
 
 async def _store(
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: uuid.UUID,
-    detected: DetectedCourse,
-    filename: str | None,
-    sha256: str,
-    pages: list[Page],
-    raw_text: str,
-    llm: IngestionLLM,
+    llm: IngestionLLM, user_id: uuid.UUID, detected: DetectedCourse, document: Document
 ) -> str:
     """Store the Syllabus, and its Course when it is a new one; the reply to send.
 
     A Syllabus whose code and term match a Course the owner already has is stored with no Course,
     and the reply asks which it is for; ``assign_syllabus_course`` finishes it once they answer.
-    Anything else creates its Course without asking. All of it is stored together or not at all.
+    Anything else creates its Course without asking, through ``finish_ingestion``. The match is
+    checked before the write: the per-user lock keeps another message from adding a Course
+    in between.
     """
-    async with sessions() as session, session.begin():
-        document = Document(
-            user_id=user_id,
-            filename=filename,
-            sha256=sha256,
-            page_count=len(pages),
-            raw_text=raw_text,
-            detected_course=detected.model_dump(),
-        )
-        session.add(document)
+    async with llm.sessions() as session:
         matches = await matching_courses(session, user_id, detected)
-        if matches:
-            await session.flush()
-            logger.info(
-                "syllabus awaiting its course",
-                extra={"user_id": str(user_id), "document_id": str(document.id)},
-            )
-            return f"Is this for {course_label(matches[0])}, or a new course?"
+    if matches:
+        async with llm.sessions() as session, session.begin():
+            session.add(document)
+        logger.info(
+            "syllabus awaiting its course",
+            extra={"user_id": str(user_id), "document_id": str(document.id)},
+        )
+        return f"Is this for {course_label(matches[0])}, or a new course?"
+
+    async def attach(session: AsyncSession) -> tuple[Document, Course]:
         course = await new_course(session, user_id, detected)
         document.course_id = course.id
+        session.add(document)
         await session.flush()
-        return await finish_ingestion(
-            session, user_id=user_id, document=document, course=course, llm=llm
-        )
+        return document, course
+
+    return await finish_ingestion(
+        llm=llm, user_id=user_id, raw_text=document.raw_text, attach=attach
+    )
 
 
 async def matching_courses(
     session: AsyncSession, user_id: uuid.UUID, detected: DetectedCourse
 ) -> list[Course]:
-    """The owner's Courses with the detected code and term, oldest first."""
+    """The owner's Courses with the detected code (however spaced or cased) and term, oldest
+    first."""
+    if detected.code is None:
+        return []
     term = (
         func.lower(Course.term) == detected.term.lower() if detected.term else Course.term.is_(None)
     )
@@ -221,7 +217,7 @@ async def matching_courses(
         (
             await session.execute(
                 select(Course)
-                .where(Course.user_id == user_id, Course.code == detected.code, term)
+                .where(Course.user_id == user_id, Course.code_is(detected.code), term)
                 .order_by(Course.created_at)
             )
         ).scalars()

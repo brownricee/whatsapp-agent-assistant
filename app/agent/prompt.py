@@ -119,10 +119,15 @@ def build_system_prompt(
     else:
         parts.append("No pending action is open.")
     if awaiting_syllabi:
-        lines = "\n".join(
-            f"- document_id {s['document_id']} ({s['filename'] or 'unnamed file'}): matches "
-            + ", ".join(f"{c['label']} (course_id {c['id']})" for c in s["courses"])
-            for s in awaiting_syllabi
-        )
+        lines = "\n".join(_awaiting_line(s) for s in awaiting_syllabi)
         parts.append(f"Syllabi waiting for which course they are for:\n{lines}")
     return "\n\n".join(parts)
+
+
+def _awaiting_line(syllabus: dict[str, Any]) -> str:
+    """One Syllabus waiting for the Course question's answer, with the Courses it matches."""
+    head = f"- document_id {syllabus['document_id']} ({syllabus['filename'] or 'unnamed file'})"
+    if not syllabus["courses"]:  # the Course it matched is gone since it was asked
+        return f"{head}: matches no course any more; it can only be a new course"
+    courses = ", ".join(f"{c['label']} (course_id {c['id']})" for c in syllabus["courses"])
+    return f"{head}: matches {courses}"

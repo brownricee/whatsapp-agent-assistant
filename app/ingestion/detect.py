@@ -6,11 +6,9 @@ The call (retry and ``agent_runs`` logging included) is ``forced_tool_call``.
 
 import uuid
 
-import anthropic
 from pydantic import BaseModel, field_validator
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.ingestion.forced_call import ForcedCallFailed, ForcedTool, forced_tool_call
+from app.ingestion.forced_call import ForcedCallFailed, ForcedTool, IngestionLLM, forced_tool_call
 
 TOOL_NAME = "report_course"
 # The title block and course info are at the start; more text only adds cost.
@@ -58,25 +56,11 @@ _TOOL = ForcedTool(
 )
 
 
-async def detect_course(
-    *,
-    llm: anthropic.AsyncAnthropic,
-    model: str,
-    sessions: async_sessionmaker[AsyncSession],
-    user_id: uuid.UUID,
-    message_id: uuid.UUID,
-    text: str,
-) -> DetectedCourse:
+async def detect_course(*, llm: IngestionLLM, user_id: uuid.UUID, text: str) -> DetectedCourse:
     """What the model reports for ``text``; raises ``DetectionFailed`` after the retry."""
     try:
         return await forced_tool_call(
-            _TOOL,
-            llm=llm,
-            model=model,
-            sessions=sessions,
-            user_id=user_id,
-            message_id=message_id,
-            text=text[:DETECT_TEXT_CHARS],
+            _TOOL, llm=llm, user_id=user_id, text=text[:DETECT_TEXT_CHARS]
         )
     except ForcedCallFailed:
         raise DetectionFailed from None

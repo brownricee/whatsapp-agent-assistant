@@ -10,6 +10,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     Boolean,
+    ColumnElement,
     DateTime,
     Float,
     ForeignKey,
@@ -224,6 +225,13 @@ class Course(_Common, Base):
     name: Mapped[str | None] = mapped_column(String)
     term: Mapped[str | None] = mapped_column(String)  # e.g. "Fall 2026"
     instructor: Mapped[str | None] = mapped_column(String)
+
+    @classmethod
+    def code_is(cls, code: str) -> ColumnElement[bool]:
+        """The Courses whose code is ``code`` however it is spaced or cased: "CS429", "cs 429"
+        and "CS 429" are one Course code."""
+        spelled = "".join(code.split()).upper()
+        return func.upper(func.regexp_replace(cls.code, r"\s", "", "g")) == spelled
 
 
 class Document(_Common, Base):

@@ -18,6 +18,11 @@ def clock_label(moment: datetime) -> str:
     return f"{hour}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
 
 
+def moment_label(moment: datetime) -> str:
+    """ "Friday, Nov 20, 2026, 11:59 PM", in the zone ``moment`` carries."""
+    return f"{day_label(moment.date())}, {clock_label(moment)}"
+
+
 def describe_event(event: Event) -> dict[str, Any]:
     """One event as the model sees it, in the User Timezone it already carries. All-day events
     carry dates (``end`` is the last day). ``id`` is what the tools that change an event take."""
