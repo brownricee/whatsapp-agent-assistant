@@ -25,5 +25,6 @@ def default_registry() -> ToolRegistry:
             pending_actions.CONFIRM_ACTION,
             pending_actions.CANCEL_ACTION,
             syllabus_tools.ASSIGN_SYLLABUS_COURSE,
+            syllabus_tools.SET_TERM_START,
         ]
     )

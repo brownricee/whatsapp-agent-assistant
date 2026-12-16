@@ -6,7 +6,7 @@ timezone; results are aware datetimes in it.
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from dateparser.date import DateDataParser
@@ -114,6 +114,32 @@ def resolve_moment(text: str, *, now: datetime, tz: ZoneInfo) -> Moment:
         # requested time has not passed.
         wall -= timedelta(days=7)
     return Moment(localize(wall, tz), day_only)
+
+
+@dataclass(frozen=True)
+class Term:
+    """A Course's term: ``start`` is its first day of classes, ``end`` (when known) its last day,
+    finals included. Both days are inside the term.
+
+    A Syllabus's relative dates ("Week 6, Thursday") count weeks from the Monday-to-Sunday week
+    holding ``start``: that is Week 1, even when classes begin mid-week.
+    """
+
+    start: date
+    end: date | None = None
+
+    def day(self, *, week: int, weekday: int) -> date:
+        """The day of ``weekday`` (0 = Monday) in Week ``week`` of this term."""
+        monday = self.start - timedelta(days=self.start.weekday())
+        return monday + timedelta(weeks=week - 1, days=weekday)
+
+    def due(self, *, week: int, weekday: int, at: time, tz: ZoneInfo) -> datetime:
+        """``day`` at the wall-clock time ``at`` in ``tz`` (see ``localize`` for DST changes)."""
+        return localize(datetime.combine(self.day(week=week, weekday=weekday), at), tz)
+
+    def contains(self, day: date) -> bool:
+        """Whether ``day`` falls in the term; with no known end, any day from the start does."""
+        return self.start <= day and (self.end is None or day <= self.end)
 
 
 def _midnight(day: datetime, tz: ZoneInfo) -> datetime:
