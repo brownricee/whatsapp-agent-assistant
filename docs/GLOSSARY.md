@@ -41,12 +41,16 @@ The academic term a Course belongs to while it is still running. Courses from ea
 _Avoid_: Active semester, live term
 
 **Syllabus**:
-A single uploaded course document. A Course can have several, each with its own deadlines and grading components. If a new Syllabus matches an existing Course, the assistant asks the user which Course it belongs to and never assumes.
+A single uploaded course document. A Course can have several, each contributing Deadlines; the Course's grading scheme comes from the first one that states weights. If a new Syllabus matches the code and term of an existing Course, the assistant asks the user whether it belongs to that Course or a new one, and never assumes; a Syllabus for a clearly new Course creates that Course without asking.
 _Avoid_: Document, file, outline
 
 **Grading Component**:
-A weighted part of a Course's grade (e.g. Midterm, 30%), extracted from a Syllabus.
+A weighted part of a Course's grade (e.g. Midterm, 30%). A Course has one set of them, its grading scheme, taken from the first Syllabus that states weights; the user can correct or replace it, and a later Syllabus never changes it silently.
 _Avoid_: Category, grade item
+
+**Grading Rule**:
+A Syllabus rule that changes how Grades combine beyond the weights, e.g. drop the lowest quiz, or the final replaces the lowest midterm if higher. A rule the assistant cannot compute is kept word for word and mentioned with every grade calculation for that Course, never silently ignored.
+_Avoid_: Grading policy (a policy is syllabus text such as the late policy), curve
 
 **Grading Scale**:
 The minimum percent needed for each letter grade in a Course (e.g. A ≥ 90). Taken from the Syllabus, or asked of the user when the Syllabus omits it; never assumed.
