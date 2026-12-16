@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ingestion.forced_call import IngestionLLM
 from app.integrations.google_calendar import CalendarError, GoogleAccessLost
 from app.user_calendar import UserCalendar
 
@@ -38,6 +39,8 @@ class ToolContext:
     calendar: UserCalendar
     now: datetime  # aware
     inbound_message_id: uuid.UUID
+    # How ingestion steps a tool finishes (``assign_syllabus_course``) call the model.
+    ingestion: IngestionLLM | None = None
 
     @property
     def tz(self) -> ZoneInfo:
