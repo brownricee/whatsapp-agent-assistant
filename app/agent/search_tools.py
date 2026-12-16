@@ -2,17 +2,21 @@
 
 Two rankings of the same chunks, fused by reciprocal rank fusion (k = 60) into the top 5:
 
-- ``vector_search``: nearest by cosine distance to the question's Voyage embedding (HNSW index).
-  Finds a section worded differently from the question ("can I turn stuff in late?").
+- ``vector_search``: nearest by cosine distance to the question's Voyage embedding (HNSW index),
+  down to ``MIN_SIMILARITY``. Finds a section worded differently from the question ("what if I
+  submit after the due date?" finds "Late Work").
 - ``keyword_search``: Postgres full-text search (``english`` configuration, ``ts_rank``). The
-  question's words are matched with OR, not AND, so "late policy" still finds a section that says
-  "late" but never "policy"; more matching words rank higher.
+  sections with every word of the question; when none has them all, those with any of them, so
+  "late penalty" still finds a section that says "late" but never "penalty".
 
-The question is embedded while the keyword search runs. When it cannot be embedded (Voyage fails,
-or no ``VOYAGE_API_KEY``), the search is keyword only; a chunk stored with no embedding is only
-ever found by its words. Only chunks of the owner's Courses are searched (a Syllabus still waiting
-for its Course is not), and only those of one Course when a course code is given. Each result
-carries what the agent cites: "CS 429 syllabus, Late Work (p. 3)".
+The keyword query runs on a session of its own while the question is embedded, and the vector
+query then runs on another, so the two queries run side by side. When the question cannot be
+embedded (Voyage fails, or no ``VOYAGE_API_KEY``), the search is keyword only; a chunk stored
+with no embedding is only ever found by its words. When neither side finds anything the result
+says the syllabus doesn't say. Only chunks of the owner's Courses are searched (a Syllabus still
+waiting for its Course is not), and only those of one Course when a course code is given (an
+unknown code is a tool error). Each result carries what the agent cites: "CS 429 syllabus, Late
+Work (p. 3)".
 """
 
 import asyncio
@@ -23,12 +27,14 @@ from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import Select, Text, cast, func, select
+from sqlalchemy import ColumnElement, Select, Text, cast, func, select
 from sqlalchemy.dialects.postgresql import TSQUERY
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent.deadline_tools import courses_with_code
 from app.agent.tools import Tool, ToolContext, ToolError
 from app.db.models import Chunk, Course
+from app.ingestion.chunk import section_name
 from app.integrations.voyage import EmbeddingFailed, VoyageClient
 
 logger = logging.getLogger(__name__)
@@ -36,6 +42,12 @@ logger = logging.getLogger(__name__)
 TOP_K = 5
 CANDIDATES = 20  # taken from each of the vector and full-text rankings before fusing
 RRF_K = 60
+# The least cosine similarity (1 - cosine distance) a chunk needs to the question to be a vector
+# candidate. voyage-3.5-lite rates unrelated texts around 0.1 to 0.3 alike and a passage that
+# answers the question well above that; without a floor the vector side returns every chunk, so
+# "the syllabus doesn't say" could never come from the search. Set low on purpose: a weak passage
+# the model then judges costs less than a right one dropped. To be tuned with the evals.
+MIN_SIMILARITY = 0.3
 NOTHING_FOUND = (
     "Nothing in the syllabus matches. Tell the user the syllabus doesn't say; do not answer "
     "from general knowledge."
@@ -48,16 +60,16 @@ class SyllabusHit:
 
     chunk_id: uuid.UUID
     course_code: str
-    section: str
+    section: str | None  # its heading; None for text under no heading
     page: int
     content: str
 
     @property
     def citation(self) -> str:
-        """ "CS 429 syllabus, Late Work (p. 3)", or "CS 429 syllabus, p. 3" for a chunk named by
-        its page."""
-        if self.section == f"p. {self.page}":
-            return f"{self.course_code} syllabus, {self.section}"
+        """ "CS 429 syllabus, Late Work (p. 3)", or "CS 429 syllabus, p. 3" for text under no
+        heading."""
+        if self.section is None:
+            return f"{self.course_code} syllabus, p. {self.page}"
         return f"{self.course_code} syllabus, {self.section} (p. {self.page})"
 
 
@@ -100,20 +112,32 @@ async def keyword_search(
     session: AsyncSession,
     user_id: uuid.UUID,
     query: str,
-    course_ids: list[uuid.UUID] | None = None,
-    limit: int = TOP_K,
+    course_ids: list[uuid.UUID] | None,
+    limit: int,
 ) -> list[SyllabusHit]:
-    """The owner's chunks that share a word with ``query``, best first by ``ts_rank``; only
-    those of ``course_ids`` when given."""
-    # plainto_tsquery stems the words and drops stop words, joined with AND ('late' & 'polici');
-    # any of them may match instead. (Cast back as is: the words are stemmed already.)
-    words = cast(func.plainto_tsquery("english", query), Text)
-    any_word = cast(func.replace(words, "&", "|"), TSQUERY)
-    rank = func.ts_rank(Chunk.tsv, any_word)
+    """The owner's chunks that have every word of ``query``, best first by ``ts_rank``; when none
+    has them all, those that have any of them. Only those of ``course_ids`` when given."""
+    # plainto_tsquery stems the words and drops stop words, joined with AND ('late' & 'polici').
+    every_word = func.plainto_tsquery("english", query)
+    hits = await _matching(session, user_id, every_word, course_ids, limit)
+    if hits:
+        return hits
+    # The same words joined with OR. (Cast back as is: they are stemmed already.)
+    any_word = cast(func.replace(cast(every_word, Text), "&", "|"), TSQUERY)
+    return await _matching(session, user_id, any_word, course_ids, limit)
+
+
+async def _matching(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    words: ColumnElement[Any],
+    course_ids: list[uuid.UUID] | None,
+    limit: int,
+) -> list[SyllabusHit]:
     statement = (
         _owners_chunks(user_id, course_ids)
-        .where(Chunk.tsv.op("@@")(any_word))
-        .order_by(rank.desc(), Chunk.page_start, Chunk.id)
+        .where(Chunk.tsv.op("@@")(words))
+        .order_by(func.ts_rank(Chunk.tsv, words).desc(), Chunk.page_start, Chunk.id)
         .limit(limit)
     )
     return await _hits(session, statement)
@@ -123,15 +147,15 @@ async def vector_search(
     session: AsyncSession,
     user_id: uuid.UUID,
     query_vector: list[float],
-    course_ids: list[uuid.UUID] | None = None,
-    limit: int = TOP_K,
+    course_ids: list[uuid.UUID] | None,
+    limit: int,
 ) -> list[SyllabusHit]:
-    """The owner's chunks that have an embedding, nearest to ``query_vector`` first (cosine
-    distance); only those of ``course_ids`` when given."""
+    """The owner's chunks that have an embedding at least ``MIN_SIMILARITY`` alike to
+    ``query_vector``, nearest first (cosine distance); only those of ``course_ids`` when given."""
     distance = Chunk.embedding.cosine_distance(query_vector)
     statement = (
         _owners_chunks(user_id, course_ids)
-        .where(Chunk.embedding.is_not(None))
+        .where(Chunk.embedding.is_not(None), distance <= 1 - MIN_SIMILARITY)
         .order_by(distance, Chunk.id)
         .limit(limit)
     )
@@ -139,21 +163,28 @@ async def vector_search(
 
 
 async def hybrid_search(
-    session: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
     voyage: VoyageClient | None,
     user_id: uuid.UUID,
     query: str,
-    course_ids: list[uuid.UUID] | None = None,
+    course_ids: list[uuid.UUID] | None,
 ) -> list[SyllabusHit]:
     """The top ``TOP_K`` of the vector and keyword rankings (``CANDIDATES`` each), fused by RRF;
-    keyword only when the question cannot be embedded."""
-    keyword_hits, query_vector = await asyncio.gather(
-        keyword_search(session, user_id, query, course_ids, CANDIDATES),
-        _embed_query(voyage, user_id, query),
-    )
-    vector_hits = []
-    if query_vector is not None:
-        vector_hits = await vector_search(session, user_id, query_vector, course_ids, CANDIDATES)
+    keyword only when the question cannot be embedded. The keyword query runs on a session of its
+    own while the question is embedded and then the vector query runs on another."""
+
+    async def by_keyword() -> list[SyllabusHit]:
+        async with sessions() as session:
+            return await keyword_search(session, user_id, query, course_ids, CANDIDATES)
+
+    async def by_meaning() -> list[SyllabusHit]:
+        query_vector = await _embed_query(voyage, user_id, query)
+        if query_vector is None:
+            return []
+        async with sessions() as session:
+            return await vector_search(session, user_id, query_vector, course_ids, CANDIDATES)
+
+    keyword_hits, vector_hits = await asyncio.gather(by_keyword(), by_meaning())
     by_id = {hit.chunk_id: hit for hit in [*vector_hits, *keyword_hits]}
     fused = reciprocal_rank_fusion(
         [[hit.chunk_id for hit in vector_hits], [hit.chunk_id for hit in keyword_hits]]
@@ -189,29 +220,18 @@ class SearchSyllabusInput(BaseModel):
     )
 
 
-async def _course_ids(ctx: ToolContext, code: str) -> list[uuid.UUID]:
-    ids = list(
-        (
-            await ctx.session.execute(
-                select(Course.id).where(Course.user_id == ctx.user_id, Course.code_is(code))
-            )
-        ).scalars()
-    )
-    if not ids:
-        raise ToolError(f"The user has no course {code}. Ask which course they mean.")
-    return ids
-
-
 async def search_syllabus(ctx: ToolContext, args: SearchSyllabusInput) -> dict[str, Any]:
     course_ids = None
     if args.course_code is not None:
-        course_ids = await _course_ids(ctx, args.course_code)
-    hits = await hybrid_search(ctx.session, ctx.voyage, ctx.user_id, args.query, course_ids)
+        course_ids = [c.id for c in await courses_with_code(ctx, args.course_code)]
+    if ctx.sessions is None:
+        raise ToolError("Syllabus search is unavailable right now. Tell the user to try again.")
+    hits = await hybrid_search(ctx.sessions, ctx.voyage, ctx.user_id, args.query, course_ids)
     result: dict[str, Any] = {
         "results": [
             {
                 "course": hit.course_code,
-                "section": hit.section,
+                "section": section_name(hit.section, hit.page),
                 "page": hit.page,
                 "citation": hit.citation,
                 "content": hit.content,

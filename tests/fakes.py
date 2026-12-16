@@ -415,16 +415,21 @@ class FakeWhatsAppMedia:
 
 VOYAGE_URL = "https://api.voyageai.com/v1/embeddings"
 VOYAGE_DIM = 1024
-_NOISE_FROM = 512  # topic axes below this, hashed noise from here up
+_NOISE_FROM = 512  # the shared axis and topic axes below this, hashed noise from here up
+_SHARED = 0.13  # on axis 0 for every text: unrelated texts are about 0.2 alike, as real ones are
+_NOISE = 0.02
 
 
 class FakeVoyage:
     """Voyage AI's embeddings endpoint with deterministic vectors that a test can make similar.
 
     ``relate(*phrases)`` adds a topic: every text containing any of the phrases (ignoring case)
-    gets 1.0 on that topic's axis, so "can I turn stuff in late" and "after the due date" can be
-    made neighbours. Every text also gets small noise from a hash of it, so each text has its own
-    vector and unrelated texts are near-orthogonal. Vectors are unit length, as Voyage's are.
+    gets 1.0 on that topic's axis, so "what if I submit after the due date?" and "late work" can
+    be made neighbours (cosine similarity about 0.9). Every text also gets small noise from a hash
+    of it, so each text has its own vector, and a small value on one shared axis, so texts with no
+    topic in common are about 0.2 alike (real embeddings of unrelated texts are not orthogonal
+    either) and a text with a topic and one without are under 0.1 alike. Vectors are unit length,
+    as Voyage's are.
     Insists on the Bearer key and on ``output_dimension``; ``fail_with`` answers every request
     with that status. Records every request body.
     """
@@ -447,12 +452,13 @@ class FakeVoyage:
     def vector(self, text: str) -> list[float]:
         lowered = text.lower()
         values = [0.0] * VOYAGE_DIM
-        for axis, phrases in enumerate(self._topics):
+        values[0] = _SHARED
+        for axis, phrases in enumerate(self._topics, start=1):
             if any(p in lowered for p in phrases):
                 values[axis] = 1.0
         noise = random.Random(hashlib.sha256(text.encode()).digest())  # noqa: S311
         for axis in range(_NOISE_FROM, VOYAGE_DIM):
-            values[axis] = noise.uniform(-0.02, 0.02)
+            values[axis] = noise.uniform(-_NOISE, _NOISE)
         norm = math.sqrt(sum(v * v for v in values))
         return [v / norm for v in values]
 

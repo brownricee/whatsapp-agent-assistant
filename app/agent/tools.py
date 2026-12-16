@@ -15,7 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ingestion.forced_call import IngestionLLM
 from app.integrations.google_calendar import CalendarError, GoogleAccessLost
@@ -42,6 +42,8 @@ class ToolContext:
     inbound_message_id: uuid.UUID
     # How ingestion steps a tool finishes (``assign_syllabus_course``) call the model.
     ingestion: IngestionLLM | None = None
+    # Sessions of its own for a tool that runs queries side by side (``search_syllabus``).
+    sessions: async_sessionmaker[AsyncSession] | None = None
     # How search_syllabus embeds the question; None when no VOYAGE_API_KEY is set (keyword only).
     voyage: VoyageClient | None = None
 

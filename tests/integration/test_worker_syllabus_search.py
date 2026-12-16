@@ -51,13 +51,13 @@ def chunk(
     db: Engine,
     user_id: uuid.UUID,
     course_id: uuid.UUID,
-    section: str,
+    section: str | None,
     page: int,
     content: str,
     embedding: list[float] | None = None,
 ) -> None:
     """A stored chunk of a Syllabus of ``course_id`` (its own Syllabus row, one per chunk), with
-    ``embedding`` when given."""
+    ``embedding`` when given; ``section`` None for text under no heading."""
     with db.begin() as conn:
         document_id: uuid.UUID = conn.execute(
             text(
@@ -222,6 +222,67 @@ async def test_a_course_code_limits_the_search_to_that_course(
     )
 
     assert [r["course"] for r in result["results"]] == ["CS 439"]
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_sections_with_every_word_of_the_question_are_all_that_is_returned(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+) -> None:
+    cs429 = course(db, linked_owner, "CS 429")
+    chunk(db, linked_owner, cs429, "Late Work", 3, "Late work loses 10% per day; late is late.")
+    chunk(db, linked_owner, cs429, "Grading", 1, "Exams are 60% of the grade.")
+    chunk(db, linked_owner, cs429, "Make-up Exams", 4, "A late exam needs a doctor's note.")
+
+    result, _ = await ask(
+        client, db, worker_ctx, model, "can I take the exam late?", {"query": "late exam"}
+    )
+
+    # Each of the others has one of the words, and "Late Work" has "late" more often.
+    assert [r["section"] for r in result["results"]] == ["Make-up Exams"]
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_when_no_section_has_every_word_any_word_is_enough(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+) -> None:
+    cs429 = course(db, linked_owner, "CS 429")
+    chunk(db, linked_owner, cs429, "Late Work", 3, "Late work loses 10% per day; late is late.")
+    chunk(db, linked_owner, cs429, "Grading", 1, "Exams are 60% of the grade.")
+    chunk(db, linked_owner, cs429, "Attendance", 2, "Attendance is taken in every lecture.")
+
+    result, _ = await ask(
+        client, db, worker_ctx, model, "what's the late penalty?", {"query": "late penalty"}
+    )
+
+    # No section says "penalty"; the ones that say "late" are found.
+    assert [r["section"] for r in result["results"]] == ["Late Work"]
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_text_under_no_heading_is_cited_by_its_page(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+) -> None:
+    cs429 = course(db, linked_owner, "CS 429")
+    chunk(db, linked_owner, cs429, None, 2, "Attendance is taken in every lecture.")
+
+    result, _ = await ask(
+        client, db, worker_ctx, model, "is attendance taken?", {"query": "attendance"}
+    )
+
+    [hit] = result["results"]
+    assert (hit["section"], hit["citation"]) == ("p. 2", "CS 429 syllabus, p. 2")
 
 
 @pytest.mark.usefixtures("calendar")

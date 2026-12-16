@@ -31,8 +31,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from app.core.config import EMBEDDING_COLUMN_DIM
 from app.core.dates import RelativeDay, Term
+
+# The size of the ``chunks.embedding`` vector column (migration 0011); ``EMBEDDING_DIM`` must
+# equal it (the settings check this at startup), and a new size needs a migration.
+EMBEDDING_COLUMN_DIM = 1024
 
 
 class Base(DeclarativeBase):
@@ -315,12 +318,12 @@ class Chunk(_Common, Base):
     course_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("courses.id", ondelete="CASCADE")
     )
-    section: Mapped[str] = mapped_column(Text, nullable=False)  # the heading, or "p. N"
+    section: Mapped[str | None] = mapped_column(Text)  # the heading; null under no heading
     page_start: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     tsv: Mapped[str] = mapped_column(
         TSVECTOR,
-        Computed("to_tsvector('english', section || ' ' || content)", persisted=True),
+        Computed("to_tsvector('english', coalesce(section, '') || ' ' || content)", persisted=True),
         nullable=False,
     )
     # The Voyage vector of "<course code> — <section>: <content>" (HNSW index, cosine); null
