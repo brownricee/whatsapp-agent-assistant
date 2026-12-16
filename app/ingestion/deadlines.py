@@ -1,4 +1,4 @@
-"""Structured extraction of a Syllabus's Deadlines, once its Course and Syllabus are stored.
+"""Structured extraction of a Syllabus's Deadlines, once the Syllabus has its Course.
 
 One forced tool call (``forced_tool_call``: retried once when the answer does not validate,
 logged as an ingestion ``agent_runs`` row) returns the Deadlines; they are stored in one
@@ -15,15 +15,19 @@ from datetime import time as time_of_day
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import anthropic
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.event_text import clock_label, day_label
 from app.core.dates import localize
-from app.db.models import Course, Deadline, DeadlineType, User
-from app.ingestion.forced_call import ForcedCallFailed, ForcedTool, forced_tool_call
+from app.db.models import Course, Deadline, DeadlineType, Document, User
+from app.ingestion.forced_call import (
+    ForcedCallFailed,
+    ForcedTool,
+    IngestionLLM,
+    forced_tool_call,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,50 +89,42 @@ _TOOL = ForcedTool(
 
 
 async def extract_deadlines(
+    session: AsyncSession,
     *,
-    sessions: async_sessionmaker[AsyncSession],
-    llm: anthropic.AsyncAnthropic,
-    model: str,
+    llm: IngestionLLM,
     user_id: uuid.UUID,
-    inbound_message_id: uuid.UUID,
-    course_id: uuid.UUID,
-    document_id: uuid.UUID,
-    text: str,
+    course: Course,
+    document: Document,
 ) -> str:
-    """Extract and store the Deadlines of a Syllabus already attached to its Course; the
-    deadlines part of the reply ("Found 3 deadlines for CS 429." and "Please check these")."""
+    """Extract the Deadlines of a Syllabus attached to ``course`` and add them to ``session``
+    (the caller's transaction; the caller commits); the deadlines part of the reply ("Found 3
+    deadlines for CS 429." and "Please check these")."""
     try:
         extraction = await forced_tool_call(
             _TOOL,
-            llm=llm,
-            model=model,
-            sessions=sessions,
+            llm=llm.client,
+            model=llm.model,
+            sessions=llm.sessions,
             user_id=user_id,
-            message_id=inbound_message_id,
-            text=text,
+            message_id=llm.message_id,
+            text=document.raw_text,
         )
     except ForcedCallFailed:
         return EXTRACTION_FAILED
 
-    async with sessions() as session, session.begin():
-        course = (
-            await session.execute(
-                select(Course).where(Course.user_id == user_id, Course.id == course_id)
-            )
-        ).scalar_one()
-        tz = await _user_timezone(session, user_id)
-        deadlines = [
-            _deadline(found, user_id, course_id, document_id, tz)
-            for found in extraction.deadlines
-            if found.resolved_date is not None  # relative dates wait for term dates
-        ]
-        session.add_all(deadlines)
-        code = course.code
+    tz = await _user_timezone(session, user_id)
+    deadlines = [
+        _deadline(found, user_id, course.id, document.id, tz)
+        for found in extraction.deadlines
+        if found.resolved_date is not None  # relative dates wait for term dates
+    ]
+    session.add_all(deadlines)
+    await session.flush()
     logger.info(
         "deadlines stored",
-        extra={"user_id": str(user_id), "course_id": str(course_id), "count": len(deadlines)},
+        extra={"user_id": str(user_id), "course_id": str(course.id), "count": len(deadlines)},
     )
-    return _summary(code, deadlines, tz)
+    return _summary(course.code, deadlines, tz)
 
 
 def _deadline(

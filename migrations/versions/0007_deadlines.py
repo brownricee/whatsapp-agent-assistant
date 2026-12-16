@@ -1,16 +1,13 @@
 """deadlines (Deadlines from a Syllabus, #49)
 
-Revision ID: 0008
+Revision ID: 0007
 Revises: 0006
-
-``down_revision`` is 0006 on this branch; 0007 (the Course-match question, #48) is re-chained
-before it when the two branches merge.
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0008"
+revision = "0007"
 down_revision = "0006"
 branch_labels = None
 depends_on = None

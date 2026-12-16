@@ -31,6 +31,17 @@ class ForcedCallFailed(Exception):
 
 
 @dataclass(frozen=True)
+class IngestionLLM:
+    """What an ingestion step needs to call the model: the client, ``LLM_MODEL``, and where its
+    ``agent_runs`` rows go (their own transactions, for the inbound message being handled)."""
+
+    client: anthropic.AsyncAnthropic
+    model: str
+    sessions: async_sessionmaker[AsyncSession]
+    message_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class ForcedTool[OutputT: BaseModel]:
     """The tool the model is made to call, and the model its input must validate as."""
 

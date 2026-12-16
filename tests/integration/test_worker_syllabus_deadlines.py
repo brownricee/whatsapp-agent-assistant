@@ -6,6 +6,7 @@ Graph send and media routes and the scripted model, which plays both the forced 
 and extraction calls). What is checked is the reply and the stored Deadlines.
 """
 
+import uuid
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,10 +15,11 @@ import httpx
 import pytest
 from sqlalchemy import Engine, text
 
-from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool
+from app.worker import process_message
+from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool, say, tool_result
 from tests.integration.test_worker_syllabus_intake import detect, send_pdf
 from tests.pdfs import syllabus_bytes
-from tests.support import SEND_URL, send_ok, sent_bodies
+from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
 
@@ -198,3 +200,50 @@ async def test_a_second_invalid_extraction_apologises_and_stores_no_deadlines_bu
         assert conn.execute(text("SELECT code FROM courses")).scalar_one() == "CS 429"
         assert conn.execute(text("SELECT count(*) FROM documents")).scalar_one() == 1
     assert len(model.requests) == 3  # one detection, two extraction attempts, no more
+
+
+@pytest.mark.usefixtures("calendar")
+async def test_answering_the_course_question_extracts_the_deadlines_and_reports_them(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    model.script([detect(), extract(HW1), detect()])
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+    await send_pdf(
+        client, db, worker_ctx, media, syllabus_bytes("cs303e-fall2018.pdf"), wamid="wamid.PDF2"
+    )
+    with db.connect() as conn:
+        document_id: uuid.UUID = conn.execute(
+            text("SELECT id FROM documents WHERE course_id IS NULL")
+        ).scalar_one()
+        course_id: uuid.UUID = conn.execute(text("SELECT id FROM courses")).scalar_one()
+    model.script(
+        [
+            call_tool(
+                "assign_syllabus_course",
+                {"document_id": str(document_id), "course_id": str(course_id)},
+            ),
+            extract(MIDTERM, QUIZ3),
+            say("Done."),
+        ]
+    )
+
+    inbound_id = await receive_text(client, db, "wamid.IN1", "same course")
+    await process_message(worker_ctx, str(inbound_id))
+
+    assert tool_result(model.requests[-1])["outcome"] == (
+        "Got the CS 429 (Fall 2026) syllabus. Found 2 deadlines for CS 429.\n"
+        "Please check these:\n"
+        "- Quiz 3: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)"
+    )
+    assert model.requests[-2]["tool_choice"] == {"type": "tool", "name": "report_syllabus"}
+    rows = stored_deadlines(db)
+    assert [(r.title, r.document_id) for r in rows if r.document_id == document_id] == [
+        ("Midterm 1", document_id),
+        ("Quiz 3", document_id),
+    ]
+    assert {r.course_id for r in rows} == {course_id}

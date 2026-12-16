@@ -298,5 +298,12 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Headers and footers:** one of the first or last two lines of a page whose digits-masked text repeats on at least half the pages (three pages minimum).
 - **`raw_text`** is the cleaned pages joined by form feeds, so a later step can split it back into pages.
 - **Documents count against the rate limit**, as they cost an LLM call.
-- **A Course with the same code and term is reused for now** (no question yet). The Course-match question and the "new course" choice are #48; no unique index on (user, code, term) was added for that reason.
+- **A Course with the same code and term is reused for now** (no question yet). The Course-match question and the "new course" choice are #48; no unique index on (user, code, term) was added for that reason. (Superseded by #48, below.)
 - **Tests run the real pipeline over `respx`:** `FakeWhatsAppMedia` serves fixture bytes; real UT syllabi live in `tests/fixtures/syllabi`; scanned, locked and long PDFs are built with PyMuPDF in `tests/pdfs.py`.
+
+### Course-match question (#48)
+
+- **"Waiting for the answer" is a Syllabus with no Course.** Every stored Syllabus gets its Course at once unless its code and term match one the owner already has, so `documents.course_id IS NULL` is the open question; no new column or migration. The reply asks about the oldest matching Course.
+- **The agent is shown the question, not told to remember it.** The system prompt lists each waiting Syllabus (`document_id`) with the Courses it matches (`course_id`); `assign_syllabus_course` takes the document id and either a `course_id` (any of the owner's Courses) or `new_course: true`. "New course" creates a second Course with the same code and term, which is why there is still no unique index on them.
+- **`pipeline.finish_ingestion` is the one place ingestion continues once a Syllabus has its Course**, called both for a new Course at intake and by `assign_syllabus_course`, inside the caller's transaction. For now it only produces "Got the ... syllabus."; deadline extraction (#49) hooks in there.
+- **Refusals:** a Syllabus that already has a Course, or that belongs to another user (indistinguishable from one that does not exist), is refused with nothing changed.
