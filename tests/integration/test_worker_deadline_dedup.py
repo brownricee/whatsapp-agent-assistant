@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner", "cal
 
 HOMEWORK_1 = deadline("Homework 1", "assignment", "2026-09-11")
 HOMEWORK_3 = deadline("Homework 3", "assignment", "2026-09-25")
-MIDTERM_1 = deadline("Midterm 1", "exam", "2026-10-08", time="19:00")
+MIDTERM_1 = deadline("Midterm 1", "exam", "2026-10-08", time="19:00", end_time="21:00")
 
 
 @pytest.fixture
@@ -103,7 +103,10 @@ async def test_a_second_syllabus_for_the_same_course_stores_only_new_deadlines_a
     )
 
     assert result["outcome"] == (
-        "Got the CS 429 (Fall 2026) syllabus. Found 3 deadlines for CS 429: 1 new, 2 already known."
+        "Got the CS 429 (Fall 2026) syllabus. "
+        "Found 3 deadlines for CS 429: 1 new, 2 already known.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     )
     rows = stored(db)
     assert [(r.syllabus, r.title) for r in rows] == [
@@ -164,7 +167,9 @@ async def test_the_same_title_on_another_date_or_another_number_on_the_same_date
         ],
     )
 
-    assert result["outcome"].endswith("Found 3 deadlines for CS 429.")
+    assert result["outcome"].endswith(
+        "Found 3 deadlines for CS 429.\n\nAdd 3 deadlines to your calendar? Reply yes or no."
+    )
     rows = stored(db)
     assert sorted((r.syllabus, r.title, r.type) for r in rows) == [
         (1, "Homework 3", "assignment"),
@@ -235,7 +240,9 @@ async def test_a_deadline_listed_twice_in_one_syllabus_is_stored_once(
     assert sent_bodies(send) == [
         "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429.\n"
         "When does the term start for CS 429? I need the first day of classes to date "
-        "1 deadline given by week."
+        "1 deadline given by week.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     ]
     assert [r.title for r in stored(db)] == ["Homework 1", "Homework 3"]
 
@@ -254,12 +261,17 @@ async def test_a_title_whose_words_are_all_in_the_other_on_the_same_date_is_alre
         worker_ctx,
         media,
         model,
-        first=[deadline("Midterm", "exam", "2026-10-08", time="19:00")],
+        first=[deadline("Midterm", "exam", "2026-10-08", time="19:00", end_time="21:00")],
         second=[
-            deadline("Midterm Exam", "exam", "2026-10-08", time="19:00"),
-            deadline("Midterm 2 Exam", "exam", "2026-10-08", time="19:00"),  # numbers differ
+            deadline("Midterm Exam", "exam", "2026-10-08", time="19:00", end_time="21:00"),
+            deadline(
+                "Midterm 2 Exam", "exam", "2026-10-08", time="19:00", end_time="21:00"
+            ),  # numbers differ
         ],
     )
 
-    assert result["outcome"].endswith("Found 2 deadlines for CS 429: 1 new, 1 already known.")
+    assert result["outcome"].endswith(
+        "Found 2 deadlines for CS 429: 1 new, 1 already known.\n\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
+    )
     assert [(r.syllabus, r.title) for r in stored(db)] == [(1, "Midterm"), (2, "Midterm 2 Exam")]

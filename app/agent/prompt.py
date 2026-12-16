@@ -60,6 +60,11 @@ RULES = (
     "if they say no, call cancel_action. If they say yes and none is open, call confirm_action "
     "without an id and tell them what it says (for example that it expired). Report the "
     "result as it is: if the event was already gone, say so.\n"
+    '- To put stored Deadlines on the calendar ("add those too" after a syllabus, the ones '
+    "that needed checking, or ones given a date later), get their ids from get_deadlines, "
+    "set_term_start or assign_syllabus_course and call propose_action with action_type "
+    "add_deadlines_to_calendar; show the summary and ask yes or no. Ones already on the "
+    "calendar are skipped. After the yes, report what was added and name any that failed.\n"
     "- Answer what's due (exams, assignments, quizzes, projects) from get_deadlines, never "
     "from the calendar. List them in due order with course, title and absolute date; mark "
     "assumed times and ones that need checking. If it returns none, say plainly nothing is "

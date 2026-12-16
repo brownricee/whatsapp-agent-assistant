@@ -45,7 +45,7 @@ def extract(*deadlines: dict[str, Any], **term: str) -> tuple[int, dict[str, Any
 
 
 HW3 = by_week("Homework 3", "assignment", 6, "Thursday")
-MIDTERM = by_week("Midterm 1", "exam", 8, "Wednesday", time="19:00")
+MIDTERM = by_week("Midterm 1", "exam", 8, "Wednesday", time="19:00", end_time="21:00")
 
 
 def stored(db: Engine) -> list[Any]:
@@ -84,7 +84,9 @@ async def test_relative_dates_in_a_known_ut_term_are_stored_with_their_due_dates
     await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
 
     assert sent_bodies(send) == [
-        "Got the CS 429 (Fall 2026) syllabus. Found 2 deadlines for CS 429."
+        "Got the CS 429 (Fall 2026) syllabus. Found 2 deadlines for CS 429.\n"
+        "\n"
+        "Add 2 deadlines to your calendar? Reply yes or no."
     ]
     homework, midterm = stored(db)
     assert homework.due_at == datetime(2026, 10, 1, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
@@ -132,7 +134,9 @@ async def test_an_unknown_term_asks_for_its_start_and_set_term_start_dates_those
     assert sent_bodies(send) == [
         "Got the CS 429 (Fall 2030) syllabus. Found 3 deadlines for CS 429.\n"
         "When does the term start for CS 429? I need the first day of classes to date "
-        "2 deadlines given by week."
+        "2 deadlines given by week.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     ]
     homework, lab_row, quiz_row = stored(db)
     assert (homework.due_at, homework.week_number, homework.weekday) == (None, 6, 3)
@@ -186,7 +190,9 @@ async def test_a_deadline_dated_outside_the_term_is_listed_under_please_check_th
         "Got the CS 429 (Fall 2026) syllabus. Found 3 deadlines for CS 429.\n"
         "Please check these:\n"
         "- Project: Friday, Dec 18, 2026, 5:00 PM\n"
-        "- Quiz 9: Monday, Dec 21, 2026, 11:59 PM (time assumed)"
+        "- Quiz 9: Monday, Dec 21, 2026, 11:59 PM (time assumed)\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     ]
     assert [(r.title, r.needs_check) for r in stored(db)] == [
         ("Homework 3", False),
@@ -238,7 +244,10 @@ async def test_a_deadline_dated_by_set_term_start_is_known_to_a_later_syllabus_o
     await process_message(worker_ctx, str(same))
 
     assert tool_result(model.requests[-1])["outcome"] == (
-        "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429: 1 new, 1 already known."
+        "Got the CS 429 (Fall 2030) syllabus. "
+        "Found 2 deadlines for CS 429: 1 new, 1 already known.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     )
     homework, new_lab = stored(db)
     assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)
@@ -269,7 +278,10 @@ async def test_a_later_syllabus_stating_the_term_start_dates_the_deadlines_waiti
     )
 
     assert result["outcome"] == (
-        "Got the CS 429 (Fall 2030) syllabus. Found 2 deadlines for CS 429: 1 new, 1 already known."
+        "Got the CS 429 (Fall 2030) syllabus. "
+        "Found 2 deadlines for CS 429: 1 new, 1 already known.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     )
     homework, lab = stored(db)
     assert homework.due_at == datetime(2030, 10, 3, 23, 59, tzinfo=CHICAGO).astimezone(UTC)

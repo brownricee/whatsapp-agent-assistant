@@ -33,6 +33,7 @@ def deadline(
     day: str | None,
     *,
     time: str | None = None,
+    end_time: str | None = None,
     confidence: float = 0.95,
     date_text: str | None = None,
 ) -> dict[str, Any]:
@@ -43,6 +44,7 @@ def deadline(
         "date_text": date_text or day or "",
         "resolved_date": day,
         "time": time,
+        "end_time": end_time,
         "confidence": confidence,
         "source_text": f"{title} is due {date_text or day}.",
     }
@@ -54,7 +56,9 @@ def extract(*deadlines: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 
 HW1 = deadline("Homework 1", "assignment", "2026-09-11", time="23:00")
-MIDTERM = deadline("Midterm 1", "exam", "2026-10-08", time="19:00", confidence=0.9)
+MIDTERM = deadline(
+    "Midterm 1", "exam", "2026-10-08", time="19:00", end_time="21:00", confidence=0.9
+)
 QUIZ3 = deadline("Quiz 3", "quiz", "2026-10-20", confidence=0.5, date_text="Oct 20")
 
 
@@ -91,7 +95,9 @@ async def test_a_syllabus_stores_its_deadlines_and_replies_with_the_count_and_th
     assert sent_bodies(send) == [
         "Got the CS 429 (Fall 2026) syllabus. Found 3 deadlines for CS 429.\n"
         "Please check these:\n"
-        "- Quiz 3: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)"
+        "- Quiz 3: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)\n"
+        "\n"
+        "Add 2 deadlines to your calendar? Reply yes or no."
     ]
     rows = stored_deadlines(db)
     with db.connect() as conn:
@@ -158,7 +164,9 @@ async def test_a_deadline_without_a_time_is_due_at_1159_pm_in_the_user_timezone_
     assert reply.endswith(
         "Found 2 deadlines for CS 429.\n"
         "Please check these:\n"
-        "- Final exam: Saturday, Dec 12, 2026, 11:59 PM (time assumed)"
+        "- Final exam: Saturday, Dec 12, 2026, 11:59 PM (time assumed)\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     )
 
 
@@ -187,7 +195,9 @@ async def test_an_extraction_that_fails_validation_is_retried_once(
     await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
 
     assert sent_bodies(send) == [
-        "Got the CS 429 (Fall 2026) syllabus. Found 1 deadline for CS 429."
+        "Got the CS 429 (Fall 2026) syllabus. Found 1 deadline for CS 429.\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     ]
     assert [r.title for r in stored_deadlines(db)] == ["Homework 1"]
     extraction = model.requests[1]
@@ -261,7 +271,9 @@ async def test_answering_the_course_question_extracts_the_deadlines_and_reports_
     assert tool_result(model.requests[-1])["outcome"] == (
         "Got the CS 429 (Fall 2026) syllabus. Found 2 deadlines for CS 429.\n"
         "Please check these:\n"
-        "- Quiz 3: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)"
+        "- Quiz 3: Tuesday, Oct 20, 2026, 11:59 PM (time assumed)\n"
+        "\n"
+        "Add 1 deadline to your calendar? Reply yes or no."
     )
     assert model.requests[-2]["tool_choice"] == {"type": "tool", "name": "report_syllabus"}
     rows = stored_deadlines(db)

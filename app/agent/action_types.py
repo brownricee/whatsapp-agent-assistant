@@ -12,6 +12,9 @@ result (a Conflict in the way).
   Conflict check runs again on the yes.
 - ``bulk_create_events``: add more than 3 events at once, each a Bot-created Event. A failed insert
   does not stop the rest; the result says which were and were not created.
+
+``add_deadlines_to_calendar`` is in ``deadline_events``; the registry of all of them is
+``pending_actions.ACTION_TYPES``.
 """
 
 from collections.abc import Awaitable, Callable
@@ -389,6 +392,4 @@ BULK_CREATE_EVENTS = ActionType(
 )
 
 
-ACTION_TYPES: dict[str, ActionType[Any]] = {
-    t.name: t for t in (DELETE_EVENT, UPDATE_EVENT, BULK_CREATE_EVENTS)
-}
+EVENT_ACTION_TYPES: tuple[ActionType[Any], ...] = (DELETE_EVENT, UPDATE_EVENT, BULK_CREATE_EVENTS)
