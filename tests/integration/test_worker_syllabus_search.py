@@ -48,9 +48,16 @@ def stored_chunks(db: Engine) -> list[Any]:
 
 
 def chunk(
-    db: Engine, user_id: uuid.UUID, course_id: uuid.UUID, section: str, page: int, content: str
+    db: Engine,
+    user_id: uuid.UUID,
+    course_id: uuid.UUID,
+    section: str,
+    page: int,
+    content: str,
+    embedding: list[float] | None = None,
 ) -> None:
-    """A stored chunk of a Syllabus of ``course_id`` (its own Syllabus row, one per chunk)."""
+    """A stored chunk of a Syllabus of ``course_id`` (its own Syllabus row, one per chunk), with
+    ``embedding`` when given."""
     with db.begin() as conn:
         document_id: uuid.UUID = conn.execute(
             text(
@@ -62,10 +69,10 @@ def chunk(
         conn.execute(
             text(
                 "INSERT INTO chunks (user_id, document_id, course_id, section, page_start, "
-                "content) VALUES (:u, :d, :c, :s, :p, :t)"
+                "content, embedding) VALUES (:u, :d, :c, :s, :p, :t, CAST(:e AS vector))"
             ),
             {"u": user_id, "d": document_id, "c": course_id, "s": section, "p": page,
-             "t": content},
+             "t": content, "e": None if embedding is None else str(embedding)},
         )  # fmt: skip
 
 

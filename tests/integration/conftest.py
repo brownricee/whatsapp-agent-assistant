@@ -20,9 +20,10 @@ from pydantic import SecretStr
 from sqlalchemy import Engine, text
 
 import app.worker as worker_module
+from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.worker import WorkerSettings, shutdown, startup
-from tests.fakes import FakeCalendar, FakeWhatsAppMedia, ScriptedAnthropic
+from tests.fakes import FakeCalendar, FakeVoyage, FakeWhatsAppMedia, ScriptedAnthropic
 from tests.support import GOOGLE_ACCESS_TOKEN, OWNER, TEST_TOKEN_ENCRYPTION_KEY, Run
 
 
@@ -162,3 +163,15 @@ async def run_worker(redis_client: aioredis.Redis) -> AsyncIterator[Run]:
 def media(graph: Any) -> FakeWhatsAppMedia:
     """The Graph media API: serves the bytes a test registers under a media id."""
     return FakeWhatsAppMedia(graph, "test-access-token")
+
+
+VOYAGE_TEST_KEY = "test-voyage-key"
+
+
+@pytest.fixture
+def voyage(graph: Any, monkeypatch: pytest.MonkeyPatch) -> FakeVoyage:
+    """Voyage AI's embeddings endpoint, with ``VOYAGE_API_KEY`` set. Without this fixture the key
+    is blank, so nothing is embedded and no Voyage request is ever made."""
+    monkeypatch.setenv("VOYAGE_API_KEY", VOYAGE_TEST_KEY)
+    get_settings.cache_clear()
+    return FakeVoyage(graph, VOYAGE_TEST_KEY)
