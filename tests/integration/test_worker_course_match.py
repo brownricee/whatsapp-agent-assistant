@@ -18,6 +18,7 @@ from tests.fakes import (
     ScriptedAnthropic,
     call_tool,
     say,
+    system_text,
     tool_result,
 )
 from tests.integration.test_worker_syllabus_intake import (
@@ -132,7 +133,7 @@ async def test_same_course_attaches_the_syllabus_to_the_existing_course(
 
     await answer(client, db, worker_ctx, "same course")
 
-    system = model.requests[-3]["system"]
+    system = system_text(model.requests[-3])
     assert document_id in system and course_id in system  # the agent is shown the question
     result = tool_result(model.requests[-1])
     assert result["assigned"] is True
@@ -233,7 +234,7 @@ async def test_a_waiting_syllabus_whose_course_is_gone_can_only_be_a_new_course(
 
     await answer(client, db, worker_ctx, "which course was that?")
 
-    [line] = [ln for ln in model.requests[-1]["system"].splitlines() if document_id in ln]
+    [line] = [ln for ln in system_text(model.requests[-1]).splitlines() if document_id in ln]
     assert line.endswith("matches no course any more; it can only be a new course")
 
 
@@ -308,7 +309,7 @@ async def test_assign_syllabus_course_refuses_another_users_syllabus(
     await answer(client, db, worker_ctx, "same course")
 
     assert "no such syllabus" in tool_result(model.requests[-1])["error"]
-    assert document_id not in model.requests[-2]["system"]  # never shown to this user either
+    assert document_id not in system_text(model.requests[-2])  # never shown to this user either
     with db.connect() as conn:
         assert conn.execute(
             text("SELECT course_id FROM documents WHERE id = :d"), {"d": document_id}

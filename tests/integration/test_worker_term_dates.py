@@ -18,7 +18,14 @@ import pytest
 from sqlalchemy import Engine, text
 
 from app.worker import process_message
-from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool, say, tool_result
+from tests.fakes import (
+    FakeWhatsAppMedia,
+    ScriptedAnthropic,
+    call_tool,
+    say,
+    system_text,
+    tool_result,
+)
 from tests.integration.test_worker_deadline_dedup import second_syllabus_same_course
 from tests.integration.test_worker_syllabus_deadlines import deadline
 from tests.integration.test_worker_syllabus_intake import detect, send_pdf
@@ -162,7 +169,7 @@ async def test_an_unknown_term_asks_for_its_start_and_set_term_start_dates_those
         ("Quiz 1", "Friday, Sep 6, 2030, 11:59 PM (time assumed)"),
         ("Homework 3", "Thursday, Oct 3, 2030, 11:59 PM (time assumed)"),
     ]
-    assert "CS 429 (Fall 2030): 2 deadline(s) given by week" in model.requests[2]["system"]
+    assert "CS 429 (Fall 2030): 2 deadline(s) given by week" in system_text(model.requests[2])
     assert term_of_course(db) == (date(2030, 8, 26), None)
 
     question = await receive_text(client, db, "wamid.IN2", "what's due?")

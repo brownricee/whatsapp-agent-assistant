@@ -1,11 +1,13 @@
 """The tool-calling loop, hand-written on Anthropic's native tool use.
 
 Each iteration sends the system prompt, the history, the conversation so far and every tool
-schema. Tool calls are run and their results appended, then the model is called again. The loop
-ends on a final text reply, or after ``MAX_ITERATIONS`` model calls with the fixed
-``FALLBACK_REPLY``. An Anthropic error or timeout ends it with the fallback too. The returned
-``AgentResult`` records the calls, usage and any error; the caller stores and logs it. Nothing
-the user or a tool said is logged here.
+schema. The tools and the system prompt's rules are cached (the rules block carries the
+breakpoint), and the request's automatic cache breakpoint falls on its last block, so each call
+after the first in a run reads the one before it from the cache. Tool calls are run and their
+results appended, then the model is called again. The loop ends on a final text reply, or after
+``MAX_ITERATIONS`` model calls with the fixed ``FALLBACK_REPLY``. An Anthropic error or timeout
+ends it with the fallback too. The returned ``AgentResult`` records the calls, usage and any
+error; the caller stores and logs it. Nothing the user or a tool said is logged here.
 """
 
 import logging
@@ -15,8 +17,10 @@ from typing import Any
 
 import anthropic
 import httpx
+from anthropic.types import CacheControlEphemeralParam, TextBlockParam
 
 from app.agent.tools import ToolContext, ToolRegistry
+from app.core.llm_usage import input_usage
 from app.integrations.google_calendar import GoogleAccessLost
 
 logger = logging.getLogger(__name__)
@@ -26,6 +30,8 @@ MAX_TOKENS = 1024
 FALLBACK_REPLY = "Sorry, I couldn't finish that. Please try again."
 # How much of a tool result is kept in the run record (the model saw all of it).
 RESULT_PREVIEW_CHARS = 200
+# The request's automatic breakpoint: it falls on the last block, caching this call's prefix.
+CACHE_LAST_BLOCK: CacheControlEphemeralParam = {"type": "ephemeral"}
 
 # ``AgentResult.error`` for the runs that ended in the fallback without an exception.
 ERROR_ITERATION_CAP = "iteration_cap"
@@ -41,7 +47,9 @@ class AgentResult:
     iterations: int = 0
     # {name, input, ok, result (shortened), latency_ms} per tool call, in order.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    input_tokens: int = 0
+    input_tokens: int = 0  # every input token, cached or not (see ``app.core.llm_usage``)
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     output_tokens: int = 0
     latency_ms: int = 0
     error: str | None = None  # None for a run that ended in a real reply
@@ -51,13 +59,14 @@ async def run_agent(
     *,
     client: anthropic.AsyncAnthropic,
     model: str,
-    system: str,
+    system: list[TextBlockParam],
     history: list[dict[str, Any]],
     user_text: str,
     registry: ToolRegistry,
     ctx: ToolContext,
 ) -> AgentResult:
-    """Run the agent for one user message. ``history`` is earlier text turns, oldest first."""
+    """Run the agent for one user message. ``system`` is ``build_system_prompt``'s blocks;
+    ``history`` is earlier text turns, oldest first."""
     started = time.monotonic()
     result = AgentResult()
     try:
@@ -72,7 +81,7 @@ async def run_agent(
 async def _loop(
     client: anthropic.AsyncAnthropic,
     model: str,
-    system: str,
+    system: list[TextBlockParam],
     history: list[dict[str, Any]],
     user_text: str,
     registry: ToolRegistry,
@@ -90,6 +99,7 @@ async def _loop(
                 system=system,
                 tools=schemas,  # type: ignore[arg-type]
                 messages=messages,  # type: ignore[arg-type]
+                cache_control=CACHE_LAST_BLOCK,
             )
         except (anthropic.AnthropicError, httpx.HTTPError) as exc:
             logger.error(
@@ -98,7 +108,10 @@ async def _loop(
             )
             result.error = type(exc).__name__
             return
-        result.input_tokens += response.usage.input_tokens
+        usage = input_usage(response.usage)
+        result.input_tokens += usage.total
+        result.cache_read_tokens += usage.cache_read
+        result.cache_write_tokens += usage.cache_write
         result.output_tokens += response.usage.output_tokens
         calls = [block for block in response.content if block.type == "tool_use"]
         if not calls:

@@ -14,7 +14,13 @@ import pytest
 from sqlalchemy import Engine, text
 
 from app.worker import process_message
-from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, anthropic_error, call_tool
+from tests.fakes import (
+    FakeWhatsAppMedia,
+    ScriptedAnthropic,
+    anthropic_error,
+    call_tool,
+    with_usage,
+)
 from tests.pdfs import encrypted_pdf, scanned_pdf, syllabus_bytes, text_pdf
 from tests.support import (
     SEND_URL,
@@ -135,6 +141,29 @@ async def test_the_course_detection_call_is_an_ingestion_agent_run(
     request = model.requests[0]
     assert request["tool_choice"] == {"type": "auto"}
     assert "LC-3" in json.dumps(request["messages"])  # the model was shown the syllabus text
+
+
+async def test_an_ingestion_run_records_every_input_token_and_the_cache_share_of_them(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    media: FakeWhatsAppMedia,
+    model: ScriptedAnthropic,
+    send: Any,
+) -> None:
+    usage = {"input_tokens": 40, "cache_read_input_tokens": 7, "cache_creation_input_tokens": 3}
+    model.script([with_usage(detect(), **usage), NO_DEADLINES])
+
+    await send_pdf(client, db, worker_ctx, media, syllabus_bytes("ee306-fall2019.pdf"))
+
+    with db.connect() as conn:
+        run = conn.execute(
+            text(
+                "SELECT input_tokens, cache_read_tokens, cache_write_tokens FROM agent_runs "
+                "ORDER BY created_at LIMIT 1"
+            )
+        ).one()
+    assert tuple(run) == (50, 7, 3)
 
 
 async def test_sending_the_same_file_again_stores_nothing_new(

@@ -79,6 +79,62 @@ def test_every_registered_tool_produces_a_valid_tool_schema() -> None:
         json.dumps(schema)  # serializable as sent to the API
 
 
+# What a schema tells the model about its input: every keyword but ``title``, ``discriminator``,
+# an optional field's null branch and its ``default: null``, which the trimming drops. Keywords
+# holding subschemas are walked rather than compared whole.
+_DROPPED = ("title", "discriminator")
+_WALKED = ("properties", "$defs", "items", "additionalProperties", "anyOf", "oneOf", "allOf")
+
+
+def _facts(schema: Any, path: tuple[str, ...] = ()) -> set[tuple[Any, ...]]:
+    facts: set[tuple[Any, ...]] = set()
+    if not isinstance(schema, dict):
+        facts.add((path, "schema", schema))  # e.g. additionalProperties: true
+        return facts
+    for key, value in schema.items():
+        if key in _DROPPED or key in _WALKED or (key == "default" and value is None):
+            continue
+        if key == "required":
+            value = sorted(value)
+        facts.add((path, key, json.dumps(value, sort_keys=True)))
+    for key in ("properties", "$defs"):
+        for name, sub in schema.get(key, {}).items():
+            facts.add((path, key, name))
+            facts |= _facts(sub, (*path, key, name))
+    for key in ("items", "additionalProperties"):
+        if key in schema:
+            facts |= _facts(schema[key], (*path, key))
+    for key in ("anyOf", "oneOf", "allOf"):
+        branches = [b for b in schema.get(key, []) if b != {"type": "null"}]
+        if key == "anyOf" and len(branches) == 1:
+            facts |= _facts(branches[0], path)  # an optional field: the branch is the field
+            continue
+        for n, sub in enumerate(branches):
+            facts |= _facts(sub, (*path, key, str(n)))
+    return facts
+
+
+def test_trimmed_schemas_keep_everything_the_model_is_told_about_each_input() -> None:
+    for tool in default_registry().tools:
+        full = tool.input_model.model_json_schema()
+        lean = tool.schema()["input_schema"]
+        assert _facts(lean) == _facts(full), tool.name
+        assert len(json.dumps(lean)) < len(json.dumps(full)), tool.name
+        assert not _has_title(lean), tool.name
+
+
+def _has_title(schema: Any) -> bool:
+    """Whether a ``title`` keyword is left anywhere (a property named title is not one)."""
+    if not isinstance(schema, dict):
+        return False
+    if isinstance(schema.get("title"), str):
+        return True
+    subs = [*schema.get("properties", {}).values(), *schema.get("$defs", {}).values()]
+    subs += [schema.get(k) for k in ("items", "additionalProperties")]
+    subs += [b for k in ("anyOf", "oneOf", "allOf") for b in schema.get(k, [])]
+    return any(_has_title(s) for s in subs)
+
+
 @pytest.mark.parametrize(
     ("tool", "args", "says"),
     [

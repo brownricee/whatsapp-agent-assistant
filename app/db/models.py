@@ -161,7 +161,10 @@ class AgentRun(_Common, Base):
     tool_calls: Mapped[list[dict[str, object]]] = mapped_column(
         JSONB, server_default=text("'[]'::jsonb"), nullable=False
     )
+    # Every input token the model read, cached or not; the cache share is in the next two.
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(String)
