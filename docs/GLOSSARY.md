@@ -40,6 +40,10 @@ _Avoid_: Class, subject
 The academic term a Course belongs to while it is still running. Courses from earlier terms are purged rather than kept, so search and answers only draw on current material.
 _Avoid_: Active semester, live term
 
+**Purge**:
+The deletion of everything stored for a Course once its term is over: 14 days after its Term end, or later if the user said "keep" (each "keep" pushes it 30 days past that day). The user's Calendar Events are never touched. A Course whose Term end is unknown is never purged.
+_Avoid_: Archive, cleanup, expiry (that is a Pending Action's)
+
 **Term start / Term end**:
 A Course's first day of classes and its last day of finals. Taken from the Syllabus if it states them, else the UT term table, else asked of the user; the user's answer outranks both. Week 1 of the term is the Monday-to-Sunday week holding the term start.
 _Avoid_: Semester start, first day (alone)
