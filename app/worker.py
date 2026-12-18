@@ -56,6 +56,12 @@ tick from running twice across workers.
 A third, daily cron job, ``purge_courses`` (``PURGE_HOUR`` UTC), Purges every due Course
 (``app/purge.py``): per user, under the per-user lock, skipping a user whose lock is held until
 the next day's run. It sends nothing and makes no calendar call.
+
+An agent reply also carries the Purge warning (``purge_warnings`` in ``app/purge.py``): after the
+model's text, one fixed line per Course in its warning window not yet warned about that day. The
+day is recorded on the Course (``purge_warned_on``) once the reply is sent or may have been; a
+reply Graph refused records nothing, so a later reply that day warns again. No warning is ever
+sent outside a reply.
 """
 
 import asyncio
@@ -77,7 +83,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.agent.pending_actions import expire_all_stale
-from app.agent.service import agent_reply
+from app.agent.service import WHATSAPP_TEXT_LIMIT, agent_reply, cap_reply
 from app.core.config import get_settings
 from app.core.link_token import sign_token
 from app.core.logging import configure_logging
@@ -88,7 +94,7 @@ from app.ingestion.pipeline import ingest_syllabus
 from app.integrations.google_calendar import GoogleAccessLost
 from app.integrations.voyage import VoyageClient
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
-from app.purge import purge_due_courses
+from app.purge import PurgeWarnings, mark_warned, purge_due_courses, purge_warnings
 from app.queue import enqueue_process_message, enqueue_send_notice
 from app.rate_limit import allow_message
 from app.user_lock import UserLock
@@ -441,6 +447,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     redis: ArqRedis = ctx["redis"]
     prompt_key = link_prompt_key(user_id)
     prompted = False
+    warnings: PurgeWarnings | None = None  # Purge warning lines the reply carries
     if claimed.type == "text" and claimed.body is not None:
         if not await _is_linked(sessions, user_id):
             # No agent, no LLM call: a fresh signed link every time (no rate-limit window).
@@ -448,6 +455,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         elif not await _count_against_rate_limit(redis, user_id, inbound_id):
             body = RATE_LIMIT_REPLY
         else:
+            now = ctx["clock"]()  # one "now" for the agent run and its Purge warnings
             try:
                 body = await agent_reply(
                     sessions=sessions,
@@ -458,8 +466,13 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
                     user_id=user_id,
                     inbound_message_id=inbound_id,
                     text=claimed.body,
-                    now=ctx["clock"](),
+                    now=now,
                 )
+                warnings = await purge_warnings(sessions, user_id, now)
+                if warnings.lines:
+                    # The model's text gives way so the lines are sent whole, within the limit.
+                    lines = "\n\n" + "\n".join(warnings.lines)
+                    body = cap_reply(body, WHATSAPP_TEXT_LIMIT - len(lines)) + lines
             except GoogleAccessLost:
                 # The credentials are gone, so the user is unlinked again: say so, with a link.
                 logger.warning(
@@ -493,9 +506,10 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
     except WhatsAppSendError as exc:
         if exc.may_have_delivered:
             # Meta may have delivered it: keep the intent ``sending`` so it is never resent, and
-            # keep the link-prompt window (the user may have seen the link).
+            # keep the link-prompt window and the warnings' day (the user may have seen them).
             async with sessions() as session, session.begin():
                 await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
+                await mark_warned(session, warnings)
             logger.warning(
                 "reply send outcome unknown; not resending",
                 extra={"message_id": message_id, "error_class": exc.error_class},
@@ -521,6 +535,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
             .values(wa_message_id=wa_message_id, status=MessageStatus.SENT)
         )
         await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
+        await mark_warned(session, warnings)
     logger.info("reply sent", extra={"message_id": message_id})
 
 

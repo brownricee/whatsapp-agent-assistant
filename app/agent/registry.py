@@ -3,6 +3,7 @@
 from app.agent import (
     availability_tools,
     calendar_tools,
+    course_tools,
     create_tools,
     deadline_tools,
     grade_tools,
@@ -39,5 +40,6 @@ def default_registry() -> ToolRegistry:
             grade_tools.RECORD_GRADE,
             grade_tools.REMOVE_GRADE,
             grade_tools.CALCULATE_NEEDED_SCORE,
+            course_tools.KEEP_COURSE,
         ]
     )

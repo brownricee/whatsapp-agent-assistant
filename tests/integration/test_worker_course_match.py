@@ -6,6 +6,7 @@ question in a later text message, and the agent passes the answer to ``assign_sy
 """
 
 import uuid
+from datetime import date
 from typing import Any
 
 import httpx
@@ -29,11 +30,17 @@ from tests.integration.test_worker_syllabus_intake import (
     send_pdf,
 )
 from tests.pdfs import syllabus_bytes
-from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
+from tests.support import SEND_URL, chicago_clock, receive_text, send_ok, sent_bodies
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
 
 QUESTION = "Is this for CS 429 (Fall 2026), or a new course?"
+
+
+@pytest.fixture(autouse=True)
+def mid_term(worker_ctx: dict[str, Any]) -> None:
+    """Fix the clock inside the Fall 2026 term, so no Purge warning line joins the replies."""
+    worker_ctx["clock"] = chicago_clock(date(2026, 10, 1))
 
 
 @pytest.fixture

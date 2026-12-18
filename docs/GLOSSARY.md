@@ -44,6 +44,10 @@ _Avoid_: Active semester, live term
 The deletion of everything stored for a Course once its term is over: 14 days after its Term end, or later if the user said "keep" (each "keep" pushes it 30 days past that day). The user's Calendar Events are never touched. A Course whose Term end is unknown is never purged.
 _Avoid_: Archive, cleanup, expiry (that is a Pending Action's)
 
+**Purge warning**:
+The fixed line an agent reply carries for a Course in its warning window, giving its Purge date and how to "keep" it. The warning window runs from the day after the Course's Term end through its Purge date; each Course is warned about at most once a day, and never outside a reply.
+_Avoid_: Purge notice, deletion reminder
+
 **Term start / Term end**:
 A Course's first day of classes and its last day of finals. Taken from the Syllabus if it states them, else the UT term table, else asked of the user; the user's answer outranks both. Week 1 of the term is the Monday-to-Sunday week holding the term start.
 _Avoid_: Semester start, first day (alone)

@@ -4,8 +4,11 @@ import json
 import os
 import uuid
 from collections.abc import Callable, Coroutine
+from datetime import UTC, date, datetime, time
+from itertools import count
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -31,6 +34,8 @@ GOOGLE_SCOPES_GRANTED = (
     "https://www.googleapis.com/auth/calendar.events "
     "https://www.googleapis.com/auth/calendar.readonly"
 )
+
+CHICAGO = ZoneInfo("America/Chicago")
 
 Run = Callable[[], Coroutine[Any, Any, Worker]]  # the run_worker fixture in tests/integration
 
@@ -103,3 +108,136 @@ def google_granted(**overrides: Any) -> httpx.Response:
         **overrides,
     }
     return httpx.Response(200, json={k: v for k, v in body.items() if v is not None})
+
+
+_wamids = count(1)
+
+
+def next_wamid(prefix: str = "wamid.in") -> str:
+    """A WhatsApp message id no other test message in the run has used."""
+    return f"{prefix}{next(_wamids)}"
+
+
+def chicago_clock(day: date, hour: int = 10) -> Callable[[], datetime]:
+    """A worker clock (``ctx["clock"]``) fixed at ``hour``:00 on ``day`` in Chicago, as UTC."""
+    at = datetime.combine(day, time(hour), CHICAGO).astimezone(UTC)
+    return lambda: at
+
+
+# Every table a Purge must empty for the Course, by the column that names it.
+CASCADE = (
+    "documents",
+    "chunks",
+    "deadlines",
+    "grading_components",
+    "grading_rules",
+    "grading_scale",
+    "grades",
+)
+
+
+def db_scalar(db: Engine, sql: str, **params: Any) -> Any:
+    """The one value ``sql`` returns, in its own committed transaction."""
+    with db.begin() as conn:
+        return conn.execute(text(sql), params).scalar_one()
+
+
+def add_course(
+    db: Engine,
+    user_id: uuid.UUID,
+    code: str = "CS 429",
+    term: str | None = "Fall 2026",
+    term_end: date | None = None,
+    purge_after: date | None = None,
+) -> uuid.UUID:
+    """A Course with one of everything stored for it: a Syllabus, a chunk, a Deadline, a Grading
+    Component with a Grade, a Grading Rule and a Grading Scale letter."""
+    course_id: uuid.UUID = db_scalar(
+        db,
+        "INSERT INTO courses (user_id, code, term, term_end_date, purge_after) "
+        "VALUES (:u, :c, :t, :e, :p) RETURNING id",
+        u=user_id,
+        c=code,
+        t=term,
+        e=term_end,
+        p=purge_after,
+    )
+    document_id = db_scalar(
+        db,
+        "INSERT INTO documents (user_id, course_id, sha256, page_count, raw_text, detected_course)"
+        " VALUES (:u, :c, :s, 1, 'syllabus text', '{}') RETURNING id",
+        u=user_id,
+        c=course_id,
+        s=uuid.uuid4().hex,
+    )
+    db_scalar(
+        db,
+        "INSERT INTO chunks (user_id, document_id, course_id, page_start, content) "
+        "VALUES (:u, :d, :c, 1, 'Office hours') RETURNING id",
+        u=user_id,
+        d=document_id,
+        c=course_id,
+    )
+    db_scalar(
+        db,
+        "INSERT INTO deadlines (user_id, course_id, document_id, title, type, due_at, date_text, "
+        "source_text, confidence) VALUES (:u, :c, :d, 'Homework 1', 'assignment', "
+        "'2026-09-11T23:00:00-05:00', 'Sep 11', 'HW1 due Sep 11', 0.9) RETURNING id",
+        u=user_id,
+        c=course_id,
+        d=document_id,
+    )
+    component_id = db_scalar(
+        db,
+        "INSERT INTO grading_components (user_id, course_id, position, name, weight) "
+        "VALUES (:u, :c, 0, 'Homework', 100) RETURNING id",
+        u=user_id,
+        c=course_id,
+    )
+    db_scalar(
+        db,
+        "INSERT INTO grades (user_id, course_id, component_id, label, score, max_score) "
+        "VALUES (:u, :c, :g, 'HW1', 9, 10) RETURNING id",
+        u=user_id,
+        c=course_id,
+        g=component_id,
+    )
+    db_scalar(
+        db,
+        "INSERT INTO grading_rules (user_id, course_id, position, kind) "
+        "VALUES (:u, :c, 0, 'uncomputed') RETURNING id",
+        u=user_id,
+        c=course_id,
+    )
+    db_scalar(
+        db,
+        "INSERT INTO grading_scale (user_id, course_id, letter, min_percent) "
+        "VALUES (:u, :c, 'A', 93) RETURNING id",
+        u=user_id,
+        c=course_id,
+    )
+    return course_id
+
+
+def rows_left(db: Engine, course_id: uuid.UUID) -> dict[str, int]:
+    """How many rows the Course still has: its own and each cascaded table's."""
+    with db.connect() as conn:
+        counts: dict[str, int] = {
+            table: conn.execute(
+                text(f"SELECT count(*) FROM {table} WHERE course_id = :c"),  # noqa: S608
+                {"c": course_id},
+            ).scalar_one()
+            for table in CASCADE
+        }
+        counts["courses"] = conn.execute(
+            text("SELECT count(*) FROM courses WHERE id = :c"), {"c": course_id}
+        ).scalar_one()
+    return counts
+
+
+def course_kept(db: Engine, course_id: uuid.UUID) -> bool:
+    return rows_left(db, course_id) == {"courses": 1, **dict.fromkeys(CASCADE, 1)}
+
+
+def course_purged(db: Engine, course_id: uuid.UUID) -> bool:
+    return rows_left(db, course_id) == {"courses": 0, **dict.fromkeys(CASCADE, 0)}
