@@ -236,8 +236,8 @@ class TermSource(StrEnum):
 
 
 class Course(_Common, Base):
-    """One class taken in one term (a Course). Everything stored for it is purged after the term
-    (ADR 0001).
+    """One class taken in one term (a Course). Everything stored for it is Purged after the term
+    (ADR 0001, ``app/purge.py``).
 
     ``term_start_date`` (first day of classes) and ``term_end_date`` (last day of finals) come
     from the Syllabus if it states them, else the UT term table, else the owner
@@ -258,6 +258,10 @@ class Course(_Common, Base):
     term_start_date: Mapped[date | None] = mapped_column(Date)
     term_end_date: Mapped[date | None] = mapped_column(Date)
     term_source: Mapped[str | None] = mapped_column(String)  # a TermSource value
+    # The day of its Purge once the owner said "keep"; null: Term end + 14 days (app/purge.py).
+    purge_after: Mapped[date | None] = mapped_column(Date)
+    # The last day (User Timezone) a reply carried this Course's Purge warning.
+    purge_warned_on: Mapped[date | None] = mapped_column(Date)
 
     @property
     def term_dates(self) -> Term | None:
