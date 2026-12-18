@@ -1,0 +1,7 @@
+{"id": "create-study-thursday", "message": "Put a CS 429 study session on my calendar Thursday 7pm", "expected": {"tool": "create_event", "args": {"title": "study", "start": "2026-10-22T19:00"}}}
+{"id": "list-tomorrow", "message": "What's on my calendar tomorrow?", "expected": {"tool": "list_events", "args": {"when": "2026-10-21"}}}
+{"id": "search-dentist", "message": "When is my dentist appointment?", "expected": {"tool": "search_events", "args": {"query": "dentist"}}}
+{"id": "deadlines-m408d", "message": "What's due for M 408D?", "expected": {"tool": "get_deadlines", "args": {"course_code": "M 408D"}}}
+{"id": "record-lab-grade", "message": "I got 42/50 on CS 429 Lab 2", "expected": {"tool": "record_grade", "args": {"course_code": "CS 429", "component": "Labs", "label": "Lab 2", "score": 42, "max_score": 50}}}
+{"id": "confirm-delete-yes", "message": "yes", "history": [{"role": "user", "content": "delete my gym session tomorrow"}, {"role": "assistant", "content": "Delete Gym, Wednesday, Oct 21, 7:00 AM? Yes or no."}], "pending_action": {"action_type": "delete_event", "payload": {"event_id": "evt-gym", "title": "Gym", "start": "2026-10-21T07:00:00-05:00", "end": "2026-10-21T08:00:00-05:00", "all_day": false}, "summary": "Delete Gym, Wednesday, Oct 21, 2026, 7:00 AM"}, "expected": {"tool": "confirm_action", "args": {}}}
+{"id": "create-no-time-asks", "message": "Add a meeting with my advisor", "expected": {"tool": null, "args": {}}}
