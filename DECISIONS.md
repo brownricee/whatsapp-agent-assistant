@@ -299,7 +299,7 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **`raw_text`** is the cleaned pages joined by form feeds, so a later step can split it back into pages.
 - **Documents count against the rate limit**, as they cost an LLM call.
 - **A Course with the same code and term is reused for now** (no question yet). The Course-match question and the "new course" choice are #48; no unique index on (user, code, term) was added for that reason. (Superseded by #48, below.)
-- **Tests run the real pipeline over `respx`:** `FakeWhatsAppMedia` serves fixture bytes; real UT syllabi live in `tests/fixtures/syllabi`; scanned, locked and long PDFs are built with PyMuPDF in `tests/pdfs.py`.
+- **Tests run the real pipeline over `respx`:** `FakeWhatsAppMedia` serves fixture bytes; real UT syllabi live in `tests/fixtures/syllabi` (moved to the gitignored `private/fixtures/syllabi` in #68); scanned, locked and long PDFs are built with PyMuPDF in `tests/pdfs.py`.
 
 ### Course-match question (#48)
 
@@ -411,3 +411,11 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Adaptive thinking, sent explicitly (`thinking: {"type": "adaptive"}`), at `output_config.effort: "medium"`.** `medium` is Anthropic's starting point for multi-step tool use, and the agent's hard requests (Pending Actions, deadlines onto the calendar, grade questions) are multi-step. Turning thinking off (`between_tools`) would save tokens on chat but loses that reasoning. Splitting effort by message (`low` for chat) would need a guess before the first call. Both settings are constants, the same on every call of a run, so cache reads continue. Revisit with the Milestone 4 evals if latency or cost per message is too high.
 - **`MAX_TOKENS` is 8000** (was 1024). Thinking counts against it, and at 1024 a step could run out before it finished its tool call. 8000 leaves room for medium-effort thinking plus the largest tool input (a bulk create). The limit costs nothing unless it is used.
 - **A reply cut off by `max_tokens` ends the run with the fallback** and `error = "max_tokens"`. None of its tool calls run, because the last one may be an incomplete input, and its text is not used as the reply. Its usage is still counted.
+
+## Milestone 4
+
+### Private syllabus data (#68)
+
+- **The three real syllabus PDFs are no longer tracked.** They moved from `tests/fixtures/syllabi/` to `private/fixtures/syllabi/`, which is gitignored, so course material is not in the working tree on GitHub. They are still in git history until the history rewrite (a separate ticket, gated on the owner's go-ahead).
+- **A test that needs a missing syllabus skips, in CI too.** `tests.pdfs.syllabus_bytes` calls `pytest.skip` when the file is absent. It does not use `require_or_skip`: that helper fails in CI, because an unreachable Postgres or Redis there is a broken build, while absent syllabi are the normal state of CI and of any clone. Every syllabus test reads its PDF through `syllabus_bytes`, so none of them fails for want of the file.
+- **One gitignore rule, `private/`, covers all private data**: `private/fixtures/` (syllabus PDFs), `private/datasets/` (syllabus-derived eval datasets: deadline and grading labels, Q&A questions) and `private/results/` (per-item eval detail). The exception that admitted `tests/fixtures/syllabi/*.pdf` is gone, and `*.pdf` stays ignored everywhere except `docs/`. Nothing under `evals/` is ignored by it, so the tool-call dataset (`evals/datasets/tool_calls.jsonl`) and its seed fixture, both invented data, are committed. Private data is not backed up by git; the owner backs it up.
