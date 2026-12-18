@@ -11,5 +11,5 @@ __pycache__
 .ruff_cache
 tests
 docs
-evals
+private
 *.pdf

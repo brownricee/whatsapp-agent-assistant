@@ -47,6 +47,15 @@ dropped the job after ``MAX_TRIES`` waits) and ``processing`` ones untouched for
 job id, so
 arq refuses a duplicate of a job that is still queued or running. ``failed`` messages are left
 alone; a re-enqueued message with a ``sending`` intent is caught by the claim and never resent.
+
+A second cron job, ``expire_pending_actions`` (every 15 minutes), marks every user's ``open``
+Pending Action past its expiry ``expired`` in one idempotent update. The check when an action is
+read stays the source of truth; the cron only tidies storage. arq's unique cron job ids keep a
+tick from running twice across workers.
+
+A third, daily cron job, ``purge_courses`` (``PURGE_HOUR`` UTC), Purges every due Course
+(``app/purge.py``): per user, under the per-user lock, skipping a user whose lock is held until
+the next day's run. It sends nothing and makes no calendar call.
 """
 
 import asyncio
@@ -67,6 +76,7 @@ from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.agent.pending_actions import expire_all_stale
 from app.agent.service import agent_reply
 from app.core.config import get_settings
 from app.core.link_token import sign_token
@@ -78,6 +88,7 @@ from app.ingestion.pipeline import ingest_syllabus
 from app.integrations.google_calendar import GoogleAccessLost
 from app.integrations.voyage import VoyageClient
 from app.integrations.whatsapp_client import WhatsAppClient, WhatsAppSendError
+from app.purge import purge_due_courses
 from app.queue import enqueue_process_message, enqueue_send_notice
 from app.rate_limit import allow_message
 from app.user_lock import UserLock
@@ -120,6 +131,9 @@ MAX_TRIES = 60
 RECEIVED_STALE_SECONDS = 60
 PROCESSING_STALE_SECONDS = LOCK_TTL_SECONDS
 SWEEP_BATCH = 100
+
+# The Purge runs once a day at this hour (UTC): 03:00 or 04:00 in Chicago, a quiet time.
+PURGE_HOUR = 9
 
 # The partial unique index from migration 0003: at most one outbound row per inbound message.
 ONE_REPLY_INDEX = "uq_messages_reply_to_message_id"
@@ -390,6 +404,28 @@ async def sweep_stranded(ctx: dict[str, Any]) -> None:
             "swept stranded messages",
             extra={"count": len(ids), "notice_count": len(notice_ids)},
         )
+
+
+async def expire_pending_actions(ctx: dict[str, Any]) -> None:
+    """Mark every user's ``open`` Pending Action past its expiry ``expired``; a cron job, every 15
+    minutes. "Now" is the context's clock. Not scoped by ``user_id`` (see ``expire_all_stale``)."""
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    async with sessions() as session:
+        count = await expire_all_stale(session, ctx["clock"]())
+        await session.commit()
+    if count:
+        logger.info("expired stale pending actions", extra={"count": count})
+
+
+async def purge_courses(ctx: dict[str, Any]) -> None:
+    """Purge every due Course (``app/purge.py``); a cron job, daily at ``PURGE_HOUR`` UTC.
+
+    "Today" comes from ``ctx["clock"]`` (in each owner's User Timezone), so tests can set it.
+    Running it again the same day finds nothing due and changes nothing.
+    """
+    await purge_due_courses(
+        ctx["sessions"], ctx["redis"], ctx["clock"](), lock_ttl_seconds=LOCK_TTL_SECONDS
+    )
 
 
 async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
@@ -681,7 +717,11 @@ async def _update_status(
 
 class WorkerSettings:
     functions = [process_message, send_notice]
-    cron_jobs = [cron(sweep_stranded, second={0, 30})]
+    cron_jobs = [
+        cron(sweep_stranded, second={0, 30}),
+        cron(expire_pending_actions, minute={0, 15, 30, 45}, second=0),
+        cron(purge_courses, hour={PURGE_HOUR}, minute={0}),
+    ]
     max_tries = MAX_TRIES
     # No job results are kept: nothing reads them, and a kept result would make arq refuse the
     # sweep's re-enqueue under the same job id for as long as it is kept.
