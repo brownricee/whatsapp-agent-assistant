@@ -42,13 +42,42 @@ def _message(content: list[dict[str, Any]], stop_reason: str) -> Reply:
 
 def say(text: str) -> Reply:
     """The model's final text reply."""
-    return _message([{"type": "text", "text": text}], "end_turn")
+    return _message([text_block(text)], "end_turn")
 
 
 def call_tool(name: str, tool_input: dict[str, Any], tool_id: str = "toolu_1") -> Reply:
     """The model asking for one tool call."""
-    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
-    return _message([block], "tool_use")
+    return _message([tool_use_block(name, tool_input, tool_id)], "tool_use")
+
+
+def thinking(text: str, signature: str = "sig_1") -> dict[str, Any]:
+    """A ``thinking`` block, for ``turn``."""
+    return {"type": "thinking", "thinking": text, "signature": signature}
+
+
+def redacted_thinking(data: str) -> dict[str, Any]:
+    """A ``redacted_thinking`` block, for ``turn``."""
+    return {"type": "redacted_thinking", "data": data}
+
+
+def text_block(text: str) -> dict[str, Any]:
+    """A ``text`` block, for ``turn``."""
+    return {"type": "text", "text": text}
+
+
+def tool_use_block(
+    name: str, tool_input: dict[str, Any], tool_id: str = "toolu_1"
+) -> dict[str, Any]:
+    """A ``tool_use`` block, for ``turn``."""
+    return {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
+
+
+def turn(*blocks: dict[str, Any], stop_reason: str | None = None) -> Reply:
+    """A reply holding ``blocks`` in order. ``stop_reason`` defaults to ``tool_use`` when a
+    block is a tool call, else ``end_turn``; pass ``max_tokens`` for a cut-off reply."""
+    if stop_reason is None:
+        stop_reason = "tool_use" if any(b["type"] == "tool_use" for b in blocks) else "end_turn"
+    return _message(list(blocks), stop_reason)
 
 
 def with_usage(reply: Reply, **usage: int) -> Reply:
