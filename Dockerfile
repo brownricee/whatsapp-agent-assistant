@@ -15,6 +15,8 @@ RUN python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
+# The evals run in this image too (`make evals`).
+COPY evals ./evals
 
 RUN useradd --system --uid 10001 --no-create-home appuser
 USER appuser

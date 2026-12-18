@@ -38,6 +38,8 @@ fixtures/**/*.pdf
 
 # Eval outputs that are regenerated
 evals/results/*.tmp
+# Per-item eval detail (it quotes dataset items); the dated summaries in evals/results are committed
+private/results/
 
 # Local agent state and scratch
 .scratch/
