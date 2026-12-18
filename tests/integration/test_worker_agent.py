@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import Engine, text
 
 import app.agent.calendar_tools as calendar_tools
-from app.agent.tools import ToolContext
+from app.agent.tools import MAX_LISTED, ToolContext
 from app.worker import process_message
 from tests.fakes import (
     FakeCalendar,
@@ -96,6 +96,7 @@ async def test_whats_on_tomorrow_lists_the_seeded_events_from_the_calendar(
     }
     assert (dentist["title"], dentist["location"]) == ("Dentist", "Main St")
     assert (result["count"], result["truncated"]) == (3, False)
+    assert "note" not in result
     assert result["range"] == {
         "start": "2026-11-20T00:00:00-06:00",
         "end_exclusive": "2026-11-21T00:00:00-06:00",
@@ -330,3 +331,26 @@ async def test_a_message_with_a_sending_intent_never_asks_the_model_or_sends_aga
 
     assert send.call_count == 0
     assert model.requests == []
+
+
+async def test_a_long_list_of_events_is_cut_to_the_limit_and_says_so(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    for n in range(MAX_LISTED + 5):  # next week, six an hour apart each day
+        day, hour = 23 + n // 6, 8 + n % 6
+        calendar.add_event(f"e{n:02d}", f"Block {n}", at(day, hour), at(day, hour, 30))
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("list_events", {"when": "next week"}), say("A busy week.")])
+
+    await _ask(client, db, worker_ctx, "what's on next week?")
+
+    result = tool_result(model.requests[1])
+    assert result["count"] == MAX_LISTED
+    assert [e["id"] for e in result["events"]] == [f"e{n:02d}" for n in range(MAX_LISTED)]
+    assert result["truncated"] is True
+    assert "narrow" in result["note"]

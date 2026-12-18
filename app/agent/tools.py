@@ -24,6 +24,11 @@ from app.user_calendar import UserCalendar
 
 logger = logging.getLogger(__name__)
 
+# The most items a list result holds (list_events, search_events, get_deadlines): the first ones in
+# order, with ``truncated`` and a note telling the model to narrow the request. A result stays in
+# the run's messages for every later call, so a wide read must not grow without bound (#62).
+MAX_LISTED = 25
+
 
 class ToolError(Exception):
     """A failure the model can act on. The message is shown to the model, so it must hold no

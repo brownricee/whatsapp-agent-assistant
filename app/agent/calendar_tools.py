@@ -1,5 +1,5 @@
 """The list and search tools, and ``resolve_span``, which turns the user's date words into a span
-for every calendar tool."""
+for every calendar tool. Both list at most ``MAX_LISTED`` events."""
 
 from datetime import timedelta
 from typing import Any
@@ -7,8 +7,14 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.agent.event_text import describe_events, describe_range
-from app.agent.tools import Tool, ToolContext, ToolError
+from app.agent.tools import MAX_LISTED, Tool, ToolContext, ToolError
 from app.core.dates import DateRange, DateResolutionError, add_duration, resolve_range
+from app.user_calendar import Events
+
+EVENTS_TRUNCATED_NOTE = (
+    "There are more events than these, so the list is cut short. Do not present it as "
+    "everything: say so, or narrow it (a shorter span, or search_events for a keyword)."
+)
 
 
 class ListEventsInput(BaseModel):
@@ -46,12 +52,23 @@ def resolve_span(ctx: ToolContext, when: str, through: str | None) -> DateRange:
 async def list_events(ctx: ToolContext, args: ListEventsInput) -> dict[str, Any]:
     span = resolve_span(ctx, args.when, args.through)
     found = await ctx.calendar.events(span)
-    return {
-        "range": describe_range(span),
-        "count": len(found.events),
-        "truncated": found.truncated,
-        "events": describe_events(found.events),
+    return {"range": describe_range(span), **_capped_events(found)}
+
+
+def _capped_events(found: Events) -> dict[str, Any]:
+    """The count, ``truncated``, the first ``MAX_LISTED`` events and, when cut, the note.
+    ``truncated`` covers both causes: Google had more than it returned, or more were found than
+    are listed; the model narrows the request either way."""
+    events = found.events[:MAX_LISTED]
+    truncated = found.truncated or len(found.events) > MAX_LISTED
+    listed: dict[str, Any] = {
+        "count": len(events),
+        "truncated": truncated,
+        "events": describe_events(events),
     }
+    if truncated:
+        listed["note"] = EVENTS_TRUNCATED_NOTE
+    return listed
 
 
 LIST_EVENTS = Tool(
@@ -97,13 +114,7 @@ async def search_events(ctx: ToolContext, args: SearchEventsInput) -> dict[str, 
     else:
         span = resolve_span(ctx, args.when, args.through)
     found = await ctx.calendar.events(span, query=args.query.strip())
-    return {
-        "query": args.query.strip(),
-        "range": describe_range(span),
-        "count": len(found.events),
-        "truncated": found.truncated,
-        "events": describe_events(found.events),
-    }
+    return {"query": args.query.strip(), "range": describe_range(span), **_capped_events(found)}
 
 
 SEARCH_EVENTS = Tool(

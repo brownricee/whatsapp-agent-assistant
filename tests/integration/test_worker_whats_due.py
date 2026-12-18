@@ -6,7 +6,7 @@ Deadlines are stored directly, as ingestion would have. The clock is fixed: Thur
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -14,6 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import Engine, text
 
+from app.agent.tools import MAX_LISTED
 from app.worker import process_message
 from tests.fakes import ScriptedAnthropic, call_tool, say, tool_result
 from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
@@ -220,3 +221,44 @@ async def test_another_users_deadlines_never_appear(
     )
 
     assert [d["title"] for d in result["deadlines"]] == ["Homework 5"]
+
+
+async def test_a_long_list_of_deadlines_is_cut_to_the_limit_and_says_so(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+    cs429: uuid.UUID,
+) -> None:
+    for n in range(MAX_LISTED + 5):  # one a day from tomorrow
+        deadline(db, linked_owner, cs429, f"Homework {n:02d}", at(11, 20) + timedelta(days=n))
+
+    result = await ask(client, db, worker_ctx, graph, model, {}, body="what's due?")
+
+    assert result["count"] == MAX_LISTED
+    assert [d["title"] for d in result["deadlines"]] == [
+        f"Homework {n:02d}" for n in range(MAX_LISTED)
+    ]
+    assert result["truncated"] is True
+    assert "narrow" in result["note"]
+
+
+async def test_a_short_list_of_deadlines_is_not_cut(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    linked_owner: uuid.UUID,
+    cs429: uuid.UUID,
+) -> None:
+    for n in range(MAX_LISTED):
+        deadline(db, linked_owner, cs429, f"Homework {n:02d}", at(11, 20) + timedelta(days=n))
+
+    result = await ask(client, db, worker_ctx, graph, model, {}, body="what's due?")
+
+    assert result["count"] == MAX_LISTED
+    assert result["truncated"] is False
+    assert "note" not in result

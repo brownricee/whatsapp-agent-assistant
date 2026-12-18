@@ -17,7 +17,7 @@ from sqlalchemy import select
 from app.agent.calendar_tools import resolve_span
 from app.agent.deadline_events import insert_projected, project_deadline
 from app.agent.event_text import describe_event, describe_range, moment_label
-from app.agent.tools import Tool, ToolContext, ToolError
+from app.agent.tools import MAX_LISTED, Tool, ToolContext, ToolError
 from app.core.dates import (
     DateRange,
     DateResolutionError,
@@ -33,6 +33,12 @@ from app.integrations.google_calendar import CalendarError
 
 DEFAULT_DAYS = 90
 NOTHING_DUE = "Nothing due in this range."
+DEADLINES_TRUNCATED_NOTE = (
+    f"Only the first {MAX_LISTED} Deadlines are listed; there are more. Do not present this as "
+    "everything: say the list is cut short, or narrow it (a course, a type or a shorter range). "
+    "To put Deadlines on the calendar, get every id first: ask again with narrower ranges until "
+    "truncated is false."
+)
 
 
 class GetDeadlinesInput(BaseModel):
@@ -78,20 +84,25 @@ async def get_deadlines(ctx: ToolContext, args: GetDeadlinesInput) -> dict[str, 
             Deadline.due_at < span.end,
         )
         .order_by(Deadline.due_at, Course.code, Deadline.title)
+        .limit(MAX_LISTED + 1)  # one more than is listed, to tell whether there are more
     )
     if args.course_code:
         query = query.where(Course.code_is(args.course_code))
     if args.type:
         query = query.where(Deadline.type == args.type)
     rows = (await ctx.session.execute(query)).all()
-    found = [_describe(ctx, deadline, code) for deadline, code in rows]
+    found = [_describe(ctx, deadline, code) for deadline, code in rows[:MAX_LISTED]]
+    truncated = len(rows) > MAX_LISTED
     result: dict[str, Any] = {
         "range": describe_range(span),
         "count": len(found),
+        "truncated": truncated,
         "deadlines": found,
     }
     if not found:
         result["message"] = NOTHING_DUE
+    if truncated:
+        result["note"] = DEADLINES_TRUNCATED_NOTE
     return result
 
 

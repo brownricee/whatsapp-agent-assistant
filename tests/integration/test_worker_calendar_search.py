@@ -6,7 +6,7 @@ Same harness as the agent tests: real Postgres and Redis, a scripted model and a
 Calendar. The clock is fixed: Thursday 2026-11-19, 10:00 in Chicago (CST, UTC-6).
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -14,6 +14,7 @@ import httpx
 import pytest
 from sqlalchemy import Engine
 
+from app.agent.tools import MAX_LISTED
 from app.worker import process_message
 from tests.fakes import FakeCalendar, ScriptedAnthropic, call_tool, say, tool_result
 from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
@@ -62,6 +63,8 @@ async def test_whens_my_dentist_appointment_returns_its_date_and_time(
     assert result["events"][0]["title"] == "Dentist appointment"
     assert result["events"][0]["date"] == "Tuesday, Nov 24, 2026"
     assert result["events"][0]["time"] == "2:00 PM - 3:00 PM"
+    assert result["truncated"] is False
+    assert "note" not in result
 
 
 async def test_am_i_free_today_names_the_conflicts_and_offers_only_time_still_ahead(
@@ -94,3 +97,27 @@ async def test_am_i_free_today_names_the_conflicts_and_offers_only_time_still_ah
         ("Thursday, Nov 19, 2026", "5:00 PM - 10:00 PM"),
     ]
     assert result["truncated"] is False
+
+
+async def test_a_search_matching_many_events_is_cut_to_the_limit_and_says_so(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: FakeCalendar,
+) -> None:
+    for n in range(MAX_LISTED + 5):  # one a day from tomorrow
+        calendar.add_event(
+            f"e{n:02d}", f"Gym {n}", at(20, 7) + timedelta(days=n), at(20, 8) + timedelta(days=n)
+        )
+    graph.post(SEND_URL).mock(return_value=send_ok("wamid.OUT1"))
+    model.script([call_tool("search_events", {"query": "gym"}), say("Lots of gym.")])
+
+    await _ask(client, db, worker_ctx, "when do I have gym?")
+
+    result = tool_result(model.requests[1])
+    assert result["count"] == MAX_LISTED
+    assert [e["id"] for e in result["events"]] == [f"e{n:02d}" for n in range(MAX_LISTED)]
+    assert result["truncated"] is True
+    assert "narrow" in result["note"]
