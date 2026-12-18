@@ -3,11 +3,13 @@
 Each iteration sends the system prompt, the history, the conversation so far and every tool
 schema. The tools and the system prompt's rules are cached (the rules block carries the
 breakpoint), and the request's automatic cache breakpoint falls on its last block, so each call
-after the first in a run reads the one before it from the cache. Tool calls are run and their
-results appended, then the model is called again. The loop ends on a final text reply, or after
-``MAX_ITERATIONS`` model calls with the fixed ``FALLBACK_REPLY``. An Anthropic error or timeout
-ends it with the fallback too. The returned ``AgentResult`` records the calls, usage and any
-error; the caller stores and logs it. Nothing the user or a tool said is logged here.
+after the first in a run reads the one before it from the cache. The model's turn is sent back
+unchanged (thinking blocks included), its tool calls are run and their results appended, then
+the model is called again. The loop ends on a final text reply, or with the fixed
+``FALLBACK_REPLY`` after ``MAX_ITERATIONS`` model calls or a reply cut off by ``MAX_TOKENS``.
+An Anthropic error or timeout ends it with the fallback too. The returned ``AgentResult``
+records the calls, usage and any error; the caller stores and logs it. Nothing the
+user or a tool said is logged here.
 """
 
 import logging
@@ -17,7 +19,12 @@ from typing import Any
 
 import anthropic
 import httpx
-from anthropic.types import CacheControlEphemeralParam, TextBlockParam
+from anthropic.types import (
+    CacheControlEphemeralParam,
+    OutputConfigParam,
+    TextBlockParam,
+    ThinkingConfigAdaptiveParam,
+)
 
 from app.agent.tools import ToolContext, ToolRegistry
 from app.core.llm_usage import input_usage
@@ -26,7 +33,12 @@ from app.integrations.google_calendar import GoogleAccessLost
 logger = logging.getLogger(__name__)
 
 MAX_ITERATIONS = 8
-MAX_TOKENS = 1024
+# Thinking stays on (adaptive) at medium effort, the same on every call so cache reads go on;
+# thinking counts against MAX_TOKENS, which leaves room for it plus a tool call or reply.
+# DECISIONS.md (#63) has the reasoning.
+THINKING: ThinkingConfigAdaptiveParam = {"type": "adaptive"}
+OUTPUT_CONFIG: OutputConfigParam = {"effort": "medium"}
+MAX_TOKENS = 8000
 FALLBACK_REPLY = "Sorry, I couldn't finish that. Please try again."
 # How much of a tool result is kept in the run record (the model saw all of it).
 RESULT_PREVIEW_CHARS = 200
@@ -36,6 +48,7 @@ CACHE_LAST_BLOCK: CacheControlEphemeralParam = {"type": "ephemeral"}
 # ``AgentResult.error`` for the runs that ended in the fallback without an exception.
 ERROR_ITERATION_CAP = "iteration_cap"
 ERROR_EMPTY_REPLY = "empty_reply"
+ERROR_MAX_TOKENS = "max_tokens"  # a reply cut off by ``MAX_TOKENS``: none of it is used
 ERROR_ACCESS_LOST = "google_access_lost"  # the run ended on ``GoogleAccessLost``
 
 
@@ -96,6 +109,8 @@ async def _loop(
             response = await client.messages.create(
                 model=model,
                 max_tokens=MAX_TOKENS,
+                thinking=THINKING,
+                output_config=OUTPUT_CONFIG,
                 system=system,
                 tools=schemas,  # type: ignore[arg-type]
                 messages=messages,  # type: ignore[arg-type]
@@ -113,6 +128,11 @@ async def _loop(
         result.cache_read_tokens += usage.cache_read
         result.cache_write_tokens += usage.cache_write
         result.output_tokens += response.usage.output_tokens
+        if response.stop_reason == "max_tokens":
+            # Cut off: its text may be half a sentence and its last tool call half an input.
+            logger.warning("agent reply hit max_tokens", extra={"iteration": iteration})
+            result.error = ERROR_MAX_TOKENS
+            return
         calls = [block for block in response.content if block.type == "tool_use"]
         if not calls:
             text = "\n".join(b.text for b in response.content if b.type == "text").strip()
@@ -121,17 +141,11 @@ async def _loop(
             else:
                 result.error = ERROR_EMPTY_REPLY
             return
-        # Replay exactly what the model said (its text and its calls), with only the fields the
-        # API accepts back, not whatever extras the SDK objects carry.
-        replay: list[dict[str, Any]] = []
-        for block in response.content:
-            if block.type == "text":
-                replay.append({"type": "text", "text": block.text})
-            elif block.type == "tool_use":
-                replay.append(
-                    {"type": "tool_use", "id": block.id, "name": block.name, "input": block.input}
-                )
-        messages.append({"role": "assistant", "content": replay})
+        # Send the turn back exactly as it came, every block in order: thinking and
+        # redacted_thinking with their signatures, text and tool calls. The SDK serializes its
+        # own block objects with only the fields the response set, and the API rejects an
+        # edited assistant turn.
+        messages.append({"role": "assistant", "content": response.content})
         results: list[dict[str, Any]] = []
         for call in calls:
             call_started = time.monotonic()
