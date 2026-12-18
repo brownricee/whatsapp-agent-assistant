@@ -51,6 +51,20 @@ def call_tool(name: str, tool_input: dict[str, Any], tool_id: str = "toolu_1") -
     return _message([block], "tool_use")
 
 
+def with_usage(reply: Reply, **usage: int) -> Reply:
+    """``reply`` reporting other usage, e.g. ``cache_read_input_tokens``."""
+    status, body = reply
+    return status, {**body, "usage": {**body["usage"], **usage}}
+
+
+def system_text(request: dict[str, Any]) -> str:
+    """The system prompt of a recorded request, its blocks joined as the model reads them."""
+    system = request["system"]
+    if isinstance(system, str):
+        return system
+    return "\n\n".join(block["text"] for block in system)
+
+
 def anthropic_error(status: int = 500) -> Reply:
     return status, {"type": "error", "error": {"type": "api_error", "message": "boom"}}
 

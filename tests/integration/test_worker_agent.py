@@ -22,6 +22,7 @@ from tests.fakes import (
     anthropic_error,
     call_tool,
     say,
+    system_text,
     tool_result,
 )
 from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
@@ -118,7 +119,7 @@ async def test_the_system_prompt_has_now_a_14_day_table_todays_events_and_the_ru
     await _ask(client, db, worker_ctx, body="hello")
 
     request = model.requests[0]
-    system = request["system"]
+    system = system_text(request)
     assert "Thursday, November 19, 2026, 10:00 (America/Chicago)" in system
     assert "2026-11-19 Thursday (today)" in system
     assert "2026-11-20 Friday" in system
@@ -173,7 +174,7 @@ async def test_a_calendar_5xx_reaches_the_model_as_an_error_result_not_a_crash(
     block = model.requests[1]["messages"][-1]["content"][0]
     assert block["is_error"] is True
     assert "unreachable" in tool_result(model.requests[1])["error"]
-    assert "Today's calendar" not in model.requests[0]["system"]  # left out, not guessed
+    assert "Today's calendar" not in system_text(model.requests[0])  # left out, not guessed
     assert sent_bodies(send) == [reply]
 
 

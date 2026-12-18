@@ -18,6 +18,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.llm_usage import input_usage
 from app.db.models import AgentRun, AgentRunKind
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,9 @@ class ForcedTool[OutputT: BaseModel]:
 @dataclass
 class _Attempt:
     started: float = field(default_factory=time.monotonic)
-    input_tokens: int = 0
+    input_tokens: int = 0  # every input token, cached or not (see ``app.core.llm_usage``)
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     output_tokens: int = 0
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
@@ -114,7 +117,10 @@ async def _call[OutputT: BaseModel](
         attempt.error = type(exc).__name__
         logger.error("ingestion call failed", extra={"tool": tool.name, "error": attempt.error})
         raise ForcedCallFailed from None
-    attempt.input_tokens = response.usage.input_tokens
+    usage = input_usage(response.usage)
+    attempt.input_tokens = usage.total
+    attempt.cache_read_tokens = usage.cache_read
+    attempt.cache_write_tokens = usage.cache_write
     attempt.output_tokens = response.usage.output_tokens
     call = next((b for b in response.content if b.type == "tool_use"), None)
     if call is None:
@@ -143,6 +149,8 @@ async def _record(llm: IngestionLLM, user_id: uuid.UUID, attempt: _Attempt) -> N
                 iterations=1,
                 tool_calls=attempt.tool_calls,
                 input_tokens=attempt.input_tokens,
+                cache_read_tokens=attempt.cache_read_tokens,
+                cache_write_tokens=attempt.cache_write_tokens,
                 output_tokens=attempt.output_tokens,
                 latency_ms=attempt.latency_ms,
                 error=attempt.error,

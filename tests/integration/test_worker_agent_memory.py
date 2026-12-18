@@ -21,7 +21,7 @@ from sqlalchemy import Engine, inspect, text
 from app.core.logging import JsonFormatter
 from app.worker import process_message
 from tests.conftest import ROOT
-from tests.fakes import ScriptedAnthropic, anthropic_error, call_tool, say
+from tests.fakes import ScriptedAnthropic, anthropic_error, call_tool, say, with_usage
 from tests.support import OWNER, SEND_URL, receive_text, send_ok, sent_bodies
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
@@ -49,8 +49,9 @@ def _runs(db: Engine) -> list[Any]:
         return list(
             conn.execute(
                 text(
-                    "SELECT model, iterations, tool_calls, input_tokens, output_tokens, "
-                    "latency_ms, error, message_id FROM agent_runs ORDER BY created_at"
+                    "SELECT model, iterations, tool_calls, input_tokens, cache_read_tokens, "
+                    "cache_write_tokens, output_tokens, latency_ms, error, message_id "
+                    "FROM agent_runs ORDER BY created_at"
                 )
             ).mappings()
         )
@@ -175,6 +176,57 @@ async def test_successful_fallback_and_errored_runs_each_write_one_row(
     assert failed["tool_calls"] == []
     assert failed["error"] is not None
     assert len({r["message_id"] for r in (ok, capped, failed)}) == 3
+
+
+async def test_the_tools_and_rules_are_cached_and_each_call_caches_its_own_prefix(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: Any,
+) -> None:
+    _send_each(graph)
+    model.script([call_tool("list_events", {"when": "tomorrow"}), say("Nothing.")])
+    await _ask(client, db, worker_ctx, "tomorrow?", "wamid.IN1")
+
+    for request in model.requests:
+        rules, now = request["system"]
+        assert rules["cache_control"] == {"type": "ephemeral"}
+        assert "Never invent events" in rules["text"]
+        assert "cache_control" not in now  # changes every minute: after the breakpoint
+        assert "Current date and time" in now["text"]
+        assert request["cache_control"] == {"type": "ephemeral"}  # rolls onto the last block
+        assert all("cache_control" not in tool for tool in request["tools"])
+    first, second = model.requests
+    assert first["system"] == second["system"] and first["tools"] == second["tools"]
+
+
+async def test_a_run_records_every_input_token_and_the_cache_share_of_them(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: Any,
+) -> None:
+    _send_each(graph)
+    model.script(
+        [
+            with_usage(
+                call_tool("list_events", {"when": "tomorrow"}),
+                input_tokens=100,
+                cache_creation_input_tokens=12000,
+                cache_read_input_tokens=0,
+            ),
+            with_usage(say("Nothing."), input_tokens=300, cache_read_input_tokens=12100),
+        ]
+    )
+    await _ask(client, db, worker_ctx, "tomorrow?", "wamid.IN1")
+
+    [run] = _runs(db)
+    assert run["input_tokens"] == 100 + 12000 + 300 + 12100
+    assert (run["cache_read_tokens"], run["cache_write_tokens"]) == (12100, 12000)
 
 
 async def test_the_21st_message_in_ten_minutes_gets_the_fixed_reply_and_no_llm_call(
