@@ -48,7 +48,12 @@ job id, so
 arq refuses a duplicate of a job that is still queued or running. ``failed`` messages are left
 alone; a re-enqueued message with a ``sending`` intent is caught by the claim and never resent.
 
-A daily cron job, ``purge_courses`` (``PURGE_HOUR`` UTC), Purges every due Course
+A second cron job, ``expire_pending_actions`` (every 15 minutes), marks every user's ``open``
+Pending Action past its expiry ``expired`` in one idempotent update. The check when an action is
+read stays the source of truth; the cron only tidies storage. arq's unique cron job ids keep a
+tick from running twice across workers.
+
+A third, daily cron job, ``purge_courses`` (``PURGE_HOUR`` UTC), Purges every due Course
 (``app/purge.py``): per user, under the per-user lock, skipping a user whose lock is held until
 the next day's run. It sends nothing and makes no calendar call.
 """
@@ -71,6 +76,7 @@ from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.agent.pending_actions import expire_all_stale
 from app.agent.service import agent_reply
 from app.core.config import get_settings
 from app.core.link_token import sign_token
@@ -400,6 +406,17 @@ async def sweep_stranded(ctx: dict[str, Any]) -> None:
         )
 
 
+async def expire_pending_actions(ctx: dict[str, Any]) -> None:
+    """Mark every user's ``open`` Pending Action past its expiry ``expired``; a cron job, every 15
+    minutes. "Now" is the context's clock. Not scoped by ``user_id`` (see ``expire_all_stale``)."""
+    sessions: async_sessionmaker[AsyncSession] = ctx["sessions"]
+    async with sessions() as session:
+        count = await expire_all_stale(session, ctx["clock"]())
+        await session.commit()
+    if count:
+        logger.info("expired stale pending actions", extra={"count": count})
+
+
 async def purge_courses(ctx: dict[str, Any]) -> None:
     """Purge every due Course (``app/purge.py``); a cron job, daily at ``PURGE_HOUR`` UTC.
 
@@ -702,6 +719,7 @@ class WorkerSettings:
     functions = [process_message, send_notice]
     cron_jobs = [
         cron(sweep_stranded, second={0, 30}),
+        cron(expire_pending_actions, minute={0, 15, 30, 45}, second=0),
         cron(purge_courses, hour={PURGE_HOUR}, minute={0}),
     ]
     max_tries = MAX_TRIES

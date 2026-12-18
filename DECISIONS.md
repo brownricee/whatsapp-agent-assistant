@@ -414,6 +414,13 @@ Raised in review and deliberately not changed here; for the maintainer.
 
 ## Milestone 4
 
+### Pending-action expiry cron (#66)
+
+- **A worker cron, `expire_pending_actions`, runs every 15 minutes (on the quarter hour) and sets `expired` on every `open` Pending Action whose `expires_at` has passed, for all users in one update.** It touches only rows still `open`, so a second run changes nothing. The check when an action is read (`open_action`, confirm, cancel) stays the source of truth; the cron only tidies storage so stored statuses reflect reality when the data is inspected or used for evals. A dead action can therefore stay `open` in storage for up to 15 minutes, which is harmless because every read expires it first.
+- **"Now" comes from the job context's clock**, not the database's `now()`, so tests can set it, like the rest of the worker.
+- **Not scoped by `user_id`**, like the stranded sweep: it is a maintenance update across users that changes only the status of rows already past their expiry.
+- **No extra locking.** arq's cron jobs are unique by default (the job id is the function name plus the tick time), so several workers run each tick once. The update is idempotent anyway, so a double run would be harmless.
+
 ### Daily Purge of due Courses (#67)
 
 - **A Course is due on its `purge_after` date if set, else on its Term end + 14 days; a missing Term end falls back to the UT term table's end for the Course's term.** A Course with no Term end from either source (no stored end, and a term the table lacks or no term at all) is never due. "Due" means the date has come (`purge_date <= today`), so a run that was skipped catches up later. The rule lives in `app/purge.py` (`term_end`, `purge_date`, `is_due`) for the warning and `keep_course` to reuse. `courses.purge_after` and `courses.purge_warned_on` are nullable dates (migration 0015).
