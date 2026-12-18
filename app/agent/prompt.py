@@ -1,8 +1,15 @@
-"""The system prompt: the user's "now", a date table, today's events and the rules."""
+"""The system prompt: the rules, then the user's "now", a date table and today's events.
+
+It is two blocks. The rules never change, so the first block carries a cache breakpoint: with
+the tool definitions before it, about 12k tokens are read from Anthropic's prompt cache on every
+call after the first within 5 minutes. The second block changes every minute and is not cached.
+"""
 
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from anthropic.types import TextBlockParam
 
 from app.core.dates import add_duration
 
@@ -120,7 +127,7 @@ def build_system_prompt(
     pending_action: dict[str, str] | None = None,
     awaiting_syllabi: list[dict[str, Any]] | None = None,
     awaiting_term_start: list[dict[str, Any]] | None = None,
-) -> str:
+) -> list[TextBlockParam]:
     """``todays_events`` are described events (see ``describe_event``); None leaves the summary
     out, because Calendar could not be read. ``pending_action`` is the open Pending Action (see
     ``describe_pending``), if there is one. ``awaiting_syllabi`` are the Syllabi waiting for
@@ -134,7 +141,6 @@ def build_system_prompt(
         f"{day:%Y-%m-%d} {day:%A}{' (today)' if n == 0 else ''}" for n, day in enumerate(days)
     )
     parts = [
-        RULES,
         f"Current date and time: {local:%A}, {local:%B} {local.day}, {local.year}, "
         f"{local:%H:%M} ({tz.key}).",
         f"The next 14 days:\n{table}",
@@ -162,7 +168,10 @@ def build_system_prompt(
             for c in awaiting_term_start
         )
         parts.append(f"Courses waiting for their term start date:\n{lines}")
-    return "\n\n".join(parts)
+    return [
+        {"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": "\n\n".join(parts)},
+    ]
 
 
 def _awaiting_line(syllabus: dict[str, Any]) -> str:

@@ -16,7 +16,14 @@ import pytest
 from sqlalchemy import Engine, text
 
 from app.worker import process_message
-from tests.fakes import FakeWhatsAppMedia, ScriptedAnthropic, call_tool, say, tool_result
+from tests.fakes import (
+    FakeWhatsAppMedia,
+    ScriptedAnthropic,
+    call_tool,
+    say,
+    system_text,
+    tool_result,
+)
 from tests.integration.test_worker_course_match import answer, send_two_cs429_pdfs, waiting_document
 from tests.integration.test_worker_syllabus_intake import NO_DEADLINES, detect, send_pdf
 from tests.integration.test_worker_whats_due import course
@@ -90,7 +97,7 @@ async def ask(
     before = len(model.requests)
     inbound_id = await receive_text(client, db, f"wamid.IN{next(messages)}", body)
     await process_message(worker_ctx, str(inbound_id))
-    return tool_result(model.requests[before + 1]), model.requests[before]["system"]
+    return tool_result(model.requests[before + 1]), system_text(model.requests[before])
 
 
 @pytest.mark.usefixtures("linked_owner")

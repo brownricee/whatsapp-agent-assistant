@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import Engine, text
 
 from app.worker import process_message
-from tests.fakes import FakeCalendar, ScriptedAnthropic, call_tool, say, tool_result
+from tests.fakes import FakeCalendar, ScriptedAnthropic, call_tool, say, system_text, tool_result
 from tests.support import SEND_URL, receive_text, send_ok
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
@@ -56,7 +56,7 @@ async def test_a_run_uses_googles_timezone_for_prompt_dates_and_tools_and_stores
 
     await _ask(client, db, worker_ctx, "what's on tomorrow?")
 
-    assert "Thursday, November 19, 2026, 11:00 (America/New_York)" in model.requests[0]["system"]
+    assert "Thursday, November 19, 2026, 11:00 (America/New_York)" in system_text(model.requests[0])
     assert calendar.ranges[0] == ("2026-11-19T00:00:00-05:00", "2026-11-20T00:00:00-05:00")
     assert tool_result(model.requests[1])["range"] == {
         "start": "2026-11-20T00:00:00-05:00",
@@ -80,7 +80,7 @@ async def test_when_google_cannot_be_reached_the_stored_timezone_is_used_and_kep
 
     await _ask(client, db, worker_ctx)
 
-    assert "Thursday, November 19, 2026, 16:00 (Europe/London)" in model.requests[0]["system"]
+    assert "Thursday, November 19, 2026, 16:00 (Europe/London)" in system_text(model.requests[0])
     assert _stored_timezone(db) == "Europe/London"
 
 
@@ -99,4 +99,4 @@ async def test_with_no_usable_zone_from_google_or_stored_the_default_is_used(
 
     await _ask(client, db, worker_ctx)
 
-    assert "Thursday, November 19, 2026, 10:00 (America/Chicago)" in model.requests[0]["system"]
+    assert "Thursday, November 19, 2026, 10:00 (America/Chicago)" in system_text(model.requests[0])

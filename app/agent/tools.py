@@ -67,12 +67,55 @@ class Tool[InputT: BaseModel]:
     handler: Callable[[ToolContext, InputT], Awaitable[dict[str, Any]]]
 
     def schema(self) -> dict[str, Any]:
-        """The Anthropic tool definition, generated from the input model."""
+        """The Anthropic tool definition, generated from the input model and trimmed."""
         return {
             "name": self.name,
             "description": self.description,
-            "input_schema": self.input_model.model_json_schema(),
+            "input_schema": lean_schema(self.input_model.model_json_schema()),
         }
+
+
+# Keywords whose value is one schema, a list of schemas, or a map of name to schema.
+_SUBSCHEMA = ("items", "additionalProperties", "not")
+_SUBSCHEMA_LISTS = ("anyOf", "oneOf", "allOf", "prefixItems")
+_SUBSCHEMA_MAPS = ("properties", "$defs")
+
+
+def lean_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Pydantic's JSON schema without what only costs the model tokens.
+
+    Drops each ``title`` (Pydantic's restatement of the field or class name), the null branch of
+    an optional field's ``anyOf`` with its ``default: null`` (leaving it out of ``required``
+    already says it is optional), and a ``discriminator`` (each ``oneOf`` branch's ``const``
+    already names it). Every name, type, ``required`` list, ``enum``, ``const``, bound and
+    description stays. Input is still validated against the Pydantic model, so what a tool
+    accepts does not change.
+    """
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key in ("title", "discriminator"):
+            continue
+        if key in _SUBSCHEMA and isinstance(value, dict):
+            out[key] = lean_schema(value)
+        elif key in _SUBSCHEMA_LISTS:
+            out[key] = [lean_schema(s) for s in value]
+        elif key in _SUBSCHEMA_MAPS:
+            out[key] = {name: lean_schema(s) for name, s in value.items()}
+        else:
+            out[key] = value
+    branches = out.get("anyOf")
+    if branches is not None:
+        kept = [b for b in branches if b != {"type": "null"}]
+        if len(kept) < len(branches):  # an optional field: the null branch goes
+            if out.get("default", ...) is None:
+                del out["default"]
+            if len(kept) == 1:
+                del out["anyOf"]
+                # The field's own keywords (description, default) win over the branch's.
+                out = {**kept[0], **out}
+            else:
+                out["anyOf"] = kept
+    return out
 
 
 class ToolRegistry:

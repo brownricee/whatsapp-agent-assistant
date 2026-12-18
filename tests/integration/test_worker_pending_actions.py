@@ -19,7 +19,7 @@ from sqlalchemy import Engine, inspect, text
 
 from app.worker import process_message
 from tests.conftest import ROOT
-from tests.fakes import FakeCalendar, ScriptedAnthropic, call_tool, say, tool_result
+from tests.fakes import FakeCalendar, ScriptedAnthropic, call_tool, say, system_text, tool_result
 from tests.support import SEND_URL, receive_text, send_ok, sent_bodies
 
 pytestmark = [pytest.mark.services, pytest.mark.usefixtures("linked_owner")]
@@ -125,7 +125,7 @@ async def test_delete_my_dentist_appointment_waits_for_a_later_yes_then_deletes_
     )
     await _ask(client, db, worker_ctx, "yes", "wamid.IN2", NOW + timedelta(minutes=2))
 
-    system = model.requests[2]["system"]
+    system = system_text(model.requests[2])
     assert action_id in system
     assert "Dentist appointment" in system
     assert tool_result(model.requests[3])["executed"] is True
@@ -202,7 +202,7 @@ async def test_a_yes_after_15_minutes_is_refused_as_expired_and_the_event_stays(
 
     await _ask(client, db, worker_ctx, "yes", "wamid.IN2", NOW + timedelta(minutes=16))
 
-    assert "No pending action is open." in model.requests[2]["system"]
+    assert "No pending action is open." in system_text(model.requests[2])
     refused = tool_result(model.requests[3])
     assert (refused["executed"], refused["status"]) == (False, "expired")
     assert "expired" in refused["note"]
@@ -240,7 +240,7 @@ async def test_a_second_proposal_supersedes_the_first_which_can_no_longer_be_con
     )
     await _ask(client, db, worker_ctx, "yes", "wamid.IN3", NOW + timedelta(minutes=1))
 
-    assert second["pending_action_id"] in model.requests[4]["system"]
+    assert second["pending_action_id"] in system_text(model.requests[4])
     refused = tool_result(model.requests[5])
     assert (refused["executed"], refused["status"]) == (False, "superseded")
     assert [a["status"] for a in _actions(db)] == ["superseded", "open"]
