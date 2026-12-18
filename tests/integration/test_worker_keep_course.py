@@ -82,8 +82,10 @@ async def test_keeping_an_ended_course_moves_its_purge_to_30_days_from_today(
         "kept": [{"course": "CS 429 (Fall 2026)", "deleted_on": "Wednesday, Jan 27, 2027"}]
     }
     assert purge_after(db, course) == date(2027, 1, 27)
-    assert sent_bodies(send) == [
-        "Kept CS 429 (Fall 2026). It will be deleted on Wednesday, Jan 27, 2027."
+    assert sent_bodies(send) == [  # the Course is still in its window, so the warning follows
+        "Kept CS 429 (Fall 2026). It will be deleted on Wednesday, Jan 27, 2027.\n\n"
+        "CS 429 (Fall 2026) will be deleted on Wednesday, Jan 27, 2027. "
+        "Say 'keep CS 429' to keep it 30 more days."
     ]
 
 

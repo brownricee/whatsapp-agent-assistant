@@ -288,7 +288,7 @@ There is no scheduler process and no proactive messaging: no morning digest, no 
 | --- | --- | --- |
 | Stranded-message sweep | Every 30 min | Re-enqueue messages stuck in `received` or stale `processing` (exists since #15) |
 | Pending action cleanup | Every 15 min | Expire `pending_actions` older than 15 minutes |
-| Past-term purge | Daily | Delete a Course's data 14 days after its term ends (ADR 0001). Nothing is sent; a due purge is mentioned in the user's next reply, where the user can say "keep" |
+| Past-term purge | Daily | Delete a Course's data 14 days after its term ends (ADR 0001). Nothing is sent; from the day after Term end to the Purge date, the user's agent replies carry a fixed warning line per Course, at most once a day (`purge_warned_on`), and the user can say "keep" |
 
 A revoked or expired Google token is handled when the user next messages: the reply says so and carries a fresh re-link URL.
 
