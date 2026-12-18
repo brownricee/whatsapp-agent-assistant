@@ -98,7 +98,7 @@ async def _call[OutputT: BaseModel](
         response = await llm.messages.create(
             model=model,
             max_tokens=tool.max_tokens,
-            system=tool.system,
+            system=f"{tool.system}\n\nAnswer by calling the {tool.name} tool exactly once.",
             tools=[
                 {
                     "name": tool.name,
@@ -106,7 +106,8 @@ async def _call[OutputT: BaseModel](
                     "input_schema": tool.output_model.model_json_schema(),
                 }
             ],
-            tool_choice={"type": "tool", "name": tool.name},
+            # "auto", not a forced choice: Sonnet 5.5 and Opus 5.5 reject type "tool" with a 400.
+            tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": text}],
         )
     except (anthropic.AnthropicError, httpx.HTTPError) as exc:
