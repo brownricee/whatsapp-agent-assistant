@@ -18,6 +18,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, inspect, text
 
+from app.agent.loop import RESULT_PREVIEW_CHARS
 from app.core.logging import JsonFormatter
 from app.worker import process_message
 from tests.conftest import ROOT
@@ -42,6 +43,12 @@ def _send_each(graph: Any) -> Any:
     """Graph accepts every send, giving each a new message id."""
     ids = itertools.count(1)
     return graph.post(SEND_URL).mock(side_effect=lambda _: send_ok(f"wamid.OUT{next(ids)}"))
+
+
+def _tool_result_sent(model: ScriptedAnthropic, request: int) -> str:
+    """The content of the one tool result the model got back in ``request``, unparsed."""
+    content: str = model.requests[request]["messages"][-1]["content"][0]["content"]
+    return content
 
 
 def _runs(db: Engine) -> list[Any]:
@@ -176,6 +183,39 @@ async def test_successful_fallback_and_errored_runs_each_write_one_row(
     assert failed["tool_calls"] == []
     assert failed["error"] is not None
     assert len({r["message_id"] for r in (ok, capped, failed)}) == 3
+
+
+async def test_each_tool_call_records_the_full_length_of_its_result(
+    client: httpx.AsyncClient,
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    graph: Any,
+    model: ScriptedAnthropic,
+    calendar: Any,
+) -> None:
+    _send_each(graph)
+    for hour in range(9, 14):  # enough events that the result runs past the preview
+        start = NOW.replace(day=20, hour=hour)
+        calendar.add_event(f"e{hour}", f"Study block {hour}", start, start + timedelta(minutes=30))
+    model.script(
+        [
+            call_tool("list_events", {"when": "tomorrow"}),
+            call_tool("no_such_tool", {}, tool_id="toolu_2"),
+            say("Busy."),
+        ]
+    )
+    await _ask(client, db, worker_ctx, "tomorrow?", "wamid.IN1")
+
+    sent = [_tool_result_sent(model, 1), _tool_result_sent(model, 2)]
+    [run] = _runs(db)
+    listed, unknown = run["tool_calls"]
+    assert len(sent[0]) > RESULT_PREVIEW_CHARS
+    assert listed["ok"] is True
+    assert listed["result_chars"] == len(sent[0])
+    assert listed["result"] == sent[0][:RESULT_PREVIEW_CHARS]
+    assert unknown["ok"] is False
+    assert unknown["result_chars"] == len(sent[1])
+    assert unknown["result"] == sent[1]
 
 
 async def test_the_tools_and_rules_are_cached_and_each_call_caches_its_own_prefix(

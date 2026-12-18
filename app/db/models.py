@@ -138,7 +138,8 @@ class Message(_Common, Base):
 class AgentRun(_Common, Base):
     """One agent run for one inbound message: success, fallback or failure.
 
-    ``tool_calls`` is a list of ``{name, input, ok, result, latency_ms}`` (``result`` shortened).
+    ``tool_calls`` is a list of ``{name, input, ok, result, result_chars, latency_ms}``: ``result``
+    is shortened and ``result_chars`` is the full result's length (absent in older rows).
     It holds user content, so it lives in the database only and is never logged.
     """
 

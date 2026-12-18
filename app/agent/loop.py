@@ -58,7 +58,8 @@ class AgentResult:
 
     reply: str = FALLBACK_REPLY
     iterations: int = 0
-    # {name, input, ok, result (shortened), latency_ms} per tool call, in order.
+    # {name, input, ok, result (shortened), result_chars (full length), latency_ms} per tool
+    # call, in order.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     input_tokens: int = 0  # every input token, cached or not (see ``app.core.llm_usage``)
     cache_read_tokens: int = 0
@@ -156,6 +157,7 @@ async def _loop(
                     "input": call.input,
                     "ok": not outcome.is_error,
                     "result": outcome.content[:RESULT_PREVIEW_CHARS],
+                    "result_chars": len(outcome.content),
                     "latency_ms": int((time.monotonic() - call_started) * 1000),
                 }
             )
