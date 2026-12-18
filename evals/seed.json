@@ -1,0 +1,75 @@
+{
+  "timezone": "America/Chicago",
+  "courses": [
+    {
+      "code": "CS 429",
+      "name": "Computer Organization and Architecture",
+      "term": "Fall 2026",
+      "instructor": "Dr. Ada Lin",
+      "term_start_date": "2026-08-26",
+      "term_end_date": "2026-12-15",
+      "deadlines": [
+        {"title": "Lab 3: Cache Simulator", "type": "assignment", "due_at": "2026-10-23T23:59:00-05:00", "date_text": "Oct 23", "time_assumed": true},
+        {"title": "Midterm 2", "type": "exam", "due_at": "2026-11-05T19:00:00-06:00", "date_text": "Nov 5, 7-9 PM"},
+        {"title": "Final Exam", "type": "exam", "due_at": "2026-12-12T09:00:00-06:00", "date_text": "Dec 12, 9 AM"}
+      ],
+      "grading": {
+        "components": [
+          {"name": "Labs", "weight": 0.3},
+          {"name": "Midterms", "weight": 0.4},
+          {"name": "Final", "weight": 0.3}
+        ],
+        "scale": [
+          {"letter": "A", "min_percent": 90},
+          {"letter": "B", "min_percent": 80},
+          {"letter": "C", "min_percent": 70},
+          {"letter": "D", "min_percent": 60}
+        ]
+      },
+      "grades": [
+        {"component": "Labs", "label": "Lab 1", "score": 48, "max_score": 50},
+        {"component": "Midterms", "label": "Midterm 1", "score": 81, "max_score": 100}
+      ]
+    },
+    {
+      "code": "M 408D",
+      "name": "Sequences, Series, and Multivariable Calculus",
+      "term": "Fall 2026",
+      "instructor": "Dr. Ravi Okafor",
+      "term_start_date": "2026-08-26",
+      "term_end_date": "2026-12-15",
+      "deadlines": [
+        {"title": "Quiz 6", "type": "quiz", "due_at": "2026-10-21T10:00:00-05:00", "date_text": "Oct 21 in class"},
+        {"title": "Homework 8", "type": "assignment", "due_at": "2026-10-22T23:59:00-05:00", "date_text": "Oct 22", "time_assumed": true}
+      ],
+      "grading": {
+        "components": [
+          {"name": "Homework", "weight": 0.2},
+          {"name": "Quizzes", "weight": 0.2},
+          {"name": "Exams", "weight": 0.6}
+        ]
+      },
+      "grades": [
+        {"component": "Quizzes", "label": "Quiz 5", "score": 9, "max_score": 10}
+      ]
+    },
+    {
+      "code": "HIS 315K",
+      "name": "The United States, 1492-1865",
+      "term": "Fall 2026",
+      "instructor": "Dr. June Alvarez",
+      "term_start_date": "2026-08-26",
+      "term_end_date": "2026-12-15",
+      "deadlines": [
+        {"title": "Response Paper 2", "type": "assignment", "due_at": "2026-10-27T17:00:00-05:00", "date_text": "Oct 27, 5 PM"}
+      ]
+    }
+  ],
+  "calendar_events": [
+    {"id": "evt-m408d-lecture", "summary": "M 408D lecture", "start": "2026-10-20T11:00:00-05:00", "end": "2026-10-20T12:00:00-05:00"},
+    {"id": "evt-oh", "summary": "CS 429 office hours", "start": "2026-10-20T15:00:00-05:00", "end": "2026-10-20T16:00:00-05:00"},
+    {"id": "evt-gym", "summary": "Gym", "start": "2026-10-21T07:00:00-05:00", "end": "2026-10-21T08:00:00-05:00"},
+    {"id": "evt-dentist", "summary": "Dentist appointment", "start": "2026-10-23T14:30:00-05:00", "end": "2026-10-23T15:30:00-05:00"},
+    {"id": "evt-study-group", "summary": "Study group", "start": "2026-10-22T18:00:00-05:00", "end": "2026-10-22T19:00:00-05:00", "bot_created": true}
+  ]
+}
