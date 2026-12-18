@@ -8,6 +8,7 @@ naming the fixture as an argument.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from itertools import count
 from typing import Any
 
 import pytest
@@ -24,7 +25,14 @@ from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.worker import WorkerSettings, shutdown, startup
 from tests.fakes import FakeCalendar, FakeVoyage, FakeWhatsAppMedia, ScriptedAnthropic
-from tests.support import GOOGLE_ACCESS_TOKEN, OWNER, TEST_TOKEN_ENCRYPTION_KEY, Run
+from tests.support import (
+    GOOGLE_ACCESS_TOKEN,
+    OWNER,
+    SEND_URL,
+    TEST_TOKEN_ENCRYPTION_KEY,
+    Run,
+    send_ok,
+)
 
 
 @pytest.fixture
@@ -51,6 +59,15 @@ def linked_owner(db: Engine) -> uuid.UUID:
 
 
 @pytest.fixture
+def linked_any_day(db: Engine, linked_owner: uuid.UUID) -> uuid.UUID:
+    """``linked_owner`` with a Google token good until 2030, so a test can set the worker's clock
+    to any day before then without a token refresh; the user id."""
+    with db.begin() as conn:
+        conn.execute(text("UPDATE google_credentials SET expires_at = '2030-01-01Z'"))
+    return linked_owner
+
+
+@pytest.fixture
 def owner(db: Engine) -> uuid.UUID:
     """The owner, not yet linked to Google; the user id."""
     with db.begin() as conn:
@@ -71,6 +88,14 @@ def graph() -> Any:
     """External HTTP, mocked: the Graph API and Google's token endpoint. Nothing else is."""
     with respx.mock(assert_all_called=False) as mock:
         yield mock
+
+
+@pytest.fixture
+def send(graph: Any) -> Any:
+    """Graph's send endpoint, accepting every reply (``wamid.OUT1``, ``wamid.OUT2``, ...); the
+    respx route, for ``sent_bodies``."""
+    replies = (send_ok(f"wamid.OUT{n}") for n in count(1))
+    return graph.post(SEND_URL).mock(side_effect=lambda request: next(replies))
 
 
 @pytest.fixture

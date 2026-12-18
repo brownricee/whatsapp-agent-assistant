@@ -83,7 +83,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.agent.pending_actions import expire_all_stale
-from app.agent.service import agent_reply
+from app.agent.service import WHATSAPP_TEXT_LIMIT, agent_reply, cap_reply
 from app.core.config import get_settings
 from app.core.link_token import sign_token
 from app.core.logging import configure_logging
@@ -455,6 +455,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
         elif not await _count_against_rate_limit(redis, user_id, inbound_id):
             body = RATE_LIMIT_REPLY
         else:
+            now = ctx["clock"]()  # one "now" for the agent run and its Purge warnings
             try:
                 body = await agent_reply(
                     sessions=sessions,
@@ -465,11 +466,13 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
                     user_id=user_id,
                     inbound_message_id=inbound_id,
                     text=claimed.body,
-                    now=ctx["clock"](),
+                    now=now,
                 )
-                warnings = await purge_warnings(sessions, user_id, ctx["clock"]())
+                warnings = await purge_warnings(sessions, user_id, now)
                 if warnings.lines:
-                    body = f"{body}\n\n" + "\n".join(warnings.lines)
+                    # The model's text gives way so the lines are sent whole, within the limit.
+                    lines = "\n\n" + "\n".join(warnings.lines)
+                    body = cap_reply(body, WHATSAPP_TEXT_LIMIT - len(lines)) + lines
             except GoogleAccessLost:
                 # The credentials are gone, so the user is unlinked again: say so, with a link.
                 logger.warning(
@@ -506,8 +509,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
             # keep the link-prompt window and the warnings' day (the user may have seen them).
             async with sessions() as session, session.begin():
                 await _update_status(session, user_id, inbound_id, MessageStatus.FAILED)
-                if warnings is not None:
-                    await mark_warned(session, user_id, warnings)
+                await mark_warned(session, warnings)
             logger.warning(
                 "reply send outcome unknown; not resending",
                 extra={"message_id": message_id, "error_class": exc.error_class},
@@ -533,8 +535,7 @@ async def _process(ctx: dict[str, Any], inbound_id: uuid.UUID) -> None:
             .values(wa_message_id=wa_message_id, status=MessageStatus.SENT)
         )
         await _update_status(session, user_id, inbound_id, MessageStatus.REPLIED)
-        if warnings is not None:
-            await mark_warned(session, user_id, warnings)
+        await mark_warned(session, warnings)
     logger.info("reply sent", extra={"message_id": message_id})
 
 

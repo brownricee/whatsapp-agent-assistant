@@ -40,6 +40,7 @@ from app.user_lock import UserLock
 logger = logging.getLogger(__name__)
 
 PURGE_GRACE = timedelta(days=14)
+KEEP_FOR = timedelta(days=30)  # how far past the day of a "keep" its Purge date moves
 
 
 def term_end(course: Course) -> date | None:
@@ -64,19 +65,26 @@ def is_due(course: Course, today: date) -> bool:
     return when is not None and when <= today
 
 
-def in_warning_window(course: Course, today: date) -> bool:
-    """Whether a reply on ``today`` warns about the Course: after its Term end, on or before its
-    Purge date."""
+def has_ended(course: Course, today: date) -> bool:
+    """Whether the Course has ended by ``today``: its Term end has passed (the Term end day itself
+    is still running). A Course with no Term end anywhere never ends."""
     end = term_end(course)
-    when = purge_date(course)
-    return end is not None and when is not None and end < today <= when
+    return end is not None and end < today
 
 
-def warning_line(course: Course, when: date) -> str:
-    """The fixed line a reply carries for a Course in its warning window, Purged on ``when``."""
+def in_warning_window(course: Course, today: date) -> bool:
+    """Whether a reply on ``today`` warns about the Course: it has ended, and ``today`` is on or
+    before its Purge date."""
+    purge_on = purge_date(course)
+    return has_ended(course, today) and purge_on is not None and today <= purge_on
+
+
+def warning_line(course: Course, purge_on: date) -> str:
+    """The fixed line a reply carries for a Course in its warning window, Purged on
+    ``purge_on``."""
     return (
-        f"{course_label(course)} will be deleted on {day_label(when)}. "
-        f"Say 'keep {course.code}' to keep it 30 more days."
+        f"{course_label(course)} will be deleted on {day_label(purge_on)}. "
+        f"Say 'keep {course.code}' to keep it {KEEP_FOR.days} more days."
     )
 
 
@@ -84,6 +92,7 @@ def warning_line(course: Course, when: date) -> str:
 class PurgeWarnings:
     """The warning lines for one reply, and what to record once it is sent."""
 
+    user_id: uuid.UUID
     today: date  # in the User Timezone
     course_ids: list[uuid.UUID] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
@@ -100,27 +109,31 @@ async def purge_warnings(
         ).scalar_one()
         today = now.astimezone(zone_or_default(timezone)).date()
         courses = (await session.execute(select(Course).where(Course.user_id == user_id))).scalars()
-        due = sorted(
+        in_window = sorted(
             (
-                (when, course)
+                (purge_on, course)
                 for course in courses
                 if in_warning_window(course, today)
                 and course.purge_warned_on != today
-                and (when := purge_date(course)) is not None
+                and (purge_on := purge_date(course)) is not None
             ),
             key=lambda pair: (pair[0], course_label(pair[1])),
         )
     return PurgeWarnings(
-        today, [course.id for _, course in due], [warning_line(c, when) for when, c in due]
+        user_id,
+        today,
+        [course.id for _, course in in_window],
+        [warning_line(course, purge_on) for purge_on, course in in_window],
     )
 
 
-async def mark_warned(session: AsyncSession, user_id: uuid.UUID, warnings: PurgeWarnings) -> None:
-    """Record that a reply carried these warnings today, so no other reply today repeats them."""
-    if warnings.course_ids:
+async def mark_warned(session: AsyncSession, warnings: PurgeWarnings | None) -> None:
+    """Record that a reply carried these warnings today, so no other reply today repeats them.
+    ``None`` (a reply with no warning check, such as a fixed reply) records nothing."""
+    if warnings is not None and warnings.course_ids:
         await session.execute(
             update(Course)
-            .where(Course.user_id == user_id, Course.id.in_(warnings.course_ids))
+            .where(Course.user_id == warnings.user_id, Course.id.in_(warnings.course_ids))
             .values(purge_warned_on=warnings.today)
         )
 

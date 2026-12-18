@@ -41,11 +41,12 @@ HISTORY_LIMIT = 20
 WHATSAPP_TEXT_LIMIT = 4096
 
 
-def cap_reply(text: str) -> str:
-    """Trim a reply to WhatsApp's text length, marking the cut."""
-    if len(text) <= WHATSAPP_TEXT_LIMIT:
+def cap_reply(text: str, limit: int = WHATSAPP_TEXT_LIMIT) -> str:
+    """Trim a reply to ``limit`` characters (WhatsApp's text length by default), marking the
+    cut."""
+    if len(text) <= limit:
         return text
-    return text[: WHATSAPP_TEXT_LIMIT - 1].rstrip() + "…"
+    return text[: limit - 1].rstrip() + "…"
 
 
 async def _open_calendar(
