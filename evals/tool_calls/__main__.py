@@ -3,13 +3,20 @@ image). Real Anthropic calls. ``DATABASE_URL`` must name the eval database, whic
 
 import argparse
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.harness import PRIVATE_RESULTS, RESULTS, SEED
 from evals.tool_calls.runner import DATASET, EVAL_NAME, run_tool_call_eval
+
+
+def run_date(now: datetime) -> date:
+    """The day results are stamped with: ``now``'s date in ``DEFAULT_TIMEZONE`` (the container
+    runs on UTC, so a Chicago-evening run would otherwise be stamped tomorrow)."""
+    return now.astimezone(ZoneInfo(get_settings().default_timezone)).date()
 
 
 def main() -> None:
@@ -20,7 +27,7 @@ def main() -> None:
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
     args = parser.parse_args()
     configure_logging("WARNING")  # the agent's per-run info lines would bury the table
-    run_date = date.today()
+    day = run_date(datetime.now(UTC))
     asyncio.run(
         run_tool_call_eval(
             database_url=get_settings().database_url,
@@ -28,10 +35,10 @@ def main() -> None:
             seed=args.seed,
             results_dir=args.results_dir,
             private_dir=args.private_dir,
-            run_date=run_date,
+            run_date=day,
         )
     )
-    summary = args.results_dir / f"{EVAL_NAME}-{run_date.isoformat()}.md"
+    summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"
     print(summary.read_text(encoding="utf-8"))
 
 

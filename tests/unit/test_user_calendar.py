@@ -13,9 +13,10 @@ import httpx
 import pytest
 import respx
 
+from app.core.config import get_settings
 from app.core.dates import DateRange
 from app.integrations.google_calendar import CalendarClient
-from app.user_calendar import UserCalendar
+from app.user_calendar import UserCalendar, zone_or_default
 from tests.fakes import FakeCalendar
 from tests.support import GOOGLE_ACCESS_TOKEN
 
@@ -303,3 +304,19 @@ async def test_conflicts_ignoring_an_event_leave_out_only_that_event(
     found = await user_calendar.conflicts(DateRange(at(19, 17), at(19, 19)), ignoring="gym")
 
     assert [e.id for e in found.events] == ["call"]
+
+
+# --- zone_or_default ----------------------------------------------------------------------------
+
+
+def test_zone_or_default_gives_the_named_zone() -> None:
+    assert zone_or_default("Europe/London") == LONDON
+
+
+@pytest.mark.parametrize("name", [None, "", "Not/AZone", "america/chicago"])
+def test_zone_or_default_falls_back_to_default_timezone(
+    name: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_TIMEZONE", "Asia/Tokyo")
+    get_settings.cache_clear()
+    assert zone_or_default(name) == ZoneInfo("Asia/Tokyo")

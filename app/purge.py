@@ -26,10 +26,9 @@ from arq.connections import ArqRedis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.config import get_settings
 from app.core.ut_terms import ut_term
 from app.db.models import Course, User
-from app.user_calendar import zone_named
+from app.user_calendar import zone_or_default
 from app.user_lock import UserLock
 
 logger = logging.getLogger(__name__)
@@ -81,7 +80,7 @@ async def purge_due_courses(
         ).all()
     due_users: dict[uuid.UUID, ZoneInfo] = {}
     for course, timezone in rows:
-        tz = _zone(timezone)
+        tz = zone_or_default(timezone)
         if is_due(course, now.astimezone(tz).date()):
             due_users[course.user_id] = tz
     for user_id, tz in due_users.items():
@@ -115,7 +114,3 @@ async def _purge_user(
             )
             await session.commit()
     return len(due)
-
-
-def _zone(name: str) -> ZoneInfo:
-    return zone_named(name) or ZoneInfo(get_settings().default_timezone)
