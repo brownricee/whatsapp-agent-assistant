@@ -411,3 +411,12 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Adaptive thinking, sent explicitly (`thinking: {"type": "adaptive"}`), at `output_config.effort: "medium"`.** `medium` is Anthropic's starting point for multi-step tool use, and the agent's hard requests (Pending Actions, deadlines onto the calendar, grade questions) are multi-step. Turning thinking off (`between_tools`) would save tokens on chat but loses that reasoning. Splitting effort by message (`low` for chat) would need a guess before the first call. Both settings are constants, the same on every call of a run, so cache reads continue. Revisit with the Milestone 4 evals if latency or cost per message is too high.
 - **`MAX_TOKENS` is 8000** (was 1024). Thinking counts against it, and at 1024 a step could run out before it finished its tool call. 8000 leaves room for medium-effort thinking plus the largest tool input (a bulk create). The limit costs nothing unless it is used.
 - **A reply cut off by `max_tokens` ends the run with the fallback** and `error = "max_tokens"`. None of its tool calls run, because the last one may be an incomplete input, and its text is not used as the reply. Its usage is still counted.
+
+## Milestone 4
+
+### Pending-action expiry cron (#66)
+
+- **A worker cron, `expire_pending_actions`, runs every 15 minutes (on the quarter hour) and sets `expired` on every `open` Pending Action whose `expires_at` has passed, for all users in one update.** It touches only rows still `open`, so a second run changes nothing. The check when an action is read (`open_action`, confirm, cancel) stays the source of truth; the cron only tidies storage so stored statuses reflect reality when the data is inspected or used for evals. A dead action can therefore stay `open` in storage for up to 15 minutes, which is harmless because every read expires it first.
+- **"Now" comes from the job context's clock**, not the database's `now()`, so tests can set it, like the rest of the worker.
+- **Not scoped by `user_id`**, like the stranded sweep: it is a maintenance update across users that changes only the status of rows already past their expiry.
+- **No extra locking.** arq's cron jobs are unique by default (the job id is the function name plus the tick time), so several workers run each tick once. The update is idempotent anyway, so a double run would be harmless.
