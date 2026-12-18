@@ -393,3 +393,7 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **A missed `minimum` that fails holds the course percent to 0. One with a letter holds it to that letter's cutoff**, so that letter is still reachable but nothing above it. A minimum only applies to a component with Grades. A remaining one gets the solver's Grade, so the answer is at least the minimum.
 - **A `minimum` whose letter the Grading Scale lacks gets a `needs_cutoff` answer** for that letter, exactly like a target letter the scale lacks. This happens whether or not the minimum is missed, so the answer never depends on an assumed cutoff.
 - **The `rules_note` is gone.** An answer now ends with "Note: this course also has a rule I can't compute: '…'", once for each `uncomputed` rule, quoting its sentence. The `needs_cutoff` result is a question, not an answer, so it carries only the weights note.
+
+### Ingestion tool choice for Sonnet 5.5 (found in the Milestone 3 acceptance run, #46)
+
+- **Ingestion calls use `tool_choice: auto` plus a system line "Answer by calling the <tool> tool exactly once", not a forced `{"type": "tool"}`.** `claude-sonnet-5-5` (and `claude-opus-5-5`, `claude-fable-5-2`) reject a forced tool choice with a 400, so every Syllabus failed with "couldn't read that file". Only `forced_call.py` forced a tool; the agent loop already used the default. The output is still validated by the Pydantic model, and an answer with no tool call counts as invalid and takes the existing single retry. The module and its `ForcedTool` names are unchanged.

@@ -201,7 +201,7 @@ async def test_an_extraction_that_fails_validation_is_retried_once(
     ]
     assert [r.title for r in stored_deadlines(db)] == ["Homework 1"]
     extraction = model.requests[1]
-    assert extraction["tool_choice"] == {"type": "tool", "name": "report_syllabus"}
+    assert extraction["tool_choice"] == {"type": "auto"}
     assert "LC-3" in extraction["messages"][0]["content"]  # the whole syllabus text
     runs = ingestion_runs(db)
     assert [(r.kind, r.error) for r in runs] == [
@@ -275,7 +275,7 @@ async def test_answering_the_course_question_extracts_the_deadlines_and_reports_
         "\n"
         "Add 1 deadline to your calendar? Reply yes or no."
     )
-    assert model.requests[-2]["tool_choice"] == {"type": "tool", "name": "report_syllabus"}
+    assert model.requests[-2]["tool_choice"] == {"type": "auto"}
     rows = stored_deadlines(db)
     assert [(r.title, r.document_id) for r in rows if r.document_id == document_id] == [
         ("Midterm 1", document_id),

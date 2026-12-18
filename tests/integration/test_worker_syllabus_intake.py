@@ -133,7 +133,7 @@ async def test_the_course_detection_call_is_an_ingestion_agent_run(
         ).all()
     assert (run.kind, run.input_tokens, run.output_tokens, run.error) == ("ingestion", 10, 5, None)
     request = model.requests[0]
-    assert request["tool_choice"] == {"type": "tool", "name": "report_course"}
+    assert request["tool_choice"] == {"type": "auto"}
     assert "LC-3" in json.dumps(request["messages"])  # the model was shown the syllabus text
 
 
