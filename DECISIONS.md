@@ -414,6 +414,13 @@ Raised in review and deliberately not changed here; for the maintainer.
 
 ## Milestone 4
 
+### Pending-action expiry cron (#66)
+
+- **A worker cron, `expire_pending_actions`, runs every 15 minutes (on the quarter hour) and sets `expired` on every `open` Pending Action whose `expires_at` has passed, for all users in one update.** It touches only rows still `open`, so a second run changes nothing. The check when an action is read (`open_action`, confirm, cancel) stays the source of truth; the cron only tidies storage so stored statuses reflect reality when the data is inspected or used for evals. A dead action can therefore stay `open` in storage for up to 15 minutes, which is harmless because every read expires it first.
+- **"Now" comes from the job context's clock**, not the database's `now()`, so tests can set it, like the rest of the worker.
+- **Not scoped by `user_id`**, like the stranded sweep: it is a maintenance update across users that changes only the status of rows already past their expiry.
+- **No extra locking.** arq's cron jobs are unique by default (the job id is the function name plus the tick time), so several workers run each tick once. The update is idempotent anyway, so a double run would be harmless.
+
 ### Private syllabus data (#68)
 
 - **The three real syllabus PDFs are no longer tracked.** They moved from `tests/fixtures/syllabi/` to `private/fixtures/syllabi/`, which is gitignored, so course material is not in the working tree on GitHub. They are still in git history until the history rewrite (a separate ticket, gated on the owner's go-ahead).

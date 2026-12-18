@@ -4,7 +4,8 @@
 change, supersedes any open action and stores an ``open`` row. ``confirm_action`` carries the
 action out, but never in the run that proposed it, and never once it has expired or settled.
 ``cancel_action`` drops it. An open row is good for ``EXPIRY``; past that it is set to ``expired``
-whenever it is read (``open_action``, confirm or cancel).
+whenever it is read (``open_action``, confirm or cancel), and for every user by the worker's
+expiry cron (``expire_all_stale``), which only tidies storage.
 
 The action types (``delete_event``, ``update_event``, ``bulk_create_events``) are in
 ``action_types``, and ``add_deadlines_to_calendar`` in ``deadline_events``: each validates its
@@ -59,6 +60,28 @@ async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime
         )
         .values(status=PendingActionStatus.EXPIRED)
     )
+
+
+async def expire_all_stale(session: AsyncSession, now: datetime) -> int:
+    """Set ``expired`` on every user's ``open`` action past its expiry; how many were set.
+
+    Housekeeping for the expiry cron: the check on read stays the source of truth, this only
+    makes stored statuses match it. Deliberately not scoped by ``user_id`` (one global update,
+    like the stranded sweep's scan); it touches only rows that are still ``open``, so running it
+    again changes nothing. The caller commits.
+    """
+    result = cast(
+        CursorResult[Any],
+        await session.execute(
+            update(PendingAction)
+            .where(
+                PendingAction.status == PendingActionStatus.OPEN,
+                PendingAction.expires_at <= now,
+            )
+            .values(status=PendingActionStatus.EXPIRED)
+        ),
+    )
+    return result.rowcount
 
 
 async def open_action(
