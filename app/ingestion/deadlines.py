@@ -38,7 +38,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.event_text import moment_label
-from app.core.config import get_settings
 from app.core.dates import RelativeDay, Term, localize
 from app.core.ut_terms import ut_term
 from app.db.models import Course, Deadline, DeadlineType, Document, TermSource, User
@@ -56,7 +55,7 @@ from app.ingestion.forced_call import (
     IngestionLLM,
     forced_tool_call,
 )
-from app.user_calendar import zone_named
+from app.user_calendar import zone_or_default
 
 logger = logging.getLogger(__name__)
 
@@ -426,7 +425,7 @@ async def user_timezone(session: AsyncSession, user_id: uuid.UUID) -> ZoneInfo:
     zone = (
         await session.execute(select(User.timezone).where(User.id == user_id))
     ).scalar_one_or_none()
-    return zone_named(zone) or ZoneInfo(get_settings().default_timezone)
+    return zone_or_default(zone)
 
 
 def _summary(code: str, deadlines: list[Deadline], known: int, tz: ZoneInfo) -> list[str]:

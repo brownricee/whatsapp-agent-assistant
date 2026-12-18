@@ -14,7 +14,8 @@ snapshots the events they become; ingestion uses it directly to propose the conf
 of a Syllabus, and the agent through ``propose_action`` ("add those too"). A Deadline already on
 the calendar, or still waiting for its date, is skipped. On the yes, each event is inserted and
 its id written back to the Deadline at once; a failed insert does not stop the rest, as for
-``bulk_create_events``.
+``bulk_create_events``. A Deadline gone since the proposal (removed, or Purged with its Course)
+is listed under ``failed`` as no longer existing.
 """
 
 import uuid
@@ -214,13 +215,13 @@ async def _execute(ctx: ToolContext, payload: dict[str, Any]) -> Outcome:
     access_lost = False
     for planned in snapshot.events:
         deadline = deadlines.get(planned.deadline_id)
-        if deadline is None:
-            skipped.append({"title": planned.title, "reason": "the deadline was removed"})
+        not_created = {"title": planned.title, "when": _when(planned)}
+        if deadline is None:  # removed, or Purged with its Course, since the proposal
+            failed.append({**not_created, "reason": "the deadline no longer exists"})
             continue
         if deadline.calendar_event_id is not None:
             skipped.append({"title": planned.title, "reason": "already on the calendar"})
             continue
-        not_created = {"title": planned.title, "when": _when(planned)}
         if access_lost:
             failed.append({**not_created, "reason": "not tried: Google access was lost"})
             continue

@@ -30,14 +30,18 @@ docker-compose.override.yml
 pgdata/
 redisdata/
 
-# Real syllabi and eval inputs (only hand-labeled JSON is committed)
-evals/datasets/**/*.pdf
-fixtures/**/*.pdf
+# Private syllabus data: course material and anything taken from it stays off GitHub (#68).
+# Syllabus PDFs live in private/fixtures/, syllabus-derived datasets (labels, Q&A questions)
+# in private/datasets/. Back these up yourself. The tool-call dataset and its seed fixture
+# are invented data and are committed under evals/.
+private/
 *.pdf
 !docs/**/*.pdf
 
 # Eval outputs that are regenerated
 evals/results/*.tmp
+# Per-item eval detail (it quotes dataset items); the dated summaries in evals/results are committed
+private/results/
 
 # Local agent state and scratch
 .scratch/
@@ -48,4 +52,3 @@ evals/results/*.tmp
 .idea/
 .DS_Store
 Thumbs.db
-!tests/fixtures/syllabi/*.pdf

@@ -310,7 +310,7 @@ course-assistant/
     db/             # models.py, session.py, crud.py
     core/           # config.py (pydantic-settings), security.py, logging.py, dates.py
   migrations/       # Alembic
-  evals/            # datasets/, run_tool_evals.py, run_extraction_evals.py, run_rag_evals.py
+  evals/            # datasets/, tool_calls/ (python -m evals.tool_calls; make evals), run_extraction_evals.py, run_rag_evals.py
   tests/            # unit/ and integration/
   docker-compose.yml
   Dockerfile

@@ -1,7 +1,8 @@
 """The syllabus text step: PDF bytes to cleaned pages, on real UT syllabi.
 
 Pure (no database, no HTTP): bytes in, pages out. The fixtures are real syllabi under
-``tests/fixtures/syllabi``; the cases they cannot supply (a scan, a locked file) are built.
+``private/fixtures/syllabi`` (gitignored; these tests skip without them); the cases they
+cannot supply (a scan, a locked file) are built.
 """
 
 import re

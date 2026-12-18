@@ -4,7 +4,8 @@
 change, supersedes any open action and stores an ``open`` row. ``confirm_action`` carries the
 action out, but never in the run that proposed it, and never once it has expired or settled.
 ``cancel_action`` drops it. An open row is good for ``EXPIRY``; past that it is set to ``expired``
-whenever it is read (``open_action``, confirm or cancel).
+whenever it is read (``open_action``, confirm or cancel), and for every user by the worker's
+expiry cron (``expire_all_stale``), which only tidies storage.
 
 The action types (``delete_event``, ``update_event``, ``bulk_create_events``) are in
 ``action_types``, and ``add_deadlines_to_calendar`` in ``deadline_events``: each validates its
@@ -18,7 +19,7 @@ from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, Update, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.action_types import (
@@ -49,16 +50,32 @@ ACTION_TYPES: dict[str, ActionType[Any]] = {
 # --- Reading ------------------------------------------------------------------------------------
 
 
-async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> None:
-    await session.execute(
-        update(PendingAction)
-        .where(
-            PendingAction.user_id == user_id,
-            PendingAction.status == PendingActionStatus.OPEN,
-            PendingAction.expires_at <= now,
-        )
-        .values(status=PendingActionStatus.EXPIRED)
+def _expire_stale_statement(now: datetime, user_id: uuid.UUID | None = None) -> Update:
+    """Set ``expired`` on ``open`` actions past their expiry: one user's, or (no ``user_id``)
+    every user's."""
+    statement = update(PendingAction).where(
+        PendingAction.status == PendingActionStatus.OPEN,
+        PendingAction.expires_at <= now,
     )
+    if user_id is not None:
+        statement = statement.where(PendingAction.user_id == user_id)
+    return statement.values(status=PendingActionStatus.EXPIRED)
+
+
+async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> None:
+    await session.execute(_expire_stale_statement(now, user_id))
+
+
+async def expire_all_stale(session: AsyncSession, now: datetime) -> int:
+    """Set ``expired`` on every user's ``open`` action past its expiry; how many were set.
+
+    Housekeeping for the expiry cron: the check on read stays the source of truth, this only
+    makes stored statuses match it. Deliberately not scoped by ``user_id`` (one global update,
+    like the stranded sweep's scan); it touches only rows that are still ``open``, so running it
+    again changes nothing. The caller commits.
+    """
+    result = cast(CursorResult[Any], await session.execute(_expire_stale_statement(now)))
+    return result.rowcount
 
 
 async def open_action(

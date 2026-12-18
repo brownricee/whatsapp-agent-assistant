@@ -10,7 +10,6 @@ import logging
 import uuid
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import anthropic
 import httpx
@@ -32,7 +31,7 @@ from app.google_access import StoredGoogleToken
 from app.ingestion.forced_call import IngestionLLM
 from app.integrations.google_calendar import CalendarClient, CalendarError, GoogleAccessLost
 from app.integrations.voyage import VoyageClient
-from app.user_calendar import UserCalendar, zone_named
+from app.user_calendar import UserCalendar, zone_or_default
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +55,7 @@ async def _open_calendar(
     ``users.timezone``. The stored copy (then ``DEFAULT_TIMEZONE``) is the fallback for when Google
     cannot give a usable one. ``GoogleAccessLost`` is not handled here."""
     stored = (await session.execute(select(User.timezone).where(User.id == user_id))).scalar_one()
-    fallback = zone_named(stored) or ZoneInfo(get_settings().default_timezone)
+    fallback = zone_or_default(stored)
     calendar = await UserCalendar.open(client, fallback=fallback)
     if calendar.tz.key != stored:
         await session.execute(

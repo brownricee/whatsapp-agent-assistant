@@ -1,15 +1,21 @@
-"""PDFs for tests: real UT syllabi under ``tests/fixtures/syllabi`` and small built ones."""
+"""PDFs for tests: real UT syllabi (private, gitignored) and small built ones."""
 
 from pathlib import Path
 
 import pymupdf
+import pytest
 
 PDF_ENCRYPT_AES_256 = 5  # pymupdf.PDF_ENCRYPT_AES_256; not in every version's type information
-SYLLABI = Path(__file__).parent / "fixtures" / "syllabi"
+# Gitignored, so course material stays off GitHub. Copy the syllabi here to run their tests.
+SYLLABI = Path(__file__).parent.parent / "private" / "fixtures" / "syllabi"
 
 
 def syllabus_bytes(name: str) -> bytes:
-    return (SYLLABI / name).read_bytes()
+    """A real syllabus's bytes; the test skips (in CI too) when it isn't present locally."""
+    path = SYLLABI / name
+    if not path.is_file():
+        pytest.skip(f"private syllabus {name} not found in private/fixtures/syllabi")
+    return path.read_bytes()
 
 
 def text_pdf(pages: list[str]) -> bytes:
