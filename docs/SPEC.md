@@ -195,6 +195,7 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 | `record_grade` | `course_code`, `component`, `label`, `score`, `max_score` | Upserts on (component, label); returns the stored Grade so the reply can confirm it |
 | `remove_grade` | `course_code`, `component`, `label` | Deletes a Grade entered by mistake |
 | `calculate_needed_score` | `course_code`, `target` (letter or percent), `component`?, `what_ifs[]`? | Deterministic Python (see "Grading calculation"); the LLM never does the arithmetic |
+| `keep_course` | `course_code` | Delays a Purge: every Course with the code whose Term end has passed gets `purge_after` = today + 30 days (User Timezone); returns each new deletion date. A code whose Courses are all still running is "not due for deletion"; an unknown code is an error result |
 
 ### Confirmation flow
 
