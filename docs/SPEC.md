@@ -174,15 +174,15 @@ Use native LLM tool calling in a hand-written loop (no agent framework required 
 
 | Tool | Inputs | Behavior |
 | --- | --- | --- |
-| `list_events` | `start`, `end` | Events in range from Google Calendar |
-| `search_events` | `query`, `start`?, `end`? | Keyword search over event titles and descriptions (Calendar API `q` parameter); defaults to the next 90 days |
+| `list_events` | `start`, `end` | Events in range from Google Calendar; at most 25, flagged `truncated` with a note to narrow when there are more |
+| `search_events` | `query`, `start`?, `end`? | Keyword search over event titles and descriptions (Calendar API `q` parameter); defaults to the next 90 days; at most 25 events, flagged `truncated` like `list_events` |
 | `find_free_time` | `start`, `end`, `duration_minutes`, `earliest_hour`?, `latest_hour`? | Free slots and the Conflicts in the way, computed from `events.list` with the Busy rule (one Calendar call); flags a truncated result |
 | `create_event` | `title`, `start`, `end`, `description`?, `location`? | Checks for Conflicts first (Busy events only); returns them instead of creating if any exist |
 | `update_event` | `event_id`, fields to change | Moves or edits one Bot-created Event after a Conflict check; a user-owned event is refused and needs `propose_action` (`update_event`) |
 | `propose_action` | `action_type`, `payload` | Validates the payload against the action type's model, snapshots the target, supersedes any open action, stores a `pending_actions` row and returns the server-written summary and yes-or-no question to show the user. The only way to delete an event (`delete_event`), move or edit a user-owned event (`update_event`: old and new times in the summary, Conflicts checked on proposal and again on execution) or add more than 3 events (`bulk_create_events`: each created as a Bot-created Event; a partial failure is recorded and reported; `add_deadlines_to_calendar`: 1 to N Deadline ids, each projected onto a Bot-created Event by the Deadline projection rule and its `calendar_event_id` written back; a Deadline already on the calendar is skipped) |
 | `confirm_action` | `pending_action_id`? | Executes a pending action after the user says yes; rejects expired (15 min), settled or superseded ones, and any confirm in the run that proposed it |
 | `cancel_action` | `pending_action_id`? | Marks the open pending action cancelled when the user says no |
-| `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table |
+| `get_deadlines` | `course_code`?, `start`?, `end`?, `type`? | Query `deadlines` table; at most 25, flagged `truncated` with a note to narrow when there are more |
 | `add_deadline` | `course_code`, `term`?, `title`, `due`, `end`?, `type`, `on_calendar`? | Manual deadline entry; `on_calendar` creates its Calendar Event directly (projection rule), with no Pending Action |
 | `update_deadline` | `deadline_id`, `title`?, `due`?, `end`?, `type`? | Fixes a Deadline. Never touches its Calendar Event; the result says the calendar copy, if any, was not changed |
 | `remove_deadline` | `deadline_id` | Deletes a Deadline; same calendar note as `update_deadline` |
