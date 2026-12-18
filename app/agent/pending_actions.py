@@ -19,7 +19,7 @@ from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, Update, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.action_types import (
@@ -50,16 +50,20 @@ ACTION_TYPES: dict[str, ActionType[Any]] = {
 # --- Reading ------------------------------------------------------------------------------------
 
 
-async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> None:
-    await session.execute(
-        update(PendingAction)
-        .where(
-            PendingAction.user_id == user_id,
-            PendingAction.status == PendingActionStatus.OPEN,
-            PendingAction.expires_at <= now,
-        )
-        .values(status=PendingActionStatus.EXPIRED)
+def _expire_stale_statement(now: datetime, user_id: uuid.UUID | None = None) -> Update:
+    """Set ``expired`` on ``open`` actions past their expiry: one user's, or (no ``user_id``)
+    every user's."""
+    statement = update(PendingAction).where(
+        PendingAction.status == PendingActionStatus.OPEN,
+        PendingAction.expires_at <= now,
     )
+    if user_id is not None:
+        statement = statement.where(PendingAction.user_id == user_id)
+    return statement.values(status=PendingActionStatus.EXPIRED)
+
+
+async def _expire_stale(session: AsyncSession, user_id: uuid.UUID, now: datetime) -> None:
+    await session.execute(_expire_stale_statement(now, user_id))
 
 
 async def expire_all_stale(session: AsyncSession, now: datetime) -> int:
@@ -70,17 +74,7 @@ async def expire_all_stale(session: AsyncSession, now: datetime) -> int:
     like the stranded sweep's scan); it touches only rows that are still ``open``, so running it
     again changes nothing. The caller commits.
     """
-    result = cast(
-        CursorResult[Any],
-        await session.execute(
-            update(PendingAction)
-            .where(
-                PendingAction.status == PendingActionStatus.OPEN,
-                PendingAction.expires_at <= now,
-            )
-            .values(status=PendingActionStatus.EXPIRED)
-        ),
-    )
+    result = cast(CursorResult[Any], await session.execute(_expire_stale_statement(now)))
     return result.rowcount
 
 

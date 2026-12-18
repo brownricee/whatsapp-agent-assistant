@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.core.config import get_settings
 from app.core.dates import DateRange
 from app.core.free_time import Interval, daily_windows, free_slots
 from app.integrations.google_calendar import CalendarClient, CalendarError, CalendarEvent
@@ -21,6 +22,11 @@ def zone_named(name: str | None) -> ZoneInfo | None:
     except (ZoneInfoNotFoundError, ValueError, OSError):
         return None
     return zone if zone.key == name else None
+
+
+def zone_or_default(name: str | None) -> ZoneInfo:
+    """The zone for an IANA name, else (no name, or not one) ``DEFAULT_TIMEZONE``."""
+    return zone_named(name) or ZoneInfo(get_settings().default_timezone)
 
 
 @dataclass(frozen=True)
