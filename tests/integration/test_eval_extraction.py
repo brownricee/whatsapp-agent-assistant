@@ -8,6 +8,7 @@ ingestion runs stay in the eval database. Without the private labels or PDFs the
 and nothing is written.
 """
 
+import hashlib
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -71,7 +72,7 @@ EXTRACT = call_tool(
 
 def _inputs(tmp_path: Path) -> tuple[Path, Path]:
     labels = tmp_path / "extraction.json"
-    labels.write_text(json.dumps(LABELS), encoding="utf-8")
+    labels.write_text(json.dumps([dict(item, split="dev") for item in LABELS]), encoding="utf-8")
     syllabi = tmp_path / "syllabi"
     syllabi.mkdir()
     (syllabi / "cs429.pdf").write_bytes(
@@ -86,16 +87,24 @@ def _inputs(tmp_path: Path) -> tuple[Path, Path]:
     return labels, syllabi
 
 
+@pytest.mark.parametrize("split", ["dev", "test"])
 async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
-    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: str
 ) -> None:
     labels, syllabi = _inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    if split == "test":
+        labels.write_bytes(labels.read_bytes().replace(b'"dev"', b'"test"'))
+        digest = hashlib.sha256(labels.read_bytes()).hexdigest()
+        lock.write_text(json.dumps({labels.name: {"sha256": digest, "errata": []}}))
     results, private = tmp_path / "results", tmp_path / "private"
     model.script([DETECT, EXTRACT])
 
     result = await run_extraction_eval(
         database_url=eval_database_url,
         labels=labels,
+        split=split,
+        lock=lock,
         syllabi=syllabi,
         results_dir=results,
         private_dir=private,
@@ -126,20 +135,23 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     finally:
         engine.dispose()
 
-    summary = (results / "extraction-2026-12-19.md").read_text(encoding="utf-8")
+    stem = "extraction-2026-12-19-test" if split == "test" else "extraction-2026-12-19"
+    summary = (results / f"{stem}.md").read_text(encoding="utf-8")
+    assert f"Split: {split}" in summary
     assert "| Deadline precision | 50.0% (1/2) |" in summary
     assert "| Deadline recall | 50.0% (1/2) |" in summary
     assert "| Date-exact match | 0.0% (0/1) |" in summary
     assert "| Grading weights all correct | 100.0% (1/1) |" in summary
     assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | yes |" in summary
     assert "Skipped (PDF not found): gone." in summary
-    aggregate = json.loads((results / "extraction-2026-12-19.json").read_text(encoding="utf-8"))
+    aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
+    assert aggregate["split"] == split
     assert aggregate["deadlines"]["precision"] == 0.5
     assert aggregate["grading"]["share"] == 1.0
     (detail,) = [
-        json.loads(line)
-        for line in (private / "extraction-2026-12-19.jsonl").read_text("utf-8").splitlines()
+        json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
     ]
+    assert detail["split"] == split
     assert detail["detected_course"] == "CS 429 (Fall 2026)"
     assert detail["error"] is None
     assert detail["deadlines"]["matched"] == 1

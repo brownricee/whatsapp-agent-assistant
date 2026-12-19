@@ -1,4 +1,5 @@
 {
+  "split": "dev",
   "eval": "extraction",
   "date": "2026-12-19",
   "model": "claude-sonnet-5-5",

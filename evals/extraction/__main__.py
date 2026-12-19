@@ -12,22 +12,26 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.extraction.runner import EVAL_NAME, LABELS, run_extraction_eval
 from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date
+from evals.splits import TEST_LABELS, result_stem
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--labels", type=Path, default=LABELS)
+    parser.add_argument("--labels", type=Path)
+    parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--syllabi", type=Path, default=PRIVATE_SYLLABI)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
     args = parser.parse_args()
+    labels = args.labels or (TEST_LABELS if args.split == "test" else LABELS)
     configure_logging("WARNING")
     now = datetime.now(UTC)
     day = run_date(now)
     result = asyncio.run(
         run_extraction_eval(
             database_url=get_settings().database_url,
-            labels=args.labels,
+            labels=labels,
+            split=args.split,
             syllabi=args.syllabi,
             results_dir=args.results_dir,
             private_dir=args.private_dir,
@@ -37,11 +41,11 @@ def main() -> None:
     )
     if result is None:
         print(
-            f"Extraction evals skipped: no labels at {args.labels} or none of their PDFs in "
+            f"Extraction evals skipped: no labels at {labels} or none of their PDFs in "
             f"{args.syllabi} (private data, not in git)."
         )
         return
-    summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"
+    summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split)}.md"
     print(summary.read_text(encoding="utf-8"))
 
 
