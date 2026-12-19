@@ -1,5 +1,7 @@
 # Extraction evals, 2026-12-19
 
+Split: dev
+
 Model `claude-sonnet-5-5`. 5 private syllabi through ingestion. A predicted Deadline matches a labelled one with the same type, a date within a day and a fuzzy title match, one to one (the most matches, then the most on the same day). A course's grading is right when its extracted Grading Components pair up with the labelled ones, names matching and every weight equal, none missing or extra.
 
 | Metric | Value |

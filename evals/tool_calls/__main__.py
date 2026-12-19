@@ -9,12 +9,14 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date
+from evals.splits import TEST_TOOLS, result_stem
 from evals.tool_calls.runner import DATASET, EVAL_NAME, run_tool_call_eval
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", type=Path, default=DATASET)
+    parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--seed", type=Path, default=SEED)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
@@ -22,12 +24,14 @@ def main() -> None:
         "--label", help='a note heading the summary, e.g. "Baseline for #61"', default=None
     )
     args = parser.parse_args()
+    dataset = args.dataset or (TEST_TOOLS if args.split == "test" else DATASET)
     configure_logging("WARNING")  # the agent's per-run info lines would bury the table
     day = run_date(datetime.now(UTC))
     asyncio.run(
         run_tool_call_eval(
             database_url=get_settings().database_url,
-            dataset=args.dataset,
+            dataset=dataset,
+            split=args.split,
             seed=args.seed,
             results_dir=args.results_dir,
             private_dir=args.private_dir,
@@ -35,7 +39,7 @@ def main() -> None:
             label=args.label,
         )
     )
-    summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"
+    summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split)}.md"
     print(summary.read_text(encoding="utf-8"))
 
 
