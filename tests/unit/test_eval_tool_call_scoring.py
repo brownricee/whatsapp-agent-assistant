@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from evals.tool_calls.runner import check_lookups, scored_response
+from evals.tool_calls.runner import check_lookups, resolve_refs, scored_response
 from evals.tool_calls.scoring import (
     Estimate,
     Metric,
@@ -20,6 +20,7 @@ from evals.tool_calls.scoring import (
     ToolCall,
     args_match,
     score,
+    state_matches,
 )
 
 
@@ -462,3 +463,175 @@ def test_after_lookups_must_be_read_only() -> None:
     check_lookups([{"id": "ok", "after_lookups": ["search_events", "list_events"]}])
     with pytest.raises(ValueError, match="read-only"):
         check_lookups([{"id": "bad", "after_lookups": ["search_events", "create_event"]}])
+
+
+# Outcome correctness (#84): an item's expected end state against the owner's stored rows and
+# fake calendar after the full agent loop. Each kind the label lists must match as a list (same
+# length, rows paired one to one, by the argument-matching rules); a kind it omits is unchecked.
+DEADLINE_ID = "6a1f0c52-7f5e-4f43-9a55-2d1f0b9a7c11"
+END_STATE: dict[str, list[dict[str, Any]]] = {
+    "courses": [{"id": "c-1", "code": "CS 429", "term": "Fall 2026"}],
+    "deadlines": [
+        {
+            "id": DEADLINE_ID,
+            "course": "CS 429",
+            "title": "Lab 3: Cache Simulator",
+            "type": "assignment",
+            "due_at": "2026-10-23T23:59:00-05:00",
+        },
+        {
+            "id": "d-2",
+            "course": "CS 429",
+            "title": "HW5",
+            "type": "assignment",
+            "due_at": "2026-10-24T04:59:00+00:00",
+        },
+    ],
+    "grades": [
+        {
+            "id": "g-1",
+            "course": "CS 429",
+            "component": "Labs",
+            "label": "Lab 2",
+            "score": 9.0,
+            "max_score": 10.0,
+        },
+    ],
+    "pending_actions": [
+        {
+            "id": "p-1",
+            "action_type": "add_deadlines_to_calendar",
+            "payload": {"deadline_ids": [DEADLINE_ID, "d-2"]},
+            "summary": "Add 2 deadlines to your calendar",
+            "status": "open",
+        }
+    ],
+    "calendar_events": [
+        {"id": "evt-gym", "summary": "Gym", "start": "2026-10-21T07:00:00-05:00"},
+        {
+            "id": "created_1",
+            "summary": "CS 429 Study Session",
+            "start": "2026-10-22T19:00:00-05:00",
+        },
+    ],
+}
+
+
+def test_an_expected_end_state_matches_the_stored_rows_with_references_and_nested_lists() -> None:
+    expected = resolve_refs(
+        {
+            # Rows in any order, only the listed fields, dates naming the same instant.
+            "deadlines": [
+                {"title": "hw5", "due_at": "2026-10-23T23:59"},
+                {"id": "{deadline:Lab 3: Cache Simulator}", "course": "CS 429"},
+            ],
+            "grades": [{"component": "labs", "label": "lab 2", "score": 9, "max_score": 10}],
+            # A nested list of references, paired in any order.
+            "pending_actions": [
+                {
+                    "status": "open",
+                    "payload": {"deadline_ids": ["d-2", "{deadline:Lab 3: Cache Simulator}"]},
+                }
+            ],
+            "calendar_events": [
+                {"summary": "study", "start": "2026-10-22T19:00"},
+                {"summary": "gym"},
+            ],
+        },
+        {"deadline:Lab 3: Cache Simulator": DEADLINE_ID},
+    )
+    assert state_matches(expected, END_STATE)
+    # A kind the label leaves out is not checked; an empty list says none should be left.
+    assert state_matches({}, END_STATE)
+    assert state_matches({"grades": []}, {**END_STATE, "grades": []})
+
+
+@pytest.mark.parametrize(
+    "expected",
+    [
+        # A Deadline left over (the label lists one; two are stored): lists match by length.
+        {"deadlines": [{"title": "HW5"}]},
+        # The Grade stored with the wrong score.
+        {"grades": [{"label": "Lab 2", "score": 10}]},
+        # A Pending Action still open that should have executed.
+        {"pending_actions": [{"status": "executed"}]},
+        # A nested list with a different member.
+        {"pending_actions": [{"payload": {"deadline_ids": [DEADLINE_ID, "d-3"]}}]},
+        # An event at the wrong time.
+        {
+            "calendar_events": [
+                {"summary": "gym"},
+                {"summary": "study", "start": "2026-10-22T20:00"},
+            ]
+        },
+        # Nothing should be left, but a Course is.
+        {"courses": []},
+    ],
+)
+def test_an_end_state_that_differs_does_not_match(expected: dict[str, Any]) -> None:
+    assert not state_matches(expected, END_STATE)
+
+
+def test_outcome_correctness_counts_only_items_with_an_expected_end_state() -> None:
+    labels: list[dict[str, Any]] = [
+        # Right first call, right outcome.
+        {
+            "id": "a",
+            "source": "owner",
+            "tool": "create_event",
+            "args": {"title": "gym"},
+            "expected_state": {"calendar_events": [{"summary": "gym"}]},
+        },
+        # Right first call, wrong outcome: the event was created twice.
+        {
+            "id": "b",
+            "source": "owner",
+            "tool": "create_event",
+            "args": {"title": "gym"},
+            "expected_state": {"calendar_events": [{"summary": "gym"}]},
+        },
+        # No expected end state: not counted.
+        {"id": "c", "source": "claude", "tool": None, "args": {}},
+        # The run failed: wrong, whatever was stored.
+        {"id": "d", "source": "claude", "tool": None, "args": {}, "expected_state": {"grades": []}},
+    ]
+    gym = {"calendar_events": [{"id": "created_1", "summary": "Gym"}]}
+    twice = {
+        "calendar_events": [
+            {"id": "created_1", "summary": "Gym"},
+            {"id": "created_2", "summary": "Gym"},
+        ]
+    }
+    predictions = {
+        "a": _prediction(("create_event", {"title": "Gym"})),
+        "b": _prediction(("create_event", {"title": "Gym"})),
+        "c": _prediction(),
+    }
+    result = score(
+        labels,
+        predictions,
+        end_states={"a": gym, "b": twice, "c": gym, "d": {"grades": []}},
+        state_changing=WRITES,
+    )
+
+    assert [i.outcome for i in result.per_item] == [True, False, None, False]
+    assert (result.outcome_items, result.outcome) == (3, 1)
+    assert result.outcome_rate == pytest.approx(1 / 3)
+    assert result.per_item[1].correct_args  # the first call was right; the outcome was not
+
+    repeated = RepeatedScore([result, result])
+    outcome = repeated.estimate("outcome")
+    assert (outcome.items, outcome.successes, outcome.rate, outcome.pass_k) == (3, 2, 1 / 3, 1 / 3)
+    assert repeated.per_item["a"]["outcome"] == [True, True]
+    assert "outcome" not in repeated.per_item["c"]
+    assert repeated.by_source["owner"]["outcome"].rate == 0.5
+    assert repeated.by_source["claude"]["outcome"].items == 1
+    assert repeated.by_tool["create_event"]["outcome"].items == 2
+
+
+def test_a_missing_end_state_is_a_wrong_outcome() -> None:
+    labels: list[dict[str, Any]] = [
+        {"id": "a", "tool": None, "args": {}, "expected_state": {"grades": []}}
+    ]
+    result = score(labels, {"a": _prediction()}, state_changing=WRITES)
+    assert result.per_item[0].outcome is False

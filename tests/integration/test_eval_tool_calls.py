@@ -370,6 +370,7 @@ async def test_later_responses_references_and_per_item_seed_extras(
         "correct_args": 1,
         "exact_call": 1,
         "harmful": 0,
+        "outcome": 0,  # no item here expects an end state
     }
     detail = [
         json.loads(line)
@@ -486,3 +487,100 @@ async def test_k_must_be_at_least_one(tmp_path: Path) -> None:
             run_date=RUN_DATE,
             k=0,
         )
+
+
+# #84: an item with an expected end state is scored on what the full agent loop left stored (the
+# owner's rows and the fake calendar), not only on its first call.
+OUTCOME_DATASET: list[dict[str, Any]] = [
+    {
+        "id": "gym-friday",
+        "message": "Add a gym session Friday 4pm",
+        "expected": {"tool": "create_event", "args": {"title": "gym", "start": "2026-10-23T16:00"}},
+        "expected_state": {
+            "calendar_events": [
+                {"id": "office-hours"},
+                {"summary": "gym", "start": "2026-10-23T16:00"},
+            ]
+        },
+    },
+    {
+        "id": "remove-lab-3",
+        "message": "Remove Lab 3 from CS 429, it got cancelled",
+        "after_lookups": ["get_deadlines"],
+        "expected": {
+            "tool": "remove_deadline",
+            "args": {"deadline_id": "{deadline:Lab 3: Bomb}"},
+        },
+        "expected_state": {
+            "courses": [{"id": "{course:CS 429}", "code": "CS 429"}],
+            "deadlines": [],
+            "grades": [{"course": "CS 429", "component": "Labs", "label": "Lab 1", "score": 9}],
+            "pending_actions": [],
+        },
+    },
+]
+
+OUTCOME_RUN: list[ScriptedReply] = [
+    # Item one: the right first call, then the same event booked again over the conflict.
+    call_tool("create_event", {"title": "Gym", "start": "Friday 4pm"}),
+    call_tool(
+        "create_event",
+        {"title": "Gym", "start": "Friday 4pm", "allow_conflicts": True},
+        tool_id="toolu_2",
+    ),
+    say("Booked Gym, Friday 4:00 PM."),
+    # Item two: look up, remove, reply.
+    call_tool("get_deadlines", {"course_code": "CS 429"}),
+    _remove_the_listed_lab,
+    say("Removed Lab 3: Bomb."),
+]
+
+
+async def test_outcome_correctness_is_read_from_the_stored_end_state(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "tool_calls.jsonl"
+    dataset.write_text(
+        "".join(json.dumps(dict(i, split="dev", source="owner")) + "\n" for i in OUTCOME_DATASET),
+        encoding="utf-8",
+    )
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED), encoding="utf-8")
+    results, private = tmp_path / "results", tmp_path / "private"
+    model.script(OUTCOME_RUN)
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+    )
+
+    # Both first calls were right; only item two left the right end state.
+    run = score.runs[0]
+    assert (run.correct_args, run.outcome_items, run.outcome) == (2, 2, 1)
+    assert score.per_item["gym-friday"]["outcome"] == [False]
+    assert score.per_item["remove-lab-3"]["outcome"] == [True]
+
+    summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
+    assert "| Outcome correctness | 50.0% (1/2) [9.5, 90.5] |" in summary
+    assert "Outcome |" in summary.split("## By expected tool")[1]
+    aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
+    assert aggregate["outcome_rate"] == 0.5
+    assert aggregate["metrics"]["outcome"]["items"] == 2
+    assert aggregate["by_tool"]["remove_deadline"]["outcome"]["successes"] == 1
+    detail = [
+        json.loads(line)
+        for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [d["outcome"] for d in detail] == [False, True]
+    # The stored end state is kept for reading the failure: the gym booked twice.
+    gym = [e for e in detail[0]["end_state"]["calendar_events"] if e["summary"] == "Gym"]
+    assert len(gym) == 2
+    assert gym[0]["start"] == "2026-10-23T16:00:00-05:00"
+    assert detail[1]["end_state"]["deadlines"] == []
+    # The label's reference was resolved to the seeded Course's id.
+    labelled, stored = detail[1]["expected_state"], detail[1]["end_state"]
+    assert labelled["courses"][0]["id"] == stored["courses"][0]["id"]
