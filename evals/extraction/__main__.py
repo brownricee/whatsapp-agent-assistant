@@ -12,7 +12,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.extraction.runner import EVAL_NAME, LABELS, run_extraction_eval
 from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date
-from evals.splits import TEST_LABELS, result_stem
+from evals.splits import TEST_LABELS, dataset_path, result_stem
 
 
 def main() -> None:
@@ -23,7 +23,7 @@ def main() -> None:
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
     args = parser.parse_args()
-    labels = args.labels or (TEST_LABELS if args.split == "test" else LABELS)
+    labels = dataset_path(args.labels, args.split, LABELS, TEST_LABELS)
     configure_logging("WARNING")
     now = datetime.now(UTC)
     day = run_date(now)

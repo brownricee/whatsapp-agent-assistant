@@ -2,11 +2,14 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from evals.harness import EVALS, PRIVATE_DATASETS
+
+Split = Literal["dev", "test"]
 
 LOCK = EVALS / "datasets" / "test_set.lock.json"
 TEST_TOOLS = LOCK.parent / "tool_calls.test.jsonl"
@@ -15,7 +18,10 @@ TEST_FILES = (TEST_TOOLS, TEST_LABELS)
 
 
 def locked_items(path: Path, lock: Path = LOCK) -> list[dict[str, Any]]:
-    record = json.loads(lock.read_text(encoding="utf-8"))[path.name]
+    records = json.loads(lock.read_text(encoding="utf-8"))
+    if path.name not in records:
+        raise ValueError(f"No Test Set lock entry for {path.name}")
+    record = records[path.name]
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != record["sha256"]:
         raise ValueError(f"Test Set SHA-256 mismatch for {path.name}")
@@ -32,11 +38,19 @@ def locked_items(path: Path, lock: Path = LOCK) -> list[dict[str, Any]]:
     return items
 
 
-def check_split(items: list[dict[str, Any]], split: str) -> None:
-    if split not in ("dev", "test") or any(item["split"] != split for item in items):
-        raise ValueError(f"Dataset does not match requested split: {split}")
+def dataset_path(override: Path | None, split: Split, dev: Path, test: Path) -> Path:
+    return override or (test if split == "test" else dev)
 
 
-def result_stem(name: str, day: date, split: str) -> str:
+def load_split(
+    path: Path, split: Split, loader: Callable[[Path], list[dict[str, Any]]], lock: Path
+) -> list[dict[str, Any]]:
+    items = locked_items(path, lock) if split == "test" else loader(path)
+    if split not in ("dev", "test") or any(item.get("split") != split for item in items):
+        raise ValueError(f"Dataset does not match requested split: {split} in {path.name}")
+    return items
+
+
+def result_stem(name: str, day: date, split: Split) -> str:
     suffix = "-test" if split == "test" else ""
     return f"{name}-{day.isoformat()}{suffix}"

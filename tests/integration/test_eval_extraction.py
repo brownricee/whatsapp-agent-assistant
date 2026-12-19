@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from evals.extraction.runner import run_extraction_eval
+from evals.splits import Split
 from tests.fakes import ScriptedAnthropic, call_tool
 from tests.pdfs import text_pdf
 
@@ -89,7 +90,7 @@ def _inputs(tmp_path: Path) -> tuple[Path, Path]:
 
 @pytest.mark.parametrize("split", ["dev", "test"])
 async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
-    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: str
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: Split
 ) -> None:
     labels, syllabi = _inputs(tmp_path)
     lock = tmp_path / "lock.json"

@@ -68,7 +68,7 @@ from evals.harness import (
     prepare_database,
     share,
 )
-from evals.splits import LOCK, check_split, locked_items, result_stem
+from evals.splits import LOCK, Split, load_split, result_stem
 
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
@@ -94,22 +94,17 @@ class _Extracted:
 
 def load_labels(path: Path) -> list[dict[str, Any]]:
     labels: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
-    # The five original private labels predate the split.
-    if path.name == LABELS.name:
-        for item in labels:
-            item.setdefault("split", "dev")
     return labels
 
 
 def _present(
-    labels: Path, syllabi: Path, split: str, lock: Path
+    labels: Path, syllabi: Path, split: Split, lock: Path
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The labelled syllabi whose PDF is there, and the ids of those whose PDF is not; nothing
     when there are no labels."""
     if not labels.is_file():
         return [], []
-    items = locked_items(labels, lock) if split == "test" else load_labels(labels)
-    check_split(items, split)
+    items = load_split(labels, split, load_labels, lock)
     present = [item for item in items if (syllabi / item["pdf"]).is_file()]
     return present, [str(item["id"]) for item in items if item not in present]
 
@@ -227,7 +222,7 @@ def _counts(score: DeadlineScore) -> dict[str, int]:
     }
 
 
-def _summary_markdown(result: ExtractionResult, *, split: str, run_date: date, model: str) -> str:
+def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date, model: str) -> str:
     d, g = result.deadlines, result.grading
     rows = "".join(
         f"| {course} | {s.labelled} | {s.predicted} | {s.matched} | {s.exact} | "
@@ -264,7 +259,7 @@ def _write_results(
     result: ExtractionResult,
     details: list[dict[str, Any]],
     *,
-    split: str,
+    split: Split,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -311,7 +306,7 @@ async def run_extraction_eval(
     *,
     database_url: str,
     labels: Path,
-    split: str = "dev",
+    split: Split = "dev",
     lock: Path = LOCK,
     syllabi: Path,
     results_dir: Path,

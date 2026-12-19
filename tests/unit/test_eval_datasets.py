@@ -16,7 +16,7 @@ from app.agent.pending_actions import ACTION_TYPES
 from app.agent.registry import default_registry
 from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
-from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, locked_items
+from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
 from evals.tool_calls.runner import DATASET, load_dataset
 
 REFERENCE = re.compile(r"^\{(deadline|course|syllabus):(.+)\}$")
@@ -110,10 +110,13 @@ def test_dev_tool_calls_have_split_and_source() -> None:
         assert item["source"] in {"claude", "owner"}
 
 
-def test_legacy_private_extraction_labels_are_dev(tmp_path: Path) -> None:
+def test_extraction_labels_require_a_split(tmp_path: Path) -> None:
     labels = tmp_path / "extraction.json"
     labels.write_text('[{"id":"legacy"}]', encoding="utf-8")
-    assert load_labels(labels)[0]["split"] == "dev"
+    with pytest.raises(ValueError, match="split"):
+        load_split(labels, "dev", load_labels, LOCK)
+    with pytest.raises(ValueError, match="extraction.json"):
+        load_split(labels, "test", load_labels, LOCK)
     if LABELS.exists():
         assert all(item["split"] == "dev" for item in load_labels(LABELS))
 

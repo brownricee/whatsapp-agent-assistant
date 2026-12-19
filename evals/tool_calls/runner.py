@@ -60,7 +60,7 @@ from evals.harness import (
     seeded_refs,
     share,
 )
-from evals.splits import LOCK, check_split, locked_items, result_stem
+from evals.splits import LOCK, Split, load_split, result_stem
 from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, ToolTally, score
 
 EVAL_NAME = "tool_calls"
@@ -175,7 +175,7 @@ def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
 
 
 def _summary_markdown(
-    result: ToolCallScore, *, split: str, run_date: date, model: str, label: str | None
+    result: ToolCallScore, *, split: Split, run_date: date, model: str, label: str | None
 ) -> str:
     rows = "".join(
         f"| {tool} | {t.items} | {share(t.correct_tool, t.items)} | "
@@ -208,7 +208,7 @@ def _write_results(
     result: ToolCallScore,
     details: list[dict[str, Any]],
     *,
-    split: str,
+    split: Split,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -248,7 +248,7 @@ async def run_tool_call_eval(
     *,
     database_url: str,
     dataset: Path,
-    split: str = "dev",
+    split: Split = "dev",
     lock: Path = LOCK,
     seed: Path,
     results_dir: Path,
@@ -259,8 +259,7 @@ async def run_tool_call_eval(
     """Rebuild and seed the eval database, run every item, score them and write the results.
     ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the aggregate."""
     check_eval_database(database_url)
-    items = locked_items(dataset, lock) if split == "test" else load_dataset(dataset)
-    check_split(items, split)
+    items = load_split(dataset, split, load_dataset, lock)
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     seeded = load_seed(seed)

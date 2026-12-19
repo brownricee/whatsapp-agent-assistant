@@ -414,10 +414,10 @@ Follow [ADR 0002](adr/0002-eval-protocol.md). Use the Dev Set for tuning and the
 | Tool-call accuracy | 109 Dev Set messages and about 150 Test Set messages with expected calls and key arguments (JSONL) | Correct tool, correct arguments, exact-call match, Harmful Action rate and full-loop outcome correctness with a fake calendar |
 | Deadline extraction | Five Dev Set syllabi and ten randomly sampled Test Set syllabi with owner-approved labels | Precision, recall and date-exact match, pooled and averaged per syllabus |
 | Grading extraction | Same syllabi, hand-labeled weights | % of courses with all weights correct |
-| Syllabus Q&A | About 60 questions with reference answers and source sections | Compare retrieval hit rate at 5 for hybrid, vector-only and keyword-only search. Judge answer correctness (correct, partial or wrong) for hybrid only. |
+| Syllabus Q&A | About 50 questions with reference answers and source sections | Compare retrieval hit rate at 5 for hybrid, vector-only and keyword-only search. Judge answer correctness (correct, partial or wrong) for hybrid only. |
 | Latency and cost | The tool-call runs (agent) and extraction runs (ingestion), reported apart | Median and p95 latency, tokens and dollars per message; dollars from a per-model price table (uncached input, cache read, cache write, output) |
 
-Set `EVAL_JUDGE_MODEL` to a different model from `LLM_MODEL`, with a different default. The owner grades answers blind to the judge's verdicts. Use 20 grades to tune the judge and 40 to measure agreement. Require weighted Cohen's κ ≥ 0.7 and no owner-rated wrong answer judged correct. Revalidate after model or prompt changes and report κ with Q&A results.
+Set `EVAL_JUDGE_MODEL` to a different model from `LLM_MODEL`, with a different default. The owner grades about 60 answers blind to the judge's verdicts. Use 20 grades to tune the judge and 40 to measure agreement. Require weighted Cohen's κ ≥ 0.7 and no owner-rated wrong answer judged correct. Revalidate after model or prompt changes and report κ with Q&A results.
 
 Read invented data from `evals/datasets/` and syllabus-derived data from gitignored `private/datasets/`. Use the other evals' `agent_runs` rows in the eval database for latency and cost. Write dated JSON and Markdown summaries to `evals/results/` with the split and variant.
 

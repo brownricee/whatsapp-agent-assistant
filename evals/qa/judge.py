@@ -25,7 +25,7 @@ class OwnerGrade:
     id: str
     split: Literal["tune", "measure"]
     item: Answer
-    owner: str
+    owner: Grade
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,11 @@ class Judge:
     model: str
     prompt: str
     complete: Callable[[str, str, Answer], Awaitable[str]]
+    agent_model: str
+
+    def __post_init__(self) -> None:
+        if self.model.strip() == self.agent_model.strip():
+            raise ValueError("Judge and agent models must be different")
 
     async def grade(self, item: Answer) -> Grade:
         return Grade(await self.complete(self.model, self.prompt, item))
@@ -70,8 +75,6 @@ class Judge:
             raise ValueError("Expected 20 tuning and 40 measurement answers")
         if "" in ids or len(ids) != len(rows):
             raise ValueError("Each answer needs a unique, nonempty id")
-        for row in rows:
-            Grade(row.owner)
         pairs = [(row.owner, await self.grade(row.item)) for row in measured]
 
         async def probe(answer: str) -> Grade:
@@ -97,11 +100,11 @@ class Judge:
         return Validation(agreement(pairs), probes)
 
     async def write_results(
-        self, *, panel: Path, agent_model: str, base: Path, metrics: dict[str, object], summary: str
+        self, *, panel: Path, base: Path, metrics: dict[str, object], summary: str
     ) -> Validation:
         """Remeasure for every run. Only pass public aggregates and prose here."""
-        if self.model == agent_model:
-            raise ValueError("Judge and agent models must be different")
+        if "judge" in metrics:
+            raise ValueError("The judge key is reserved for validation results")
         rows = TypeAdapter(list[OwnerGrade]).validate_json(
             await asyncio.to_thread(panel.read_bytes)
         )
@@ -121,7 +124,7 @@ class Judge:
             },
         }
         data = json.dumps({**metrics, "judge": judge}, indent=2, allow_nan=False)
-        kappa = score.kappa if score.kappa is not None else "undefined"
+        kappa = f"{score.kappa:.3f}" if score.kappa is not None else "undefined"
         lines = [
             summary.rstrip(),
             "",

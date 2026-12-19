@@ -11,19 +11,18 @@ in the reference. One invented row looks like this.
 
 In #75, supply an async `complete(model, prompt, item)` that grades one `Answer` in isolation
 and returns exactly `wrong`, `partial` or `correct`. Pass the full rubric as the prompt.
-Use the same judge for hybrid answers and the report. Check model separation and budget
-before any calls. The writer makes 43 additional calls each time, including three probes.
+Use the same judge for hybrid answers and the report. Construct the judge before grading
+to check model separation. The writer makes 43 additional calls each time, including three probes.
 
 ```python
 from pathlib import Path
 from evals.qa.judge import Judge
 
-judge = Judge(settings.eval_judge_model, rubric, complete)
+judge = Judge(settings.eval_judge_model, rubric, complete, agent_model=settings.llm_model)
 grade = await judge.grade(hybrid_answer)
 # After aggregating the run, pass only public metrics and summary text.
 validation = await judge.write_results(
     panel=Path("private/datasets/qa-owner.json"),
-    agent_model=settings.llm_model,
     base=Path("evals/results/qa-2026-12-19"),
     metrics=aggregates,
     summary=markdown,

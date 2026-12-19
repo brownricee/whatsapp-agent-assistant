@@ -2,7 +2,7 @@
 
 Split: dev
 
-**Baseline for #61.**
+**Superseded Dev Set baseline for #61.**
 
 Model `claude-sonnet-5-5`. Frozen clock 2026-10-20T10:00:00-05:00 (America/Chicago). Only the tool calls of one response per item are scored: the first, or for a tool that needs an id or name looked up, the first after the lookups.
 

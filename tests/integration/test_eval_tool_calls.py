@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.splits import Split
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.fakes import (
     Reply,
@@ -116,7 +117,7 @@ def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
 
 @pytest.mark.parametrize("split", ["dev", "test"])
 async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_writes_results(
-    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: str
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: Split
 ) -> None:
     dataset, seed = _write_inputs(tmp_path)
     lock = tmp_path / "lock.json"

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from evals.qa.judge import Answer, Judge, OwnerGrade
-from evals.qa.scoring import agreement
+from evals.qa.scoring import Grade, agreement
 
 
 def test_linear_disagreement_counts_one_step_half_as_much_as_two() -> None:
@@ -61,7 +61,7 @@ def rows() -> list[OwnerGrade]:
                 reference="yes",
                 answer=("tuning" if i >= 40 else "yes" if i < 20 else "no"),
             ),
-            owner="correct" if i < 20 else "wrong",
+            owner=Grade.CORRECT if i < 20 else Grade.WRONG,
         )
         for i in range(60)
     ]
@@ -82,7 +82,7 @@ async def test_validation_only_sends_measurement_answers_and_probes_to_judge(
             return "wrong"
         return "partial"
 
-    report = await Judge("judge", "rubric", grade).validate(rows)
+    report = await Judge("judge", "rubric", grade, agent_model="agent").validate(rows)
     assert len(seen) == 43 and "tuning" not in seen
     assert report.agreement.kappa == 1
     assert report.accepted
@@ -101,7 +101,7 @@ async def test_failed_probe_blocks_acceptance(rows: list[OwnerGrade], failure: s
             return "partial" if failure == "citation" else "wrong"
         return "correct" if failure == "verbosity" and len(item.answer) > 50 else "partial"
 
-    report = await Judge("judge", "rubric", grade).validate(rows)
+    report = await Judge("judge", "rubric", grade, agent_model="agent").validate(rows)
     assert not report.accepted
 
 
@@ -109,7 +109,7 @@ async def test_invalid_panel_stops_before_any_grading(rows: list[OwnerGrade]) ->
     async def unexpected(model: str, prompt: str, item: Answer) -> str:
         pytest.fail("invalid panel reached the judge")
 
-    judge = Judge("judge", "rubric", unexpected)
+    judge = Judge("judge", "rubric", unexpected, agent_model="agent")
     for invalid in (rows[:-1], rows[1:] + [rows[1]]):
         with pytest.raises(ValueError):
             await judge.validate(invalid)
@@ -128,8 +128,8 @@ async def test_qa_results_remeasure_and_report_each_judge(
                 return "wrong"
             return "correct" if item.answer == "yes" else "wrong"
 
-        result = await Judge(model, prompt, grade).write_results(
-            panel=panel, agent_model="agent", base=base, metrics={"hits": 5}, summary="Five hits"
+        result = await Judge(model, prompt, grade, agent_model="agent").write_results(
+            panel=panel, base=base, metrics={"hits": 5}, summary="Five hits"
         )
         data = json.loads(base.with_suffix(".json").read_text())
         markdown = base.with_suffix(".md").read_text(encoding="utf-8")
@@ -143,6 +143,8 @@ async def test_qa_results_remeasure_and_report_each_judge(
         assert "tuning" not in markdown and "tuning" not in json.dumps(data)
 
     with pytest.raises(ValueError, match="different"):
-        await Judge("agent", "one", grade).write_results(
-            panel=panel, agent_model="agent", base=base, metrics={}, summary=""
+        Judge("agent", "one", grade, agent_model="agent")
+    with pytest.raises(ValueError, match="reserved"):
+        await Judge("judge", "one", grade, agent_model="agent").write_results(
+            panel=panel, base=base, metrics={"judge": {}}, summary=""
         )

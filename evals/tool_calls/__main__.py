@@ -9,7 +9,7 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date
-from evals.splits import TEST_TOOLS, result_stem
+from evals.splits import TEST_TOOLS, dataset_path, result_stem
 from evals.tool_calls.runner import DATASET, EVAL_NAME, run_tool_call_eval
 
 
@@ -24,7 +24,7 @@ def main() -> None:
         "--label", help='a note heading the summary, e.g. "Baseline for #61"', default=None
     )
     args = parser.parse_args()
-    dataset = args.dataset or (TEST_TOOLS if args.split == "test" else DATASET)
+    dataset = dataset_path(args.dataset, args.split, DATASET, TEST_TOOLS)
     configure_logging("WARNING")  # the agent's per-run info lines would bury the table
     day = run_date(datetime.now(UTC))
     asyncio.run(
