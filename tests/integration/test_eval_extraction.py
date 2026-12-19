@@ -18,6 +18,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from evals.extraction.runner import run_extraction_eval
+from evals.harness import CostCapExceeded
 from evals.splits import Split
 from tests.fakes import ScriptedAnthropic, call_tool
 from tests.pdfs import text_pdf
@@ -236,10 +237,14 @@ async def test_k_runs_ingest_each_syllabus_k_times(
     assert result.grading_runs == {"cs429-fall2026": [True, False]}
     summary = (results / "extraction-2026-12-19.md").read_text(encoding="utf-8")
     assert "k = 2 runs each" in summary
+    # #87: the run states its own cost. Four ingestion calls of 10 input and 5 output tokens at
+    # claude-sonnet-5-5's $2 and $10 per million: 4 x $0.00007 = $0.00028.
+    assert "Cost: $0.0003, from this run's `agent_runs` rows" in summary
     assert "| Deadline recall | 75.0% (3/4) |" in summary
     assert "| cs429-fall2026 | 4 | 4 | 3 | 2 | 1/2 |" in summary
     aggregate = json.loads((results / "extraction-2026-12-19.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
+    assert aggregate["cost_usd"] == pytest.approx(0.00028)
     runs = aggregate["deadlines"]["per_syllabus"]["cs429-fall2026"]["runs"]
     assert [r["matched"] for r in runs] == [1, 2]
     assert aggregate["grading"]["share"] == 0.5
@@ -248,3 +253,53 @@ async def test_k_runs_ingest_each_syllabus_k_times(
         for line in (private / "extraction-2026-12-19.jsonl").read_text("utf-8").splitlines()
     ]
     assert [d["repeat"] for d in detail] == [0, 1]
+
+
+async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#87: the one syllabus found x k = 2 x $0.03 a call is an estimated $0.06, over a $0.05
+    cap: the run refuses before any API call, adds nothing to the eval database and writes no
+    results."""
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, EXTRACT])
+    await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=tmp_path / "earlier",
+        private_dir=tmp_path / "earlier-private",
+        run_date=RUN_DATE,
+        now=NOW,
+    )
+    requests_before = len(model.requests)
+    runs_before = _agent_runs(eval_database_url)
+    results, private = tmp_path / "results", tmp_path / "private"
+
+    with pytest.raises(CostCapExceeded, match=r"\$0\.06.*\$0\.05"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=labels,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=private,
+            run_date=RUN_DATE,
+            now=NOW,
+            k=2,
+            call_estimate=0.03,
+            cost_cap=0.05,
+        )
+
+    assert len(model.requests) == requests_before
+    assert _agent_runs(eval_database_url) == runs_before
+    assert not results.exists() and not private.exists()
+
+
+def _agent_runs(database_url: str) -> int:
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            count: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
+            return count
+    finally:
+        engine.dispose()
