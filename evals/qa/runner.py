@@ -54,7 +54,7 @@ from app.ingestion.detect import DetectionFailed, detect_course
 from app.ingestion.embed import embed_chunks
 from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
-from app.integrations.voyage import VoyageClient
+from app.integrations.voyage import Embedded, EmbeddingFailed, InputType, VoyageClient
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
@@ -64,18 +64,33 @@ from evals.harness import (
     check_eval_database,
     owner_phone,
     prepare_database,
+    runs,
     seed_owner,
     share,
 )
 from evals.qa.judge import RUBRIC, Answer, Judge, Validation, anthropic_complete
 from evals.qa.scoring import Found, Grade, HitRate, Reference, hit_rate, is_hit
-from evals.splits import LOCK, Split, load_split, result_stem
+from evals.splits import LOCK, Split, result_stem, with_pdfs
+from evals.stats import Interval, wilson
 
 EVAL_NAME = "qa"
 QUESTIONS = PRIVATE_DATASETS / "qa.json"
 OWNER_GRADES = PRIVATE_DATASETS / "qa-owner.json"
 MODES: tuple[SearchMode, ...] = ("hybrid", "vector", "keyword")
+QA_K = 1  # runs per question: no report run repeats this eval yet
 NO_OWNER_GRADES = "no owner grades yet (private/datasets/qa-owner.json, #97)"
+
+
+@dataclass(frozen=True)
+class _StrictVoyage(VoyageClient):
+    """A ``VoyageClient`` whose failure stops the eval. ``hybrid_search`` falls back to keyword
+    search when a question cannot be embedded, which would score a Voyage outage as misses."""
+
+    async def embed(self, texts: list[str], input_type: InputType) -> Embedded:
+        try:
+            return await super().embed(texts, input_type)
+        except EmbeddingFailed as exc:
+            raise RuntimeError(f"Voyage did not embed a question: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -104,18 +119,6 @@ class _Syllabus:
 def load_questions(path: Path) -> list[dict[str, Any]]:
     questions: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
     return questions
-
-
-def _present(
-    questions: Path, syllabi: Path, split: Split, lock: Path
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The questions whose PDF is there, and the ids of those whose PDF is not; nothing when
-    there are no questions."""
-    if not questions.is_file():
-        return [], []
-    items = load_split(questions, split, load_questions, lock)
-    present = [item for item in items if (syllabi / item["pdf"]).is_file()]
-    return present, [str(item["id"]) for item in items if item not in present]
 
 
 def _reference(item: dict[str, Any]) -> Reference:
@@ -279,12 +282,16 @@ def _summary_markdown(
         for mode, rate in result.hits.items()
     )
     counts, n = result.grade_counts, len(result.grades)
-    grade_rows = "".join(f"| {grade} | {share(counts[grade], n)} |\n" for grade in Grade)
+    grade_rows = "".join(
+        f"| {grade} | {share(counts[grade], n)} {bracket(i.low, i.high)} |\n"
+        for grade, i in _grade_intervals(result).items()
+    )
     skipped = f"\nSkipped (PDF not found): {', '.join(result.skipped)}.\n" if result.skipped else ""
     return (
         f"# Syllabus Q&A eval, {run_date.isoformat()}\n"
         f"\nSplit: {split}\n\n"
-        f"Agent model `{model}`, judge model `{judge_model}`. {n} private questions. A question "
+        f"Agent model `{model}`, judge model `{judge_model}`. {n} private questions, k = "
+        f"{runs(QA_K)} per question. A question "
         "is a hit at 5 when any of the top 5 results searched with its own words has the "
         "reference's section (or page, for text under no heading). Wilson 95% intervals over "
         "the questions in brackets. Answers come from the agent (hybrid search) and are judged "
@@ -298,7 +305,7 @@ def _summary_markdown(
         "\n"
         "## Hybrid answers, judged\n"
         "\n"
-        "| Grade | Share |\n"
+        "| Grade | Share [95% CI] |\n"
         "|---|---|\n"
         f"{grade_rows}"
         f"{skipped}"
@@ -314,11 +321,19 @@ def _metrics(
         "date": run_date.isoformat(),
         "model": model,
         "judge_model": judge_model,
+        "k": QA_K,
         "questions": len(result.grades),
         "skipped": result.skipped,
         "hit_rate_at_5": {mode: asdict(rate) for mode, rate in result.hits.items()},
         "answers": {str(grade): count for grade, count in result.grade_counts.items()},
+        "answer_intervals": {str(g): asdict(i) for g, i in _grade_intervals(result).items()},
     }
+
+
+def _grade_intervals(result: QAResult) -> dict[Grade, Interval]:
+    """Each grade's Wilson 95% interval over the judged questions."""
+    n = len(result.grades)
+    return {g: wilson(result.grade_counts[g] / n if n else 0.0, n) for g in Grade}
 
 
 async def run_qa_eval(
@@ -339,7 +354,7 @@ async def run_qa_eval(
     questions or every PDF are missing. ``ValueError`` without a ``VOYAGE_API_KEY``: the vector
     and hybrid modes need embeddings."""
     check_eval_database(database_url)
-    present, skipped = _present(questions, syllabi, split, lock)
+    present, skipped = with_pdfs(questions, syllabi, split, load_questions, lock)
     if not present:
         return None
     settings = get_settings()
@@ -386,6 +401,7 @@ async def run_qa_eval(
             if any(all(c["embedding"] is None for c in s.chunks) for s in stored):
                 # Vector search would find nothing and every vector-mode question would miss.
                 raise RuntimeError("Voyage did not embed a syllabus; see the log")
+            strict = _StrictVoyage(voyage.http, voyage.api_key, voyage.model, voyage.dim)
             hits: dict[SearchMode, list[bool]] = {mode: [] for mode in MODES}
             grades: dict[str, Grade] = {}
             for item in present:
@@ -397,7 +413,7 @@ async def run_qa_eval(
                         if syllabus is None
                         else await hybrid_search(
                             sessions,
-                            voyage,
+                            strict,
                             ingester,
                             item["question"],
                             [syllabus.course_id],

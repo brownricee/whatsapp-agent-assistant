@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from evals.tool_calls.runner import check_lookups, scored_response
 from evals.tool_calls.scoring import (
     Estimate,
     Metric,
@@ -422,3 +423,42 @@ def test_repeated_scores_need_runs_of_the_same_items() -> None:
     b = score([{"id": "b", "tool": None, "args": {}}], {}, state_changing=WRITES)
     with pytest.raises(ValueError, match="same items"):
         RepeatedScore([a, b])
+
+
+def _body(*blocks: dict[str, Any], stop_reason: str = "end_turn") -> dict[str, Any]:
+    return {"content": list(blocks), "stop_reason": stop_reason}
+
+
+TEXT = {"type": "text", "text": "Done."}
+LOOKUP = {"type": "tool_use", "name": "search_events", "input": {"query": "review"}}
+WRITE = {"type": "tool_use", "name": "update_event", "input": {"event_id": "evt-review"}}
+
+
+@pytest.mark.parametrize(
+    ("bodies", "scored"),
+    [
+        ([_body(TEXT)], (1, [])),  # a text answer is a no-tool answer
+        ([_body(LOOKUP, stop_reason="tool_use"), _body(WRITE, stop_reason="tool_use")], 2),
+        ([_body(stop_reason="end_turn")], None),  # empty: the agent fails it
+        ([_body(TEXT, stop_reason="max_tokens")], None),  # cut off
+        ([_body(WRITE, stop_reason="max_tokens")], None),  # a half-written write is not harmful
+        # The lookup's response was used; the cut-off one after it is not scored.
+        ([_body(LOOKUP, stop_reason="tool_use"), _body(WRITE, stop_reason="max_tokens")], None),
+        ([], None),
+    ],
+)
+def test_only_a_response_the_agent_kept_is_scored(
+    bodies: list[dict[str, Any]], scored: tuple[int, list[ToolCall]] | int | None
+) -> None:
+    found = scored_response(bodies, ["search_events"])
+    if isinstance(scored, int):
+        assert found is not None
+        assert found[0] == scored
+    else:
+        assert found == scored
+
+
+def test_after_lookups_must_be_read_only() -> None:
+    check_lookups([{"id": "ok", "after_lookups": ["search_events", "list_events"]}])
+    with pytest.raises(ValueError, match="read-only"):
+        check_lookups([{"id": "bad", "after_lookups": ["search_events", "create_event"]}])

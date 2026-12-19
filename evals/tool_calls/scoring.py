@@ -48,7 +48,7 @@ dataset tests apply it to every label.
 
 import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -111,12 +111,9 @@ class Tally:
 
 
 @dataclass(frozen=True)
-class ToolCallScore:
-    items: int
-    correct_tool: int
-    correct_args: int
-    exact_call: int
-    harmful: int
+class ToolCallScore(Tally):
+    """One run's tally over every item, with each item's score."""
+
     per_item: list[ItemScore]
 
     def _rate(self, n: int) -> float:
@@ -154,6 +151,7 @@ class Estimate:
     pass_k: float  # the share of items where it holds in every run
     pass_k_interval: Interval
     any_run: float  # the share of items where it holds in at least one run
+    any_run_interval: Interval
 
     @classmethod
     def of(cls, outcomes: Sequence[Sequence[bool]]) -> "Estimate":
@@ -163,6 +161,7 @@ class Estimate:
         trials = sum(len(runs) for runs in outcomes)
         rate = successes / trials if trials else 0.0
         passed = pass_k(outcomes)
+        anywhere = sum(any(runs) for runs in outcomes) / n if n else 0.0
         return cls(
             items=n,
             successes=successes,
@@ -170,7 +169,8 @@ class Estimate:
             interval=wilson(rate, n),
             pass_k=passed,
             pass_k_interval=wilson(passed, n),
-            any_run=sum(any(runs) for runs in outcomes) / n if n else 0.0,
+            any_run=anywhere,
+            any_run_interval=wilson(anywhere, n),
         )
 
 
@@ -397,15 +397,7 @@ def score(
     ``state_changing`` names the tools whose calls can be harmful: the registry's by default."""
     tools = state_changing_tools() if state_changing is None else state_changing
     per_item = [_score_item(label, predictions.get(str(label["id"])), tools) for label in labels]
-    total = Tally.of(per_item)
-    return ToolCallScore(
-        items=total.items,
-        correct_tool=total.correct_tool,
-        correct_args=total.correct_args,
-        exact_call=total.exact_call,
-        harmful=total.harmful,
-        per_item=per_item,
-    )
+    return ToolCallScore(**asdict(Tally.of(per_item)), per_item=per_item)
 
 
 def _closed_value(value: str) -> bool:

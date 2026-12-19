@@ -115,8 +115,9 @@ async def test_a_run_scores_hits_per_mode_judges_answers_and_records_kappa(
     assert [m["content"] for m in agent_requests[0]["messages"]][:1] == ["What's the late penalty?"]
     assert [m["content"] for m in agent_requests[-1]["messages"]] == ["How much are exams worth?"]
     # The judge got the reference answer with its section, and the agent's answer.
-    judged = [r for r in model.requests if r.get("tool_choice", {}).get("name") == "grade"]
+    judged = [r for r in model.requests if [t["name"] for t in r.get("tools", [])] == ["grade"]]
     assert len(judged) == 2
+    assert all(r["tool_choice"] == {"type": "auto"} for r in judged)
     assert judged[0]["model"] != agent_requests[0]["model"]
     assert "10% per day. (Syllabus section: p. 2)" in judged[0]["messages"][0]["content"]
     assert "Late work loses 10% per day" in judged[0]["messages"][0]["content"]
@@ -124,12 +125,18 @@ async def test_a_run_scores_hits_per_mode_judges_answers_and_records_kappa(
     summary = (results / "qa-2026-12-19.md").read_text(encoding="utf-8")
     assert "Split: dev" in summary
     assert "| vector | 50.0% (1/2) [9.5, 90.5] |" in summary
-    assert "| correct | 50.0% (1/2) |" in summary
+    assert "| correct | 50.0% (1/2) [9.5, 90.5] |" in summary
+    assert "k = 1 run per question" in summary
     assert "κ not measured" in summary
     aggregate = json.loads((results / "qa-2026-12-19.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == "dev"
     assert aggregate["hit_rate_at_5"]["keyword"]["rate"] == 1.0
     assert aggregate["answers"] == {"wrong": 1, "partial": 0, "correct": 1}
+    assert aggregate["k"] == 1
+    assert aggregate["answer_intervals"]["partial"] == {
+        "low": 0.0,
+        "high": pytest.approx(0.6576, abs=1e-4),
+    }
     assert aggregate["judge"]["kappa"] is None
     assert aggregate["judge"]["measured"] is False
     detail = [

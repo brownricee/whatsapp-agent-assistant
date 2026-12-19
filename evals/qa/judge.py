@@ -48,33 +48,41 @@ GRADE_TOOL: ToolParam = {
     },
 }
 
+GRADE_ATTEMPTS = 2
+GRADES = {str(g) for g in Grade}
+
 type Complete = Callable[[str, str, "Answer"], Awaitable[str]]
 
 
 def anthropic_complete(client: anthropic.AsyncAnthropic) -> Complete:
-    """A ``Judge.complete`` that grades through ``client``: the rubric as the system prompt,
-    the question, reference and answer as the message, and a forced ``grade`` tool call."""
+    """A ``Judge.complete`` that grades through ``client``: the rubric as the system prompt, the
+    question, reference and answer as the message, and the ``grade`` tool. The tool choice is
+    "auto" with a line asking for the call, as in ingestion: the 5.x models reject a forced tool
+    with a 400. A reply without a valid grade is asked once more, then fails the run."""
 
     async def complete(model: str, prompt: str, item: "Answer") -> str:
-        response = await client.messages.create(
-            model=model,
-            max_tokens=200,
-            system=prompt,
-            tools=[GRADE_TOOL],
-            tool_choice={"type": "tool", "name": "grade"},
-            messages=[
-                {
-                    "role": "user",
-                    "content": f"Question: {item.question}\n\n"
-                    f"Reference answer: {item.reference}\n\n"
-                    f"Answer to grade: {item.answer}",
-                }
-            ],
-        )
-        for block in response.content:
-            if block.type == "tool_use":
-                return str(block.input["grade"])
-        raise ValueError("The judge did not call the grade tool")
+        for _ in range(GRADE_ATTEMPTS):
+            response = await client.messages.create(
+                model=model,
+                max_tokens=200,
+                system=f"{prompt}\n\nAnswer by calling the grade tool exactly once.",
+                tools=[GRADE_TOOL],
+                tool_choice={"type": "auto"},
+                messages=[
+                    {
+                        "role": "user",
+                        "content": f"Question: {item.question}\n\n"
+                        f"Reference answer: {item.reference}\n\n"
+                        f"Answer to grade: {item.answer}",
+                    }
+                ],
+            )
+            for block in response.content:
+                if block.type == "tool_use" and block.name == "grade":
+                    grade = block.input.get("grade") if isinstance(block.input, dict) else None
+                    if grade in GRADES:
+                        return str(grade)
+        raise ValueError("The judge did not call the grade tool with a valid grade")
 
     return complete
 

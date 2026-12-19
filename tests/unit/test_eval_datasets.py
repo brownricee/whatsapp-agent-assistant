@@ -46,14 +46,31 @@ def _seeded_names(seed: dict[str, Any]) -> Counter[tuple[str, str]]:
     return names
 
 
-def test_every_item_expects_a_real_tool_and_its_real_arguments() -> None:
-    schemas = {s["name"]: s["input_schema"] for s in default_registry().schemas()}
+def _tool_call_sets() -> list[Any]:
+    """Both tool-call datasets: the Dev Set, and the locked Test Set (checked the same way)."""
+    return [
+        pytest.param(load_dataset(DATASET), id="dev"),
+        pytest.param(locked_items(TEST_TOOLS), id="test"),
+    ]
+
+
+def test_the_dev_set_has_unique_items() -> None:
     items = load_dataset(DATASET)
     assert items
     assert len({item["id"] for item in items}) == len(items)
+
+
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_every_item_expects_a_real_tool_and_its_real_arguments(
+    items: list[dict[str, Any]],
+) -> None:
+    schemas = {s["name"]: s["input_schema"] for s in default_registry().schemas()}
+    read_only = set(schemas) - default_registry().state_changing
+    assert len({item["id"] for item in items}) == len(items)
     for item in items:
         assert item["message"].strip(), item["id"]
-        assert set(item.get("after_lookups", [])) <= set(schemas), item["id"]
+        # A response calling only lookups goes unscored, so a write listed here would vanish.
+        assert set(item.get("after_lookups", [])) <= read_only, item["id"]
         expected = item["expected"]
         assert expected["tool"] not in item.get("after_lookups", []), item["id"]
         if expected["tool"] is None:
@@ -68,21 +85,23 @@ def test_every_item_expects_a_real_tool_and_its_real_arguments() -> None:
             assert history[0]["role"] == "user", item["id"]
 
 
-def test_every_reference_names_exactly_one_seeded_row() -> None:
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_every_reference_names_exactly_one_seeded_row(items: list[dict[str, Any]]) -> None:
     seed = load_seed(SEED)
-    for item in load_dataset(DATASET):
+    for item in items:
         names = _seeded_names(merge_seed(seed, item.get("seed")))
         used = _references(item["expected"]) + _references(item.get("pending_action", {}))
         for ref in used:
             assert names[ref] == 1, (item["id"], ref)
 
 
-def test_string_labels_are_specific_enough() -> None:
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_string_labels_are_specific_enough(items: list[dict[str, Any]]) -> None:
     """A label like "CS" would pass by matching nearly anything (#83)."""
     seed = load_seed(SEED)
     flagged = {
         item["id"]: found
-        for item in load_dataset(DATASET)
+        for item in items
         if (found := underspecific_labels(item["expected"], merge_seed(seed, item.get("seed"))))
     }
     assert flagged == {}
@@ -133,9 +152,10 @@ def test_a_label_naming_a_seeded_row_must_pick_out_one() -> None:
     assert underspecific_labels(scheme, seed) == []
 
 
-def test_pending_actions_are_well_formed() -> None:
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_pending_actions_are_well_formed(items: list[dict[str, Any]]) -> None:
     action_types = set(ACTION_TYPES)
-    for item in load_dataset(DATASET):
+    for item in items:
         if (pending := item.get("pending_action")) is not None:
             assert pending["action_type"] in action_types, item["id"]
             assert pending["summary"].strip(), item["id"]

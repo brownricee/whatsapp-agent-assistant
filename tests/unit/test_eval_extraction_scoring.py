@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 
+from evals.extraction.runner import _count_cell
 from evals.extraction.scoring import (
     DeadlineItem,
     DeadlineScore,
@@ -291,3 +292,9 @@ def test_grading_is_estimated_per_syllabus_over_runs() -> None:
     )
     assert share == pytest.approx((1 + 1 / 3) / 2)
     assert interval is not None and interval.low <= share <= interval.high
+
+
+def test_counts_with_nothing_counted_are_undefined_not_zero() -> None:
+    """Precision with nothing predicted is undefined, as the pooled column shows it (n/a)."""
+    assert _count_cell(0, 0) == "n/a (0/0)"
+    assert _count_cell(1, 2) == "50.0% (1/2)"

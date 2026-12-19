@@ -86,7 +86,7 @@ from evals.harness import (
     runs_per_item,
     share,
 )
-from evals.splits import LOCK, Split, load_split, result_stem
+from evals.splits import LOCK, Split, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
 EVAL_NAME = "extraction"
@@ -161,18 +161,6 @@ class _Extracted:
 def load_labels(path: Path) -> list[dict[str, Any]]:
     labels: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
     return labels
-
-
-def _present(
-    labels: Path, syllabi: Path, split: Split, lock: Path
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """The labelled syllabi whose PDF is there, and the ids of those whose PDF is not; nothing
-    when there are no labels."""
-    if not labels.is_file():
-        return [], []
-    items = load_split(labels, split, load_labels, lock)
-    present = [item for item in items if (syllabi / item["pdf"]).is_file()]
-    return present, [str(item["id"]) for item in items if item not in present]
 
 
 def _labelled_deadlines(item: dict[str, Any]) -> list[DeadlineItem]:
@@ -296,6 +284,11 @@ def _percent(value: float | None, interval: Interval | None) -> str:
     return f"{100 * value:.1f}%{bounds}"
 
 
+def _count_cell(n: int, of: int) -> str:
+    """ "50.0% (1/2)"; "n/a (0/0)" when nothing was counted, as the other columns show it."""
+    return share(n, of) if of else f"n/a ({n}/{of})"
+
+
 def _interval_json(interval: Interval | None) -> dict[str, float] | None:
     return None if interval is None else asdict(interval)
 
@@ -303,7 +296,7 @@ def _interval_json(interval: Interval | None) -> dict[str, float] | None:
 def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date, model: str) -> str:
     d, k = result.deadlines, result.k
     metric_rows = "".join(
-        f"| {METRIC_NAMES[m]} | {share(*fraction(d, m))} | "
+        f"| {METRIC_NAMES[m]} | {_count_cell(*fraction(d, m))} | "
         f"{_percent(e.pooled, e.pooled_interval)} | "
         f"{_percent(e.per_syllabus_mean, e.mean_interval)} |\n"
         for m, e in result.estimates().items()
@@ -432,7 +425,7 @@ async def run_extraction_eval(
     when the labels or every PDF are missing. ``now`` is when the syllabi count as sent."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
-    present, skipped = _present(labels, syllabi, split, lock)
+    present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
     if not present:
         return None
     prepare_database(database_url)

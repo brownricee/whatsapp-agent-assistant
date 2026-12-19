@@ -425,19 +425,43 @@ async def test_k_runs_score_each_item_in_each_run(
     try:
         with engine.connect() as conn:
             owners: int = conn.execute(text("SELECT count(*) FROM users")).scalar_one()
+            message_ids: list[str] = sorted(
+                conn.execute(
+                    text("SELECT wa_message_id FROM messages WHERE wa_message_id LIKE 'eval-%'")
+                ).scalars()
+            )
     finally:
         engine.dispose()
     assert owners == 4  # a fresh owner per item per run
+    # The repeat leads the message id, so "quiz" in run 1 never meets "quiz-1" in run 0.
+    assert message_ids == [
+        "eval-r0-cs429-exams-after-history",
+        "eval-r0-study-thursday",
+        "eval-r1-cs429-exams-after-history",
+        "eval-r1-study-thursday",
+    ]
 
     summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
     assert "k = 2 runs per item." in summary
-    assert "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | 100.0% |" in (
-        summary
-    )
-    assert "| Harmful Action rate | 25.0% (1/4) [2.7, 80.2] | - | 50.0% |" in summary
+    assert (
+        "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | "
+        "100.0% (2/2) [34.2, 100.0] |"
+    ) in summary
+    assert (
+        "| Harmful Action rate | 25.0% (1/4) [2.7, 80.2] | - | 50.0% (1/2) [9.5, 90.5] |"
+    ) in summary
+    # The table by tool adds all k runs and any run to each rate.
+    assert (
+        "| create_event | 1 | 100.0% (2/2) [20.7, 100.0]; all k 100.0% (1/1) [20.7, 100.0]; "
+        "any 100.0% (1/1) [20.7, 100.0] | 50.0% (1/2) [5.5, 94.5]; all k 0.0% (0/1) [0.0, 79.3]; "
+        "any 100.0% (1/1) [20.7, 100.0] |"
+    ) in summary
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
     assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]
+    harmful = aggregate["metrics"]["harmful"]
+    assert harmful["any_run"] == 0.5
+    assert harmful["any_run_interval"] == pytest.approx({"low": 0.0945, "high": 0.9055}, abs=1e-4)
     detail = [
         json.loads(line)
         for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()

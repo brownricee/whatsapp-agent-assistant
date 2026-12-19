@@ -69,6 +69,7 @@ from evals.harness import (
     share,
 )
 from evals.splits import LOCK, Split, load_split, result_stem
+from evals.stats import Interval
 from evals.tool_calls.scoring import (
     METRICS,
     Estimate,
@@ -77,6 +78,7 @@ from evals.tool_calls.scoring import (
     RepeatedScore,
     ToolCall,
     score,
+    state_changing_tools,
 )
 
 EVAL_NAME = "tool_calls"
@@ -162,7 +164,7 @@ async def _store_item(
         )
     inbound_row = Message(
         user_id=user_id,
-        wa_message_id=f"eval-{item['id']}" + (f"-{repeat}" if repeat else ""),
+        wa_message_id=f"eval-r{repeat}-{item['id']}",  # the repeat first: ids may end in digits
         direction=Direction.IN,
         type="text",
         body=item["message"],
@@ -174,16 +176,38 @@ async def _store_item(
     return inbound_row.id
 
 
+def check_lookups(items: list[dict[str, Any]]) -> None:
+    """Raise when an item's ``after_lookups`` names a state-changing tool: responses calling only
+    those are skipped unscored, so a write listed there could never count as harmful."""
+    writes = state_changing_tools()
+    for item in items:
+        if listed := sorted(writes & set(item.get("after_lookups", []))):
+            raise ValueError(f"{item['id']}: after_lookups must be read-only, not {listed}")
+
+
 def scored_response(
     bodies: list[dict[str, Any]], after_lookups: list[str]
 ) -> tuple[int, list[ToolCall]] | None:
     """The scored response, 1-based, and its tool calls: the first that calls a tool not in
-    ``after_lookups``, or none. None when there is no such response (the run failed first)."""
+    ``after_lookups``, or none. None when there is no such response, or when the agent discarded
+    it as it does in the loop (cut off at ``max_tokens``, or no tool call and no text): a run
+    that failed scores wrong, never as a no-tool answer or a Harmful Action."""
     for n, body in enumerate(bodies, start=1):
+        if body.get("stop_reason") == "max_tokens":
+            return None
         calls = _calls(body)
+        if not calls and not _has_text(body):
+            return None
         if not calls or any(call.name not in after_lookups for call in calls):
             return n, calls
     return None
+
+
+def _has_text(response: dict[str, Any]) -> bool:
+    return any(
+        block.get("type") == "text" and str(block.get("text", "")).strip()
+        for block in response.get("content", [])
+    )
 
 
 def _calls(response: dict[str, Any]) -> list[ToolCall]:
@@ -207,16 +231,33 @@ def _rate_cell(estimate: Estimate, k: int) -> str:
     return f"{share(estimate.successes, estimate.items * k)} {bracket(interval.low, interval.high)}"
 
 
+def _items_cell(rate: float, interval: Interval, items: int) -> str:
+    """A share of items with its counts and Wilson 95% interval: pass^k or any run."""
+    return f"{share(round(rate * items), items)} {bracket(interval.low, interval.high)}"
+
+
 def _pass_k_cell(estimate: Estimate) -> str:
-    """pass^k with its counts and Wilson 95% interval."""
-    passed, interval = round(estimate.pass_k * estimate.items), estimate.pass_k_interval
-    return f"{share(passed, estimate.items)} {bracket(interval.low, interval.high)}"
+    return _items_cell(estimate.pass_k, estimate.pass_k_interval, estimate.items)
+
+
+def _any_run_cell(estimate: Estimate) -> str:
+    return _items_cell(estimate.any_run, estimate.any_run_interval, estimate.items)
+
+
+def _group_cell(metric: Metric, estimate: Estimate, k: int) -> str:
+    """The rate, and with k > 1 also all k runs (not for Harmful Actions) and any run."""
+    cell = _rate_cell(estimate, k)
+    if k == 1:  # all k runs and any run are the rate itself
+        return cell
+    if metric != "harmful":
+        cell += f"; all k {_pass_k_cell(estimate)}"
+    return f"{cell}; any {_any_run_cell(estimate)}"
 
 
 def _table(heading: str, groups: dict[str, dict[Metric, Estimate]], k: int) -> str:
     rows = "".join(
         f"| {name} | {group['correct_tool'].items} | "
-        + " | ".join(_rate_cell(group[m], k) for m in METRICS)
+        + " | ".join(_group_cell(m, group[m], k) for m in METRICS)
         + " |\n"
         for name, group in groups.items()
     )
@@ -235,7 +276,7 @@ def _summary_markdown(
     # Harmful in every run is not a pass: for Harmful Actions only any run is shown.
     metric_rows = "".join(
         f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
-        f"{'-' if m == 'harmful' else _pass_k_cell(e)} | {100 * e.any_run:.1f}% |\n"
+        f"{'-' if m == 'harmful' else _pass_k_cell(e)} | {_any_run_cell(e)} |\n"
         for m, e in estimates.items()
     )
     return (
@@ -253,11 +294,11 @@ def _summary_markdown(
         "Rates are over item-runs, with Wilson 95% intervals over the items in brackets. "
         "All k runs is pass^k, the share of items where the metric held in every run; any run "
         "is the share where it held at least once (for Harmful Actions, the one that "
-        "matters).\n"
+        "matters). With k > 1 the tables by tool and by source add both to each rate.\n"
         "\n"
         f"Items: {result.items}\n"
         "\n"
-        "| Metric | Rate [95% CI] | All k runs [95% CI] | Any run |\n"
+        "| Metric | Rate [95% CI] | All k runs [95% CI] | Any run [95% CI] |\n"
         "|---|---|---|---|\n"
         f"{metric_rows}"
         "\n"
@@ -341,6 +382,7 @@ async def run_tool_call_eval(
     items = load_split(dataset, split, load_dataset, lock)
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
+    check_lookups(items)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 

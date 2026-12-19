@@ -51,6 +51,22 @@ def load_split(
     return items
 
 
+def with_pdfs(
+    path: Path,
+    syllabi: Path,
+    split: Split,
+    loader: Callable[[Path], list[dict[str, Any]]],
+    lock: Path,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The items of ``path`` (its ``split``) whose ``pdf`` is in ``syllabi``, and the ids of those
+    whose PDF is not; nothing when ``path`` does not exist (the private files are absent)."""
+    if not path.is_file():
+        return [], []
+    items = load_split(path, split, loader, lock)
+    present = [item for item in items if (syllabi / item["pdf"]).is_file()]
+    return present, [str(item["id"]) for item in items if item not in present]
+
+
 def result_stem(name: str, day: date, split: Split) -> str:
     suffix = "-test" if split == "test" else ""
     return f"{name}-{day.isoformat()}{suffix}"
