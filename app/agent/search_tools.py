@@ -253,4 +253,5 @@ SEARCH_SYLLABUS = Tool(
     ),
     input_model=SearchSyllabusInput,
     handler=search_syllabus,
+    changes_state=False,
 )

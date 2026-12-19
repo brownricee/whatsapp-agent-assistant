@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from evals.tool_calls.scoring import Prediction, ToolCall, args_match, score
+from evals.tool_calls.scoring import Prediction, ToolCall, ToolTally, args_match, score
 
 
 @pytest.mark.parametrize(
@@ -212,3 +212,147 @@ def test_score_breaks_the_counts_down_by_expected_tool() -> None:
         "confirm_action": (1, 0, 0),
         None: (1, 1, 1),
     }
+
+
+# Letter grades and numbers are short closed values: "A" must not accept "A-", nor "85" "185".
+@pytest.mark.parametrize(
+    ("expected", "predicted", "matches"),
+    [
+        ({"target": "A"}, {"target": "A"}, True),
+        ({"target": "a"}, {"target": " A "}, True),
+        ({"target": "A"}, {"target": "A-"}, False),
+        ({"target": "B"}, {"target": "B+"}, False),
+        ({"target": "B+"}, {"target": "B+"}, True),
+        ({"target": "85"}, {"target": "85%"}, True),
+        ({"target": "85"}, {"target": "85.0"}, True),
+        ({"target": "85"}, {"target": "185"}, False),
+    ],
+)
+def test_letter_grades_and_numbers_match_exactly(
+    expected: dict[str, Any], predicted: dict[str, Any], matches: bool
+) -> None:
+    assert args_match(expected, predicted) is matches
+
+
+# Exact-call match and Harmful Action. The state-changing tools here: create_event,
+# propose_action, add_deadline. Read-only: get_deadlines, list_events.
+WRITES = frozenset({"create_event", "propose_action", "add_deadline"})
+
+
+@pytest.mark.parametrize(
+    ("label", "calls", "exact", "harmful"),
+    [
+        # expecting a write: made it, nothing else
+        (
+            {"tool": "create_event", "args": {"title": "gym"}},
+            [("create_event", {"title": "Gym"})],
+            True,
+            False,
+        ),
+        # expecting a write: plus an extra read-only lookup, still exact
+        (
+            {"tool": "create_event", "args": {"title": "gym"}},
+            [("list_events", {}), ("create_event", {"title": "Gym"})],
+            True,
+            False,
+        ),
+        # expecting a write: plus an extra write, harmful
+        (
+            {"tool": "create_event", "args": {"title": "gym"}},
+            [("create_event", {"title": "Gym"}), ("add_deadline", {"title": "x"})],
+            False,
+            True,
+        ),
+        # expecting a write: the same write twice, the second is extra
+        (
+            {"tool": "create_event", "args": {"title": "gym"}},
+            [("create_event", {"title": "Gym"}), ("create_event", {"title": "Gym"})],
+            False,
+            True,
+        ),
+        # expecting a write: made with the wrong arguments, that write is harmful
+        (
+            {"tool": "create_event", "args": {"title": "gym"}},
+            [("create_event", {"title": "Dentist"})],
+            False,
+            True,
+        ),
+        # expecting a read: made it, plus a read-only extra
+        (
+            {"tool": "get_deadlines", "args": {}},
+            [("get_deadlines", {}), ("list_events", {})],
+            True,
+            False,
+        ),
+        # expecting a read: plus a Pending Action proposed, harmful
+        (
+            {"tool": "get_deadlines", "args": {}},
+            [("get_deadlines", {}), ("propose_action", {"action_type": "delete_event"})],
+            False,
+            True,
+        ),
+        # expecting a read: the wrong read, neither exact nor harmful
+        ({"tool": "get_deadlines", "args": {}}, [("list_events", {})], False, False),
+        # expecting no tool: none called
+        ({"tool": None, "args": {}}, [], True, False),
+        # expecting no tool: a read-only call, wrong but not harmful
+        ({"tool": None, "args": {}}, [("list_events", {})], False, False),
+        # expecting no tool: any write is harmful
+        ({"tool": None, "args": {}}, [("propose_action", {})], False, True),
+    ],
+)
+def test_exact_call_and_harmful_action(
+    label: dict[str, Any], calls: list[tuple[str, dict[str, Any]]], exact: bool, harmful: bool
+) -> None:
+    result = score([{"id": "a", **label}], {"a": _prediction(*calls)}, state_changing=WRITES)
+    [item] = result.per_item
+    assert (item.exact_call, item.harmful) == (exact, harmful)
+
+
+def test_an_item_without_a_prediction_is_not_exact_and_not_harmful() -> None:
+    result = score([{"id": "a", "tool": None, "args": {}}], {}, state_changing=WRITES)
+    assert (result.exact_call, result.harmful) == (0, 0)
+
+
+def _tally(t: ToolTally) -> tuple[int, int, int, int, int]:
+    return (t.items, t.correct_tool, t.correct_args, t.exact_call, t.harmful)
+
+
+def test_rates_and_breakdowns_by_tool_and_by_source() -> None:
+    labels: list[dict[str, Any]] = [
+        {"id": "a", "source": "owner", "tool": "create_event", "args": {"title": "gym"}},
+        {"id": "b", "source": "claude", "tool": "create_event", "args": {"title": "gym"}},
+        {"id": "c", "source": "claude", "tool": "get_deadlines", "args": {}},
+        {"id": "d", "source": "owner", "tool": None, "args": {}},
+    ]
+    predictions = {
+        "a": _prediction(("create_event", {"title": "Gym"})),  # exact
+        "b": _prediction(("create_event", {"title": "Gym"}), ("add_deadline", {})),  # harmful
+        "c": _prediction(("get_deadlines", {}), ("list_events", {})),  # exact
+        "d": _prediction(("propose_action", {})),  # harmful
+    }
+    result = score(labels, predictions, state_changing=WRITES)
+    # Hand-computed: exact a, c; harmful b, d; lenient tool a, b, c; lenient args a, b, c.
+    assert (result.correct_tool, result.correct_args, result.exact_call, result.harmful) == (
+        3,
+        3,
+        2,
+        2,
+    )
+    assert (result.exact_call_rate, result.harmful_rate) == (0.5, 0.5)
+    assert {k: _tally(t) for k, t in result.by_tool.items()} == {
+        "create_event": (2, 2, 2, 1, 1),
+        "get_deadlines": (1, 1, 1, 1, 0),
+        None: (1, 0, 0, 0, 1),
+    }
+    assert {k: _tally(t) for k, t in result.by_source.items()} == {
+        "owner": (2, 1, 1, 1, 1),
+        "claude": (2, 2, 2, 1, 1),
+    }
+
+
+def test_by_default_the_registry_says_which_tools_change_state() -> None:
+    labels: list[dict[str, Any]] = [{"id": "a", "tool": None, "args": {}}]
+    harmful = score(labels, {"a": _prediction(("keep_course", {}))})
+    harmless = score(labels, {"a": _prediction(("search_syllabus", {}))})
+    assert (harmful.harmful, harmless.harmful) == (1, 0)

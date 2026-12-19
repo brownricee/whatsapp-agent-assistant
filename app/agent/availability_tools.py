@@ -98,4 +98,5 @@ FIND_FREE_TIME = Tool(
     ),
     input_model=FindFreeTimeInput,
     handler=find_free_time,
+    changes_state=False,
 )

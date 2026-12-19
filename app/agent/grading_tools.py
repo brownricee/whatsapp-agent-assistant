@@ -97,6 +97,7 @@ GET_GRADING_SCHEME = Tool(
     ),
     input_model=CourseInput,
     handler=get_grading_scheme,
+    changes_state=False,
 )
 
 
@@ -156,6 +157,7 @@ SET_GRADING_SCHEME = Tool(
     ),
     input_model=SetGradingSchemeInput,
     handler=set_grading_scheme,
+    changes_state=True,
 )
 
 
@@ -189,4 +191,5 @@ SET_GRADING_SCALE = Tool(
     ),
     input_model=SetGradingScaleInput,
     handler=set_grading_scale,
+    changes_state=True,
 )

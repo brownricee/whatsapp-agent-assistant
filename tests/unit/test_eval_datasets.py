@@ -18,6 +18,7 @@ from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
 from evals.tool_calls.runner import DATASET, load_dataset
+from evals.tool_calls.scoring import underspecific_labels
 
 REFERENCE = re.compile(r"^\{(deadline|course|syllabus):(.+)\}$")
 
@@ -73,6 +74,61 @@ def test_every_reference_names_exactly_one_seeded_row() -> None:
         used = _references(item["expected"]) + _references(item.get("pending_action", {}))
         for ref in used:
             assert names[ref] == 1, (item["id"], ref)
+
+
+def test_string_labels_are_specific_enough() -> None:
+    """A label like "CS" would pass by matching nearly anything (#83)."""
+    seed = load_seed(SEED)
+    flagged = {
+        item["id"]: found
+        for item in load_dataset(DATASET)
+        if (found := underspecific_labels(item["expected"], merge_seed(seed, item.get("seed"))))
+    }
+    assert flagged == {}
+
+
+@pytest.mark.parametrize(
+    ("args", "flagged"),
+    [
+        ({"course_code": "CS"}, ["course_code='CS'"]),  # too short
+        ({"course_code": "CS 429"}, []),
+        ({"course_code": "429"}, []),  # three digits, one course
+        ({"course_code": "M 408"}, []),
+        ({"course_code": "PHY 303K"}, ["course_code='PHY 303K'"]),  # names no seeded Course
+        ({"title": "go"}, ["title='go'"]),
+        ({"title": "gym"}, []),
+        ({"target": "A"}, []),  # letter grades match exactly
+        ({"target": "85"}, []),  # so do numbers
+        ({"start": "2026-10-22T19:00"}, []),
+        ({"payload": {"title": "ab"}}, ["title='ab'"]),
+    ],
+)
+def test_underspecific_labels_are_flagged(args: dict[str, Any], flagged: list[str]) -> None:
+    seed = {"courses": [{"code": "CS 429"}, {"code": "M 408D"}]}
+    assert underspecific_labels({"tool": "get_deadlines", "args": args}, seed) == flagged
+
+
+def test_a_label_naming_a_seeded_row_must_pick_out_one() -> None:
+    seed = {
+        "courses": [
+            {
+                "code": "CS 429",
+                "grading": {"components": [{"name": "Labs"}, {"name": "Lab quizzes"}]},
+            }
+        ],
+        "calendar_events": [{"summary": "Gym"}, {"summary": "Gym class"}, {"summary": "Dentist"}],
+    }
+    grade = {"tool": "record_grade", "args": {"course_code": "CS 429", "component": "lab"}}
+    assert underspecific_labels(grade, seed) == ["component='lab'"]
+    grade = {"tool": "record_grade", "args": {"course_code": "CS 429", "component": "labs"}}
+    assert underspecific_labels(grade, seed) == []
+    assert underspecific_labels({"tool": "search_events", "args": {"query": "gym"}}, seed) == [
+        "query='gym'"
+    ]
+    assert underspecific_labels({"tool": "search_events", "args": {"query": "dentist"}}, seed) == []
+    # A new scheme's components name nothing seeded yet.
+    scheme = {"tool": "set_grading_scheme", "args": {"components": [{"name": "lab"}]}}
+    assert underspecific_labels(scheme, seed) == []
 
 
 def test_pending_actions_are_well_formed() -> None:

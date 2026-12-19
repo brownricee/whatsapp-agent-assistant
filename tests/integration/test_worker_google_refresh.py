@@ -325,7 +325,9 @@ async def test_a_lost_grant_inside_a_tool_is_not_turned_into_a_tool_error() -> N
     async def handler(ctx: ToolContext, args: Empty) -> dict[str, Any]:
         raise GoogleAccessLost
 
-    registry = ToolRegistry([Tool("lost", "Always loses the grant.", Empty, handler)])
+    registry = ToolRegistry(
+        [Tool("lost", "Always loses the grant.", Empty, handler, changes_state=False)]
+    )
 
     with pytest.raises(GoogleAccessLost):
         await registry.run("lost", {}, cast(ToolContext, None))

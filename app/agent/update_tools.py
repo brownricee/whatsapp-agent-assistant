@@ -163,4 +163,5 @@ UPDATE_EVENT = Tool(
     ),
     input_model=UpdateEventInput,
     handler=update_event,
+    changes_state=True,
 )

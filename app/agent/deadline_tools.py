@@ -135,6 +135,7 @@ GET_DEADLINES = Tool(
     ),
     input_model=GetDeadlinesInput,
     handler=get_deadlines,
+    changes_state=False,
 )
 
 
@@ -339,6 +340,7 @@ ADD_DEADLINE = Tool(
     ),
     input_model=AddDeadlineInput,
     handler=add_deadline,
+    changes_state=True,
 )
 
 
@@ -439,6 +441,7 @@ UPDATE_DEADLINE = Tool(
     ),
     input_model=UpdateDeadlineInput,
     handler=update_deadline,
+    changes_state=True,
 )
 
 
@@ -466,4 +469,5 @@ REMOVE_DEADLINE = Tool(
     ),
     input_model=RemoveDeadlineInput,
     handler=remove_deadline,
+    changes_state=True,
 )

@@ -80,6 +80,7 @@ LIST_EVENTS = Tool(
     ),
     input_model=ListEventsInput,
     handler=list_events,
+    changes_state=False,
 )
 
 
@@ -126,4 +127,5 @@ SEARCH_EVENTS = Tool(
     ),
     input_model=SearchEventsInput,
     handler=search_events,
+    changes_state=False,
 )

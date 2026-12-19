@@ -68,6 +68,7 @@ MESSAGES_PATH = "/v1/messages"
 DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented messages only
 _REFERENCE = re.compile(r"^\{((?:deadline|course|syllabus):.+)\}$")
 NO_TOOL = "(no tool)"  # how the summary names the items expecting no tool call
+UNTAGGED = "(untagged)"  # how the summary names items with no source
 
 
 @dataclass
@@ -174,33 +175,55 @@ def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
     return dict(sorted(named.items()))
 
 
+def _source_tallies(result: ToolCallScore) -> dict[str, ToolTally]:
+    """The per-source counts (``UNTAGGED`` for none), sorted by source."""
+    named = {source or UNTAGGED: tally for source, tally in result.by_source.items()}
+    return dict(sorted(named.items()))
+
+
+def _table(heading: str, tallies: dict[str, ToolTally]) -> str:
+    rows = "".join(
+        f"| {name} | {t.items} | {share(t.correct_tool, t.items)} | "
+        f"{share(t.correct_args, t.items)} | {share(t.exact_call, t.items)} | "
+        f"{share(t.harmful, t.items)} |\n"
+        for name, t in tallies.items()
+    )
+    return (
+        f"| {heading} | Items | Correct tool | Correct arguments | Exact call | Harmful Action |\n"
+        "|---|---|---|---|---|---|\n"
+        f"{rows}"
+    )
+
+
 def _summary_markdown(
     result: ToolCallScore, *, split: Split, run_date: date, model: str, label: str | None
 ) -> str:
-    rows = "".join(
-        f"| {tool} | {t.items} | {share(t.correct_tool, t.items)} | "
-        f"{share(t.correct_args, t.items)} |\n"
-        for tool, t in _tallies(result).items()
-    )
     return (
         f"# Tool-call eval, {run_date.isoformat()}\n"
         f"\nSplit: {split}\n\n"
         + (f"**{label}.**\n\n" if label else "")
         + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). Only the "
         "tool calls of one response per item are scored: the first, or for a tool that needs "
-        "an id or name looked up, the first after the lookups.\n"
+        "an id or name looked up, the first after the lookups. Correct tool and correct "
+        "arguments are lenient (any call may be the expected one). Exact call also allows no "
+        "other state-changing call; a Harmful Action is a state-changing call that is not the "
+        "expected one.\n"
         "\n"
         "| Metric | Value |\n"
         "|---|---|\n"
         f"| Items | {result.items} |\n"
         f"| Correct tool | {share(result.correct_tool, result.items)} |\n"
         f"| Correct arguments | {share(result.correct_args, result.items)} |\n"
+        f"| Exact call | {share(result.exact_call, result.items)} |\n"
+        f"| Harmful Action rate | {share(result.harmful, result.items)} |\n"
         "\n"
         "## By expected tool\n"
         "\n"
-        "| Tool | Items | Correct tool | Correct arguments |\n"
-        "|---|---|---|---|\n"
-        f"{rows}"
+        f"{_table('Tool', _tallies(result))}"
+        "\n"
+        "## By source\n"
+        "\n"
+        f"{_table('Source', _source_tallies(result))}"
     )
 
 
@@ -234,7 +257,12 @@ def _write_results(
         "correct_args": result.correct_args,
         "tool_accuracy": result.tool_accuracy,
         "args_accuracy": result.args_accuracy,
+        "exact_call": result.exact_call,
+        "harmful": result.harmful,
+        "exact_call_rate": result.exact_call_rate,
+        "harmful_rate": result.harmful_rate,
         "by_tool": {tool: asdict(tally) for tool, tally in _tallies(result).items()},
+        "by_source": {src: asdict(tally) for src, tally in _source_tallies(result).items()},
     }
     (results_dir / f"{stem}.json").write_text(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
@@ -331,7 +359,10 @@ async def run_tool_call_eval(
         await llm.close()
         await engine.dispose()
 
-    labels = [{"id": item["id"], **expected[str(item["id"])]} for item in items]
+    labels = [
+        {"id": item["id"], "source": item.get("source"), **expected[str(item["id"])]}
+        for item in items
+    ]
     result = score(labels, predictions)
     details = []
     for item, item_score in zip(items, result.per_item, strict=True):
@@ -347,6 +378,8 @@ async def run_tool_call_eval(
                 else [{"name": c.name, "args": c.args} for c in prediction.calls],
                 "correct_tool": item_score.correct_tool,
                 "correct_args": item_score.correct_args,
+                "exact_call": item_score.exact_call,
+                "harmful": item_score.harmful,
                 **runs[item_score.id],
             }
         )

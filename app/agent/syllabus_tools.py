@@ -157,6 +157,7 @@ ASSIGN_SYLLABUS_COURSE = Tool(
     ),
     input_model=AssignSyllabusCourseInput,
     handler=assign_syllabus_course,
+    changes_state=True,
 )
 
 
@@ -278,4 +279,5 @@ SET_TERM_START = Tool(
     ),
     input_model=SetTermStartInput,
     handler=set_term_start,
+    changes_state=True,
 )

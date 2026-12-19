@@ -176,11 +176,17 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     assert f"Split: {split}" in summary
     assert "| Correct tool | 100.0% (2/2) |" in summary
     assert "| Correct arguments | 50.0% (1/2) |" in summary
+    # Item two's wrong read is neither exact nor harmful.
+    assert "| Exact call | 50.0% (1/2) |" in summary
+    assert "| Harmful Action rate | 0.0% (0/2) |" in summary
+    assert "| owner | 2 | 100.0% (2/2) | 50.0% (1/2) | 50.0% (1/2) | 0.0% (0/2) |" in summary
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
     assert aggregate["items"] == 2
     assert aggregate["tool_accuracy"] == 1.0
     assert aggregate["args_accuracy"] == 0.5
+    assert (aggregate["exact_call_rate"], aggregate["harmful_rate"]) == (0.5, 0.0)
+    assert aggregate["by_source"]["owner"]["exact_call"] == 1
     detail = [
         json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
     ]
@@ -342,13 +348,18 @@ async def test_later_responses_references_and_per_item_seed_extras(
 
     summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
     assert "Baseline for #61" in summary
-    assert "| remove_deadline | 1 | 100.0% (1/1) | 100.0% (1/1) |" in summary
+    assert (
+        "| remove_deadline | 1 | 100.0% (1/1) | 100.0% (1/1) | 100.0% (1/1) | 0.0% (0/1) |"
+        in summary
+    )
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["label"] == "Baseline for #61"
     assert aggregate["by_tool"]["assign_syllabus_course"] == {
         "items": 1,
         "correct_tool": 1,
         "correct_args": 1,
+        "exact_call": 1,
+        "harmful": 0,
     }
     detail = [
         json.loads(line)
