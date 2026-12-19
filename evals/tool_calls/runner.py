@@ -8,10 +8,13 @@ Each JSON line includes ``split`` (dev or test), ``source`` (owner or claude),
 (``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
 (state added to the seed fixture for this item only; see ``harness``), optional
 ``after_lookups`` (read-only tools the model may call before the scored response),
-``expected`` (``tool``, None for no tool call, and key ``args``; see ``scoring``) and optional
-``expected_state``: the Courses, Deadlines, Grades, Pending Actions and calendar events the item
-should leave (``courses``, ``deadlines``, ``grades``, ``pending_actions``, ``calendar_events``;
-fields in ``end_state``). Every state-changing Test Set item needs one.
+``expected`` (``tool``, None for no tool call, key ``args``, see ``scoring``, and optional
+``later_tools``: the tools the full turn should call after the scored one, when a message asks
+for a read and then a change; not scored, but they say the item changes state) and optional
+``expected_state``: what the item should leave stored, an object of the kinds ``courses``,
+``deadlines``, ``grades``, ``grading_components``, ``grading_rules``, ``grading_scale``,
+``pending_actions`` and ``calendar_events`` (fields in ``end_state``), never null. Every Test
+Set item that changes state (any write among its expected calls) needs a non-empty one.
 
 The scored response is the model's first one that calls a tool not in ``after_lookups``, or
 calls none: by default its first response. ``after_lookups`` is for a tool that takes an id or
@@ -142,7 +145,33 @@ def resolve_refs(value: Any, refs: dict[str, str]) -> Any:
 
 def load_dataset(path: Path) -> list[dict[str, Any]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
+    items = [json.loads(line) for line in lines if line.strip()]
+    check_expected_states(items)
+    return items
+
+
+def check_expected_states(items: list[dict[str, Any]]) -> None:
+    """Raise when an item's ``expected_state`` is present but not an object (``null`` most of
+    all): the item would silently drop out of outcome correctness."""
+    for item in items:
+        if "expected_state" in item and not isinstance(item["expected_state"], dict):
+            raise ValueError(f"{item['id']}: expected_state must be an object, not null")
+
+
+def missing_expected_states(
+    items: list[dict[str, Any]], writes: frozenset[str] | None = None
+) -> list[str]:
+    """The ids of the items that change state but have no non-empty ``expected_state``. An item
+    changes state when any of its expected calls does: the expected ``tool`` or a tool in the
+    expected ``later_tools`` (a read and then a change in one message). ``writes`` names the
+    state-changing tools: the registry's by default."""
+    writes = state_changing_tools() if writes is None else writes
+    return [
+        str(item["id"])
+        for item in items
+        if writes & {item["expected"]["tool"], *item["expected"].get("later_tools", [])}
+        and not item.get("expected_state")
+    ]
 
 
 async def _store_item(
@@ -325,8 +354,8 @@ def _summary_markdown(
         "matters). With k > 1 the tables by tool and by source add both to each rate.\n"
         "\n"
         "Outcome correctness is over the items with an expected end state only: after the full "
-        "agent loop, the stored Courses, Deadlines, Grades, Pending Actions and calendar events "
-        "the label lists must match it.\n"
+        "agent loop, the stored Courses, Deadlines, Grades, grading schemes and scales, Pending "
+        "Actions and calendar events the label lists must match it.\n"
         "\n"
         f"Items: {result.items} ({estimates['outcome'].items} with an expected end state)\n"
         "\n"
@@ -425,6 +454,7 @@ async def run_tool_call_eval(
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
+    check_expected_states(items)  # the Test Set is not read through load_dataset
     check_cost_cap(items=len(items), k=k, call_estimate=call_estimate, cap=cost_cap)
     settings = get_settings()
     model = settings.llm_model

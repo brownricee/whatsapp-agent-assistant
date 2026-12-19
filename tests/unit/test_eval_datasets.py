@@ -19,7 +19,12 @@ from evals.harness import RESULTS, SEED, load_seed, merge_seed
 from evals.qa.runner import QUESTIONS, load_questions
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
 from evals.tool_calls.end_state import FIELDS as END_STATE_FIELDS
-from evals.tool_calls.runner import DATASET, load_dataset
+from evals.tool_calls.runner import (
+    DATASET,
+    check_expected_states,
+    load_dataset,
+    missing_expected_states,
+)
 from evals.tool_calls.scoring import underspecific_labels
 
 REFERENCE = re.compile(r"^\{(deadline|course|syllabus):(.+)\}$")
@@ -74,8 +79,10 @@ def test_every_item_expects_a_real_tool_and_its_real_arguments(
         assert set(item.get("after_lookups", [])) <= read_only, item["id"]
         expected = item["expected"]
         assert expected["tool"] not in item.get("after_lookups", []), item["id"]
+        assert set(expected.get("later_tools", [])) <= set(schemas), item["id"]
         if expected["tool"] is None:
             assert not expected.get("args"), item["id"]
+            assert not expected.get("later_tools"), item["id"]
             continue
         assert expected["tool"] in schemas, item["id"]
         properties = schemas[expected["tool"]].get("properties", {})
@@ -116,13 +123,38 @@ def test_expected_end_states_name_real_kinds_and_fields(items: list[dict[str, An
 
 def test_every_state_changing_test_set_item_has_an_expected_end_state() -> None:
     """#84: outcome correctness must cover every Test Set item that changes state."""
-    writes = default_registry().state_changing
-    missing = [
-        item["id"]
-        for item in locked_items(TEST_TOOLS)
-        if item["expected"]["tool"] in writes and "expected_state" not in item
+    assert missing_expected_states(locked_items(TEST_TOOLS)) == []
+
+
+def test_a_write_anywhere_in_an_item_needs_a_non_empty_expected_end_state() -> None:
+    """A read then a change ("what's my Lab 2 grade, and record 9/10 for Lab 3") changes state
+    though its first expected step is a read; an empty end state checks nothing."""
+    items: list[dict[str, Any]] = [
+        {"id": "read-only", "expected": {"tool": "get_grades"}},
+        {"id": "no-tool", "expected": {"tool": None}},
+        {"id": "write", "expected": {"tool": "record_grade"}},
+        {"id": "read-then-write", "expected": {"tool": "get_grades", "later_tools": ["record_grade"]}},
+        {"id": "read-then-read", "expected": {"tool": "get_grades", "later_tools": ["get_deadlines"]}},
+        {"id": "empty", "expected": {"tool": "record_grade"}, "expected_state": {}},
+        {
+            "id": "covered",
+            "expected": {"tool": "get_grades", "later_tools": ["record_grade"]},
+            "expected_state": {"grades": []},
+        },
     ]
-    assert missing == []
+    assert missing_expected_states(items) == ["write", "read-then-write", "empty"]
+
+
+def test_a_null_expected_end_state_is_refused_when_loading(tmp_path: Path) -> None:
+    """``"expected_state": null`` would drop the item out of outcome correctness unnoticed."""
+    dataset = tmp_path / "tool_calls.jsonl"
+    item = {"id": "a", "split": "dev", "message": "hi", "expected": {"tool": None}}
+    dataset.write_text(json.dumps(dict(item, expected_state=None)) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="a: expected_state"):
+        load_dataset(dataset)
+    with pytest.raises(ValueError, match="a: expected_state"):
+        check_expected_states([dict(item, expected_state=[])])
+    check_expected_states([item, dict(item, expected_state={"grades": []})])
 
 
 def test_some_dev_set_items_have_an_expected_end_state() -> None:

@@ -17,8 +17,8 @@ An item with no prediction (its run failed) is wrong on all four and not harmful
 also broken down by expected tool and by item ``source`` (owner or claude), over the runs.
 
 Outcome correctness, only for an item whose label has an ``expected_state``: after the full
-agent loop, the stored end state (``end_state``: the owner's Courses, Deadlines, Grades, Pending
-Actions and fake calendar events) matches it (``state_matches``). Each kind the label lists is
+agent loop, the stored end state (``end_state``: the owner's Courses, Deadlines, Grades, grading
+schemes and scales, Pending Actions and fake calendar events) matches it (``state_matches``). Each kind the label lists is
 compared as a whole list, by the list rule below, so a row left over or missing fails; a kind it
 omits is not checked. A run that failed, or whose end state was not read, is a wrong outcome.
 Outcome rates are over those items only.
