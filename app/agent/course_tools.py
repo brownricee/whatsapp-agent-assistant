@@ -55,4 +55,5 @@ KEEP_COURSE = Tool(
     ),
     input_model=KeepCourseInput,
     handler=keep_course,
+    changes_state=True,
 )

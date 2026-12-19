@@ -10,8 +10,8 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from evals.extraction.runner import EVAL_NAME, LABELS, run_extraction_eval
-from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date
+from evals.extraction.runner import EVAL_NAME, LABELS, REPORT_K, run_extraction_eval
+from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date, runs_per_item
 from evals.splits import TEST_LABELS, dataset_path, result_stem
 
 
@@ -22,6 +22,12 @@ def main() -> None:
     parser.add_argument("--syllabi", type=Path, default=PRIVATE_SYLLABI)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
+    parser.add_argument(
+        "--k",
+        type=int,
+        help=f"runs per syllabus (default: {REPORT_K} on the Test Set, a report run; 1 on the "
+        "Dev Set)",
+    )
     args = parser.parse_args()
     labels = dataset_path(args.labels, args.split, LABELS, TEST_LABELS)
     configure_logging("WARNING")
@@ -37,6 +43,7 @@ def main() -> None:
             private_dir=args.private_dir,
             run_date=day,
             now=now,
+            k=runs_per_item(args.k, test_set=args.split == "test", report_k=REPORT_K),
         )
     )
     if result is None:

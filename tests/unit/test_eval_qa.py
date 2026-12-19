@@ -1,11 +1,17 @@
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
+import anthropic
+import httpx
 import pytest
+from pydantic import SecretStr
 
-from evals.qa.judge import Answer, Judge, OwnerGrade
+from evals.qa.judge import RUBRIC, Answer, Judge, OwnerGrade, anthropic_complete
+from evals.qa.runner import _StrictVoyage
 from evals.qa.scoring import Grade, agreement
+from tests.fakes import call_tool, say
 
 
 def test_linear_disagreement_counts_one_step_half_as_much_as_two() -> None:
@@ -148,3 +154,53 @@ async def test_qa_results_remeasure_and_report_each_judge(
         await Judge("judge", "one", grade, agent_model="agent").write_results(
             panel=panel, base=base, metrics={"judge": {}}, summary=""
         )
+
+
+def _judge_client(replies: list[dict[str, Any]], requests: list[dict[str, Any]]) -> Any:
+    """An Anthropic client whose Messages API answers ``replies`` in order."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=replies[len(requests) - 1])
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    return anthropic.AsyncAnthropic(api_key="test", http_client=http, max_retries=0)
+
+
+ITEM = Answer("What's the late penalty?", "10% per day.", "10% a day.")
+
+
+async def test_the_judge_asks_for_the_grade_tool_without_forcing_it() -> None:
+    """The 5.x models reject a forced tool choice with a 400, so the judge asks in the system
+    prompt and retries once when no valid grade comes back."""
+    requests: list[dict[str, Any]] = []
+    client = _judge_client(
+        [say("Correct.")[1], call_tool("grade", {"grade": "correct"})[1]], requests
+    )
+
+    grade = await anthropic_complete(client)("judge-model", RUBRIC, ITEM)
+
+    assert grade == "correct"
+    assert [r["tool_choice"] for r in requests] == [{"type": "auto"}] * 2
+    assert requests[0]["system"].endswith("Answer by calling the grade tool exactly once.")
+
+
+async def test_the_judge_fails_after_two_replies_without_a_valid_grade() -> None:
+    requests: list[dict[str, Any]] = []
+    client = _judge_client(
+        [say("Correct.")[1], call_tool("grade", {"grade": "great"})[1]], requests
+    )
+
+    with pytest.raises(ValueError, match="valid grade"):
+        await anthropic_complete(client)("judge-model", RUBRIC, ITEM)
+    assert len(requests) == 2
+
+
+async def test_a_failed_question_embedding_stops_the_eval() -> None:
+    """Search falls back to keywords when a question cannot be embedded; in the eval that would
+    score a Voyage outage as misses, so the eval's client raises instead."""
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(500)))
+    voyage = _StrictVoyage(http, SecretStr("test"), "voyage-test", 4)
+
+    with pytest.raises(RuntimeError, match="status 500"):
+        await voyage.embed(["What's the late penalty?"], "query")

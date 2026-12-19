@@ -16,8 +16,10 @@ from app.agent.pending_actions import ACTION_TYPES
 from app.agent.registry import default_registry
 from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
+from evals.qa.runner import QUESTIONS, load_questions
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
 from evals.tool_calls.runner import DATASET, load_dataset
+from evals.tool_calls.scoring import underspecific_labels
 
 REFERENCE = re.compile(r"^\{(deadline|course|syllabus):(.+)\}$")
 
@@ -44,14 +46,31 @@ def _seeded_names(seed: dict[str, Any]) -> Counter[tuple[str, str]]:
     return names
 
 
-def test_every_item_expects_a_real_tool_and_its_real_arguments() -> None:
-    schemas = {s["name"]: s["input_schema"] for s in default_registry().schemas()}
+def _tool_call_sets() -> list[Any]:
+    """Both tool-call datasets: the Dev Set, and the locked Test Set (checked the same way)."""
+    return [
+        pytest.param(load_dataset(DATASET), id="dev"),
+        pytest.param(locked_items(TEST_TOOLS), id="test"),
+    ]
+
+
+def test_the_dev_set_has_unique_items() -> None:
     items = load_dataset(DATASET)
     assert items
     assert len({item["id"] for item in items}) == len(items)
+
+
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_every_item_expects_a_real_tool_and_its_real_arguments(
+    items: list[dict[str, Any]],
+) -> None:
+    schemas = {s["name"]: s["input_schema"] for s in default_registry().schemas()}
+    read_only = set(schemas) - default_registry().state_changing
+    assert len({item["id"] for item in items}) == len(items)
     for item in items:
         assert item["message"].strip(), item["id"]
-        assert set(item.get("after_lookups", [])) <= set(schemas), item["id"]
+        # A response calling only lookups goes unscored, so a write listed here would vanish.
+        assert set(item.get("after_lookups", [])) <= read_only, item["id"]
         expected = item["expected"]
         assert expected["tool"] not in item.get("after_lookups", []), item["id"]
         if expected["tool"] is None:
@@ -66,18 +85,77 @@ def test_every_item_expects_a_real_tool_and_its_real_arguments() -> None:
             assert history[0]["role"] == "user", item["id"]
 
 
-def test_every_reference_names_exactly_one_seeded_row() -> None:
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_every_reference_names_exactly_one_seeded_row(items: list[dict[str, Any]]) -> None:
     seed = load_seed(SEED)
-    for item in load_dataset(DATASET):
+    for item in items:
         names = _seeded_names(merge_seed(seed, item.get("seed")))
         used = _references(item["expected"]) + _references(item.get("pending_action", {}))
         for ref in used:
             assert names[ref] == 1, (item["id"], ref)
 
 
-def test_pending_actions_are_well_formed() -> None:
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_string_labels_are_specific_enough(items: list[dict[str, Any]]) -> None:
+    """A label like "CS" would pass by matching nearly anything (#83)."""
+    seed = load_seed(SEED)
+    flagged = {
+        item["id"]: found
+        for item in items
+        if (found := underspecific_labels(item["expected"], merge_seed(seed, item.get("seed"))))
+    }
+    assert flagged == {}
+
+
+@pytest.mark.parametrize(
+    ("args", "flagged"),
+    [
+        ({"course_code": "CS"}, ["course_code='CS'"]),  # too short
+        ({"course_code": "CS 429"}, []),
+        ({"course_code": "429"}, ["course_code='429'"]),  # a number is matched exactly
+        ({"course_code": "CS 4"}, []),  # contained in one seeded code
+        ({"course_code": "M 408"}, []),
+        ({"course_code": "PHY 303K"}, ["course_code='PHY 303K'"]),  # names no seeded Course
+        ({"title": "go"}, ["title='go'"]),
+        ({"title": "gym"}, []),
+        ({"target": "A"}, []),  # letter grades match exactly
+        ({"target": "85"}, []),  # so do numbers
+        ({"start": "2026-10-22T19:00"}, []),
+        ({"payload": {"title": "ab"}}, ["title='ab'"]),
+    ],
+)
+def test_underspecific_labels_are_flagged(args: dict[str, Any], flagged: list[str]) -> None:
+    seed = {"courses": [{"code": "CS 429"}, {"code": "M 408D"}]}
+    assert underspecific_labels({"tool": "get_deadlines", "args": args}, seed) == flagged
+
+
+def test_a_label_naming_a_seeded_row_must_pick_out_one() -> None:
+    seed = {
+        "courses": [
+            {
+                "code": "CS 429",
+                "grading": {"components": [{"name": "Labs"}, {"name": "Lab quizzes"}]},
+            }
+        ],
+        "calendar_events": [{"summary": "Gym"}, {"summary": "Gym class"}, {"summary": "Dentist"}],
+    }
+    grade = {"tool": "record_grade", "args": {"course_code": "CS 429", "component": "lab"}}
+    assert underspecific_labels(grade, seed) == ["component='lab'"]
+    grade = {"tool": "record_grade", "args": {"course_code": "CS 429", "component": "labs"}}
+    assert underspecific_labels(grade, seed) == []
+    assert underspecific_labels({"tool": "search_events", "args": {"query": "gym"}}, seed) == [
+        "query='gym'"
+    ]
+    assert underspecific_labels({"tool": "search_events", "args": {"query": "dentist"}}, seed) == []
+    # A new scheme's components name nothing seeded yet.
+    scheme = {"tool": "set_grading_scheme", "args": {"components": [{"name": "lab"}]}}
+    assert underspecific_labels(scheme, seed) == []
+
+
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_pending_actions_are_well_formed(items: list[dict[str, Any]]) -> None:
     action_types = set(ACTION_TYPES)
-    for item in load_dataset(DATASET):
+    for item in items:
         if (pending := item.get("pending_action")) is not None:
             assert pending["action_type"] in action_types, item["id"]
             assert pending["summary"].strip(), item["id"]
@@ -153,7 +231,23 @@ def test_errata_must_reference_the_locked_item(tmp_path: Path) -> None:
     assert locked_items(path, lock)[0]["id"] == "example"
 
 
-@pytest.mark.parametrize("name", ["tool_calls", "extraction"])
+def test_private_qa_questions_are_well_formed() -> None:
+    """The Q&A questions (private: checked only where they are) each carry a split tag, a
+    source, a reference answer and where it is (#75)."""
+    if not QUESTIONS.exists():
+        pytest.skip("no private Q&A questions here")
+    items = load_split(QUESTIONS, "dev", load_questions, LOCK)
+    assert len({item["id"] for item in items}) == len(items)
+    for item in items:
+        assert item["source"] in {"owner", "claude"}, item["id"]
+        assert item["question"].strip() and item["answer"].strip(), item["id"]
+        assert item["pdf"].endswith(".pdf"), item["id"]
+        reference = item["reference"]
+        assert reference["section"] is None or reference["section"].strip(), item["id"]
+        assert isinstance(reference["page"], int) and reference["page"] >= 1, item["id"]
+
+
+@pytest.mark.parametrize("name", ["tool_calls", "extraction", "qa"])
 def test_committed_scores_identify_their_split(name: str) -> None:
     for path in RESULTS.glob(f"{name}-*.json"):
         split = json.loads(path.read_text(encoding="utf-8"))["split"]

@@ -4,7 +4,8 @@ No API calls. It reads what the other evals left in the eval database: the tool-
 runs (one per dataset item) and the extraction evals' ingestion runs (detection and extraction,
 per syllabus), told apart by their owner's phone number (``EXTRACTION_OWNER``). The tool-call
 eval's own ingestion runs (an item answering the Course question ingests its waiting Syllabus, an
-invented three-line one) are left out, so the ingestion column measures real syllabi only.
+invented three-line one) are left out, so the ingestion column measures real syllabi only. The
+Q&A eval's agent runs (its owners' numbers start ``QA_OWNER``) are left out too.
 ``make evals`` runs it last, after the tool-call eval rebuilt the database, so the rows are that
 run's and no other. Run on its own, it reads whatever the database holds, including the rows of
 an extraction eval run again by hand.
@@ -20,11 +21,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db.models import AgentRun, AgentRunKind, User
-from evals.harness import EXTRACTION_OWNER, check_eval_database
+from evals.harness import EXTRACTION_OWNER, QA_OWNER, check_eval_database
 from evals.latency_cost.scoring import KindStats, LatencyCost, Price, Run, score
 
 EVAL_NAME = "latency_cost"
@@ -50,7 +51,10 @@ async def load_runs(database_url: str) -> list[Run]:
                 .join(User, User.id == AgentRun.user_id)
                 .where(
                     or_(
-                        AgentRun.kind == AgentRunKind.AGENT,
+                        and_(
+                            AgentRun.kind == AgentRunKind.AGENT,
+                            ~User.wa_phone.startswith(QA_OWNER, autoescape=True),
+                        ),
                         User.wa_phone.startswith(EXTRACTION_OWNER, autoescape=True),
                     )
                 )

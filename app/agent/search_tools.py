@@ -17,6 +17,10 @@ says the syllabus doesn't say. Only chunks of the owner's Courses are searched (
 waiting for its Course is not), and only those of one Course when a course code is given (an
 unknown code is a tool error). Each result carries what the agent cites: "CS 429 syllabus, Late
 Work (p. 3)".
+
+``hybrid_search`` also takes a ``mode`` the agent never sees: ``vector`` or ``keyword`` returns
+the top 5 of that ranking alone, so the Q&A eval can compare the two sides with the fused
+result. The agent's tool always searches ``hybrid``.
 """
 
 import asyncio
@@ -24,7 +28,7 @@ import logging
 import uuid
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, Select, Text, cast, func, select
@@ -40,6 +44,7 @@ from app.integrations.voyage import EmbeddingFailed, VoyageClient
 logger = logging.getLogger(__name__)
 
 TOP_K = 5
+type SearchMode = Literal["hybrid", "vector", "keyword"]
 CANDIDATES = 20  # taken from each of the vector and full-text rankings before fusing
 RRF_K = 60
 # The least cosine similarity (1 - cosine distance) a chunk needs to the question to be a vector
@@ -168,10 +173,13 @@ async def hybrid_search(
     user_id: uuid.UUID,
     query: str,
     course_ids: list[uuid.UUID] | None,
+    *,
+    mode: SearchMode = "hybrid",
 ) -> list[SyllabusHit]:
     """The top ``TOP_K`` of the vector and keyword rankings (``CANDIDATES`` each), fused by RRF;
     keyword only when the question cannot be embedded. The keyword query runs on a session of its
-    own while the question is embedded and then the vector query runs on another."""
+    own while the question is embedded and then the vector query runs on another. ``mode``
+    ``vector`` or ``keyword`` (evals only) is the top ``TOP_K`` of that ranking alone."""
 
     async def by_keyword() -> list[SyllabusHit]:
         async with sessions() as session:
@@ -184,6 +192,10 @@ async def hybrid_search(
         async with sessions() as session:
             return await vector_search(session, user_id, query_vector, course_ids, CANDIDATES)
 
+    if mode == "vector":
+        return (await by_meaning())[:TOP_K]
+    if mode == "keyword":
+        return (await by_keyword())[:TOP_K]
     keyword_hits, vector_hits = await asyncio.gather(by_keyword(), by_meaning())
     by_id = {hit.chunk_id: hit for hit in [*vector_hits, *keyword_hits]}
     fused = reciprocal_rank_fusion(
@@ -253,4 +265,5 @@ SEARCH_SYLLABUS = Tool(
     ),
     input_model=SearchSyllabusInput,
     handler=search_syllabus,
+    changes_state=False,
 )

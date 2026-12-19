@@ -286,3 +286,17 @@ async def test_a_malformed_proposal_is_refused_with_an_error_and_nothing_is_read
     assert result.is_error
     assert says in json.loads(result.content)["error"]
     assert calendar.reads == 0  # and the session, None here, was never touched
+
+
+def test_the_registry_splits_read_only_tools_from_state_changing_ones() -> None:
+    """Harmful Action (eval) counts state-changing calls; a new tool must pick a side."""
+    registry = default_registry()
+    assert registry.state_changing == {t.name for t in registry.tools} - {
+        "list_events",
+        "search_events",
+        "find_free_time",
+        "get_deadlines",
+        "search_syllabus",
+        "get_grading_scheme",
+        "calculate_needed_score",
+    }

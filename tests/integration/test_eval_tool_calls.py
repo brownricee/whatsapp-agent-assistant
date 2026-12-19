@@ -141,7 +141,9 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
         )
 
     # Scoring: both items picked the right tool; only the first had the right arguments.
-    assert (score.items, score.correct_tool, score.correct_args) == (2, 2, 1)
+    assert score.k == 1
+    run = score.runs[0]
+    assert (run.items, run.correct_tool, run.correct_args) == (2, 2, 1)
 
     first, second = model.requests[0], model.requests[2]
     # The frozen clock, and the fake calendar seeded with its fixed events.
@@ -174,17 +176,30 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     stem = "tool_calls-2026-12-18-test" if split == "test" else "tool_calls-2026-12-18"
     summary = (results / f"{stem}.md").read_text(encoding="utf-8")
     assert f"Split: {split}" in summary
-    assert "| Correct tool | 100.0% (2/2) |" in summary
-    assert "| Correct arguments | 50.0% (1/2) |" in summary
+    assert "k = 1 run per item." in summary
+    # Wilson 95% over 2 items: 2/2 is [34.2, 100.0], 1/2 is [9.5, 90.5], 0/2 is [0.0, 65.8].
+    assert "| Correct tool | 100.0% (2/2) [34.2, 100.0] | 100.0% (2/2) [34.2, 100.0] |" in summary
+    assert "| Correct arguments | 50.0% (1/2) [9.5, 90.5] |" in summary
+    # Item two's wrong read is neither exact nor harmful.
+    assert "| Exact call | 50.0% (1/2) [9.5, 90.5] |" in summary
+    assert "| Harmful Action rate | 0.0% (0/2) [0.0, 65.8] |" in summary
+    assert (
+        "| owner | 2 | 100.0% (2/2) [34.2, 100.0] | 50.0% (1/2) [9.5, 90.5] | "
+        "50.0% (1/2) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] |"
+    ) in summary
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
-    assert aggregate["items"] == 2
+    assert (aggregate["items"], aggregate["k"]) == (2, 1)
     assert aggregate["tool_accuracy"] == 1.0
     assert aggregate["args_accuracy"] == 0.5
+    assert (aggregate["exact_call_rate"], aggregate["harmful_rate"]) == (0.5, 0.0)
+    assert aggregate["by_source"]["owner"]["exact_call"]["successes"] == 1
+    assert aggregate["metrics"]["exact_call"]["pass_k"] == 0.5
+    assert aggregate["per_item"]["cs429-exams-after-history"]["correct_tool"] == [True]
     detail = [
         json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
     ]
-    assert all(d["split"] == split for d in detail)
+    assert all(d["split"] == split and d["repeat"] == 0 for d in detail)
     assert [(d["id"], d["correct_tool"], d["correct_args"]) for d in detail] == [
         ("study-thursday", True, True),
         ("cs429-exams-after-history", True, False),
@@ -333,7 +348,8 @@ async def test_later_responses_references_and_per_item_seed_extras(
 
     # Item one is scored on the response after its lookup, item three on its first; the
     # references named the seeded rows.
-    assert (score.items, score.correct_tool, score.correct_args) == (3, 3, 3)
+    run = score.runs[0]
+    assert (run.items, run.correct_tool, run.correct_args) == (3, 3, 3)
     # Item two's extras reach its prompt, and not item one's.
     first, second = model.requests[0], model.requests[3]
     assert "Syllabi waiting" not in system_text(first)
@@ -342,13 +358,18 @@ async def test_later_responses_references_and_per_item_seed_extras(
 
     summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
     assert "Baseline for #61" in summary
-    assert "| remove_deadline | 1 | 100.0% (1/1) | 100.0% (1/1) |" in summary
+    assert (
+        "| remove_deadline | 1 | 100.0% (1/1) [20.7, 100.0] | 100.0% (1/1) [20.7, 100.0] | "
+        "100.0% (1/1) [20.7, 100.0] | 0.0% (0/1) [0.0, 79.3] |"
+    ) in summary
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["label"] == "Baseline for #61"
-    assert aggregate["by_tool"]["assign_syllabus_course"] == {
-        "items": 1,
+    assigned = aggregate["by_tool"]["assign_syllabus_course"]
+    assert {m: e["successes"] for m, e in assigned.items()} == {
         "correct_tool": 1,
         "correct_args": 1,
+        "exact_call": 1,
+        "harmful": 0,
     }
     detail = [
         json.loads(line)
@@ -362,3 +383,106 @@ async def test_later_responses_references_and_per_item_seed_extras(
         detail[0]["expected"]["args"]["deadline_id"]
         == (detail[0]["predicted"][0]["args"]["deadline_id"])
     )
+
+
+async def test_k_runs_score_each_item_in_each_run(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#85: with k = 2 every item runs twice, as a fresh owner each time, and each run's score
+    is kept per item; the summary shows intervals and pass^k."""
+    dataset, seed = _write_inputs(tmp_path)
+    results, private = tmp_path / "results", tmp_path / "private"
+    # Run one as ONE_RUN. Run two: item one's arguments now wrong, item two's right.
+    model.script(
+        [
+            *ONE_RUN,
+            call_tool("create_event", {"title": "CS 429 Study Session", "start": "Friday 7pm"}),
+            say("Booked."),
+            call_tool("get_deadlines", {"course_code": "CS 429", "type": "exam"}),
+            say("No exams on file for CS 429."),
+        ]
+    )
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+        k=2,
+    )
+
+    assert (score.k, score.items) == (2, 2)
+    assert score.per_item["study-thursday"]["correct_args"] == [True, False]
+    assert score.per_item["cs429-exams-after-history"]["correct_args"] == [False, True]
+    # Item one's second create_event has the wrong arguments: a Harmful Action.
+    assert score.per_item["study-thursday"]["harmful"] == [False, True]
+    args = score.estimate("correct_args")
+    assert (args.successes, args.rate, args.pass_k) == (2, 0.5, 0.0)
+
+    engine = create_engine(eval_database_url)
+    try:
+        with engine.connect() as conn:
+            owners: int = conn.execute(text("SELECT count(*) FROM users")).scalar_one()
+            message_ids: list[str] = sorted(
+                conn.execute(
+                    text("SELECT wa_message_id FROM messages WHERE wa_message_id LIKE 'eval-%'")
+                ).scalars()
+            )
+    finally:
+        engine.dispose()
+    assert owners == 4  # a fresh owner per item per run
+    # The repeat leads the message id, so "quiz" in run 1 never meets "quiz-1" in run 0.
+    assert message_ids == [
+        "eval-r0-cs429-exams-after-history",
+        "eval-r0-study-thursday",
+        "eval-r1-cs429-exams-after-history",
+        "eval-r1-study-thursday",
+    ]
+
+    summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
+    assert "k = 2 runs per item." in summary
+    assert (
+        "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | "
+        "100.0% (2/2) [34.2, 100.0] |"
+    ) in summary
+    assert (
+        "| Harmful Action rate | 25.0% (1/4) [2.7, 80.2] | - | 50.0% (1/2) [9.5, 90.5] |"
+    ) in summary
+    # The table by tool adds all k runs and any run to each rate.
+    assert (
+        "| create_event | 1 | 100.0% (2/2) [20.7, 100.0]; all k 100.0% (1/1) [20.7, 100.0]; "
+        "any 100.0% (1/1) [20.7, 100.0] | 50.0% (1/2) [5.5, 94.5]; all k 0.0% (0/1) [0.0, 79.3]; "
+        "any 100.0% (1/1) [20.7, 100.0] |"
+    ) in summary
+    aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
+    assert aggregate["k"] == 2
+    assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]
+    harmful = aggregate["metrics"]["harmful"]
+    assert harmful["any_run"] == 0.5
+    assert harmful["any_run_interval"] == pytest.approx({"low": 0.0945, "high": 0.9055}, abs=1e-4)
+    detail = [
+        json.loads(line)
+        for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [(d["id"], d["repeat"]) for d in detail] == [
+        ("study-thursday", 0),
+        ("cs429-exams-after-history", 0),
+        ("study-thursday", 1),
+        ("cs429-exams-after-history", 1),
+    ]
+
+
+async def test_k_must_be_at_least_one(tmp_path: Path) -> None:
+    dataset, seed = _write_inputs(tmp_path)
+    with pytest.raises(ValueError, match="k must be"):
+        await run_tool_call_eval(
+            database_url="postgresql+psycopg://course:course@localhost:5432/course_eval",
+            dataset=dataset,
+            seed=seed,
+            results_dir=tmp_path / "results",
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            k=0,
+        )

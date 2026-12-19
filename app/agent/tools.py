@@ -70,6 +70,10 @@ class Tool[InputT: BaseModel]:
     description: str
     input_model: type[InputT]
     handler: Callable[[ToolContext, InputT], Awaitable[dict[str, Any]]]
+    # Whether a call writes, updates or deletes anything (a Deadline, Grade, Course, Calendar
+    # Event, Syllabus or Pending Action, proposing, confirming and cancelling one included). The
+    # evals count an unasked one as a Harmful Action.
+    changes_state: bool
 
     def schema(self) -> dict[str, Any]:
         """The Anthropic tool definition, generated from the input model and trimmed."""
@@ -133,6 +137,11 @@ class ToolRegistry:
     @property
     def tools(self) -> list[Tool[Any]]:
         return list(self._tools.values())
+
+    @property
+    def state_changing(self) -> set[str]:
+        """The names of the tools that change state."""
+        return {t.name for t in self._tools.values() if t.changes_state}
 
     def schemas(self) -> list[dict[str, Any]]:
         return [t.schema() for t in self._tools.values()]

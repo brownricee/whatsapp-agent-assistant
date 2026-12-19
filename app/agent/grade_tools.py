@@ -111,6 +111,7 @@ RECORD_GRADE = Tool(
     ),
     input_model=RecordGradeInput,
     handler=record_grade,
+    changes_state=True,
 )
 
 
@@ -141,6 +142,7 @@ REMOVE_GRADE = Tool(
     description="Delete a grade the user entered by mistake, by its component and label.",
     input_model=RemoveGradeInput,
     handler=remove_grade,
+    changes_state=True,
 )
 
 
@@ -305,4 +307,5 @@ CALCULATE_NEEDED_SCORE = Tool(
     ),
     input_model=CalculateNeededScoreInput,
     handler=calculate_needed_score,
+    changes_state=False,
 )

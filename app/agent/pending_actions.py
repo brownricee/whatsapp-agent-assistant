@@ -341,6 +341,7 @@ PROPOSE_ACTION = Tool(
     ),
     input_model=ProposeActionInput,
     handler=propose_action,
+    changes_state=True,
 )
 
 CONFIRM_ACTION = Tool(
@@ -352,6 +353,7 @@ CONFIRM_ACTION = Tool(
     ),
     input_model=ConfirmActionInput,
     handler=confirm_action,
+    changes_state=True,
 )
 
 CANCEL_ACTION = Tool(
@@ -359,4 +361,5 @@ CANCEL_ACTION = Tool(
     description="Drop the open pending action when the user says no. Nothing is changed.",
     input_model=CancelActionInput,
     handler=cancel_action,
+    changes_state=True,
 )

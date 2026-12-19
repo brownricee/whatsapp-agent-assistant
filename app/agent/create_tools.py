@@ -130,4 +130,5 @@ CREATE_EVENT = Tool(
     ),
     input_model=CreateEventInput,
     handler=create_event,
+    changes_state=True,
 )

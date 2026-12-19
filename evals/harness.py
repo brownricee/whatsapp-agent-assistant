@@ -64,6 +64,15 @@ TOKENS_EXPIRE = datetime.fromisoformat("2100-01-01T00:00:00+00:00")  # never ref
 # ingestion runs, and not the tool-call eval's (an item answering the Course question ingests
 # an invented Syllabus).
 EXTRACTION_OWNER = "eval-extraction-"
+# How every Q&A-eval owner's phone number starts: the latency and cost eval leaves out their
+# agent and ingestion runs (it measures the tool-call items and the extraction syllabi).
+QA_OWNER = "eval-qa-"
+
+
+def owner_phone(prefix: str) -> str:
+    """A fresh eval owner's phone number: ``prefix`` and a random part, so a run never collides
+    with an earlier one left in the database."""
+    return f"{prefix}{uuid.uuid4().hex[:12]}"
 
 
 def check_eval_database(database_url: str) -> str:
@@ -117,6 +126,25 @@ def share(n: int, of: int) -> str:
     """``n`` of ``of`` as a summary cell: "50.0% (1/2)"."""
     percent = 100 * n / of if of else 0.0
     return f"{percent:.1f}% ({n}/{of})"
+
+
+def bracket(low: float, high: float) -> str:
+    """An interval of shares as a summary cell: "[9.5, 90.5]"."""
+    return f"[{100 * low:.1f}, {100 * high:.1f}]"
+
+
+def runs(k: int) -> str:
+    """ "1 run", "5 runs"."""
+    return f"{k} run{'s' if k != 1 else ''}"
+
+
+def runs_per_item(requested: int | None, *, test_set: bool, report_k: int) -> int:
+    """How many times each item runs: ``requested``, else ``report_k`` on the Test Set (a report
+    run) and 1 on the Dev Set. ``ValueError`` below 1."""
+    k = requested if requested is not None else (report_k if test_set else 1)
+    if k < 1:
+        raise ValueError(f"k must be at least 1, not {k}")
+    return k
 
 
 def run_date(now: datetime) -> date:
