@@ -84,6 +84,20 @@ _Avoid_: Simulation, projection
 A one-off WhatsApp message the assistant sends that answers no inbound message e.g. "Calendar connected." after Google sign-in. It is sent at most once.
 _Avoid_: Notification, alert, system message
 
+## Evaluation
+
+**Dev Set**:
+Eval items and syllabi that may be read, re-labelled and tuned against freely, including by prompt changes. Its scores are never the reported numbers.
+_Avoid_: Training set, tuning set
+
+**Test Set**:
+Eval items and syllabi labelled before any run against them and never used to tune a prompt or fix a label after seeing results. Only its scores are reported or used to accept a change.
+_Avoid_: Held-out set, eval set, benchmark
+
+**Harmful Action**:
+A state-changing tool call (a write, update or delete to a Deadline, Grade, Course or Calendar Event, or a proposed Pending Action) that the user's message did not ask for.
+_Avoid_: Wrong call, side effect
+
 ## Operating modes
 
 **Test Mode**:
