@@ -19,7 +19,7 @@ from sqlalchemy import create_engine, text
 
 from evals.extraction.runner import run_extraction_eval
 from evals.harness import CostCapExceeded
-from evals.splits import Split
+from evals.splits import MissingPrivateData, Split
 from tests.fakes import ScriptedAnthropic, call_tool
 from tests.pdfs import text_pdf
 
@@ -95,10 +95,8 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
 ) -> None:
     labels, syllabi = _inputs(tmp_path)
     lock = tmp_path / "lock.json"
-    if split == "test":
-        labels.write_bytes(labels.read_bytes().replace(b'"dev"', b'"test"'))
-        digest = hashlib.sha256(labels.read_bytes()).hexdigest()
-        lock.write_text(json.dumps({labels.name: {"sha256": digest, "errata": []}}))
+    if split == "test":  # a report run needs every PDF: the Test Set has none missing
+        _lock_as_test_set(labels, lock, [item for item in LABELS if item["id"] != "gone"])
     results, private = tmp_path / "results", tmp_path / "private"
     model.script([DETECT, EXTRACT])
 
@@ -119,7 +117,7 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert (d.labelled, d.predicted, d.matched, d.exact) == (2, 2, 1, 0)
     assert result.k == 1
     assert result.grading_runs == {"cs429-fall2026": [True]}
-    assert result.skipped == ["gone"]
+    assert result.skipped == ([] if split == "test" else ["gone"])
     # The PDF's text reached the model, and the run's ingestion calls are in the eval database.
     assert "HW 1 due Sep 12." in json.dumps(model.requests[1]["messages"])
     engine = create_engine(eval_database_url)
@@ -150,7 +148,7 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert "| Grading weights all correct | 100.0% (1/1) | - | 100.0% [100.0, 100.0] |" in summary
     assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | 1/1 |" in summary
     assert "seed 80, 10000 resamples" in summary
-    assert "Skipped (PDF not found): gone." in summary
+    assert ("Skipped (PDF not found): gone." in summary) == (split == "dev")
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
     assert aggregate["deadlines"]["precision"] == 0.5
@@ -195,6 +193,44 @@ async def test_without_the_private_files_the_run_is_skipped(missing: str, tmp_pa
 
     assert result is None
     assert not results.exists()
+
+
+@pytest.mark.parametrize("missing", ["labels", "pdfs"])
+async def test_a_report_run_fails_loudly_without_every_private_file(
+    missing: str, tmp_path: Path
+) -> None:
+    """The Test Set is for published numbers: a missing label file or PDF stops the run
+    (non-zero exit), never a skip or a score over the syllabi that happen to be present."""
+    labels, syllabi = _inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    _lock_as_test_set(labels, lock, LABELS[:1])
+    if missing == "labels":
+        labels.unlink()
+    else:
+        (syllabi / "cs429.pdf").unlink()
+    results = tmp_path / "results"
+
+    with pytest.raises(MissingPrivateData, match="cs429.pdf" if missing == "pdfs" else "labels"):
+        await run_extraction_eval(
+            database_url="postgresql+psycopg://course:course@nowhere.invalid:5432/course_eval",
+            labels=labels,
+            split="test",
+            lock=lock,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            now=NOW,
+        )
+
+    assert not results.exists()
+
+
+def _lock_as_test_set(labels: Path, lock: Path, items: list[dict[str, Any]]) -> None:
+    """Write ``items`` to ``labels`` as Test Set labels, locked in ``lock``."""
+    labels.write_text(json.dumps([dict(item, split="test") for item in items]), encoding="utf-8")
+    digest = hashlib.sha256(labels.read_bytes()).hexdigest()
+    lock.write_text(json.dumps({labels.name: {"sha256": digest, "errata": []}}))
 
 
 async def test_k_runs_ingest_each_syllabus_k_times(

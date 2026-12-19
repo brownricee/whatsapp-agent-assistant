@@ -2,8 +2,9 @@
 
 Real API calls: never run in CI (the smoke test scripts the model instead). The data is private:
 the labels (``private/datasets/extraction.json``) and the PDFs (``private/fixtures/syllabi/``)
-are gitignored. Without the labels the run is skipped; a syllabus whose PDF is missing is
-skipped and listed.
+are gitignored. On the Dev Set, without the labels the run is skipped, and a syllabus whose PDF
+is missing is skipped and listed. On the Test Set (a report run) either stops the run with
+``MissingPrivateData``: published numbers never come from a subset.
 
 Labels are a JSON list, one object per syllabus: ``split``, ``id``, ``pdf`` (its file name in the
 syllabi folder), ``deadlines`` (each ``title``, ``type`` and ``date``, YYYY-MM-DD, the day it is
@@ -444,7 +445,8 @@ async def run_extraction_eval(
 ) -> ExtractionResult | None:
     """Ingest every labelled syllabus found ``k`` times, score the Deadline and grading
     extraction of each run and write the results; None (nothing written, no database touched)
-    when the labels or every PDF are missing. ``now`` is when the syllabi count as sent.
+    when the Dev Set's labels or every PDF are missing (``MissingPrivateData`` on the Test Set,
+    when any is). ``now`` is when the syllabi count as sent.
     ``CostCapExceeded``, with nothing touched, when the estimated cost is over ``cost_cap``."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
