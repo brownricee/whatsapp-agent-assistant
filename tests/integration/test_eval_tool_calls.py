@@ -184,6 +184,9 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     # Item two's wrong read is neither exact nor harmful.
     assert "| Exact call | 50.0% (1/2) [9.5, 90.5] |" in summary
     assert "| Harmful Action rate | 0.0% (0/2) [0.0, 65.8] |" in summary
+    # No item has an expected end state: outcome correctness is undefined, not 0%.
+    assert "| Outcome correctness | - | - | - |" in summary
+    assert "Items: 2 (0 with an expected end state)" in summary
     assert (
         "| owner | 2 | 100.0% (2/2) [34.2, 100.0] | 50.0% (1/2) [9.5, 90.5] | "
         "50.0% (1/2) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] |"
@@ -196,6 +199,9 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     assert (aggregate["exact_call_rate"], aggregate["harmful_rate"]) == (0.5, 0.0)
     assert aggregate["by_source"]["owner"]["exact_call"]["successes"] == 1
     assert aggregate["metrics"]["exact_call"]["pass_k"] == 0.5
+    assert aggregate["outcome_rate"] is None
+    assert aggregate["metrics"]["outcome"] is None
+    assert aggregate["by_source"]["owner"]["outcome"] is None
     assert aggregate["per_item"]["cs429-exams-after-history"]["correct_tool"] == [True]
     detail = [
         json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
@@ -366,12 +372,12 @@ async def test_later_responses_references_and_per_item_seed_extras(
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["label"] == "Baseline for #61"
     assigned = aggregate["by_tool"]["assign_syllabus_course"]
-    assert {m: e["successes"] for m, e in assigned.items()} == {
+    assert {m: e and e["successes"] for m, e in assigned.items()} == {
         "correct_tool": 1,
         "correct_args": 1,
         "exact_call": 1,
         "harmful": 0,
-        "outcome": 0,  # no item here expects an end state
+        "outcome": None,  # no item here expects an end state: undefined
     }
     detail = [
         json.loads(line)

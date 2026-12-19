@@ -330,9 +330,12 @@ def _summary_markdown(
 ) -> str:
     k = result.k
     estimates = result.estimates()
-    # Harmful in every run is not a pass: for Harmful Actions only any run is shown.
+    # Harmful in every run is not a pass: for Harmful Actions only any run is shown. A metric
+    # over no items (outcome correctness with no expected end state) is undefined.
     metric_rows = "".join(
-        f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
+        f"| {METRIC_NAMES[m]} | - | - | - |\n"
+        if not e.items
+        else f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
         f"{'-' if m == 'harmful' else _pass_k_cell(e)} | {_any_run_cell(e)} |\n"
         for m, e in estimates.items()
     )
@@ -375,6 +378,11 @@ def _summary_markdown(
     )
 
 
+def _estimate_json(estimate: Estimate) -> dict[str, Any] | None:
+    """The estimate's fields; None (undefined) over no items, as the summary's "-"."""
+    return asdict(estimate) if estimate.items else None
+
+
 def _write_results(
     result: RepeatedScore,
     details: list[dict[str, Any]],
@@ -399,7 +407,9 @@ def _write_results(
     estimates = result.estimates()
 
     def groups(named: dict[str, dict[Metric, Estimate]]) -> dict[str, Any]:
-        return {name: {m: asdict(e) for m, e in group.items()} for name, group in named.items()}
+        return {
+            name: {m: _estimate_json(e) for m, e in group.items()} for name, group in named.items()
+        }
 
     aggregate = {
         "eval": EVAL_NAME,
@@ -415,8 +425,8 @@ def _write_results(
         "args_accuracy": estimates["correct_args"].rate,
         "exact_call_rate": estimates["exact_call"].rate,
         "harmful_rate": estimates["harmful"].rate,
-        "outcome_rate": estimates["outcome"].rate,
-        "metrics": {m: asdict(e) for m, e in estimates.items()},
+        "outcome_rate": estimates["outcome"].rate if estimates["outcome"].items else None,
+        "metrics": {m: _estimate_json(e) for m, e in estimates.items()},
         "by_tool": groups(_named(result.by_tool, NO_TOOL)),
         "by_source": groups(_named(result.by_source, UNTAGGED)),
         "per_item": result.per_item,  # each item's outcome in each run, for paired comparisons
