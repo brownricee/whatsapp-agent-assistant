@@ -16,6 +16,7 @@ from app.agent.pending_actions import ACTION_TYPES
 from app.agent.registry import default_registry
 from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
+from evals.qa.runner import QUESTIONS, load_questions
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
 from evals.tool_calls.runner import DATASET, load_dataset
 from evals.tool_calls.scoring import underspecific_labels
@@ -210,7 +211,23 @@ def test_errata_must_reference_the_locked_item(tmp_path: Path) -> None:
     assert locked_items(path, lock)[0]["id"] == "example"
 
 
-@pytest.mark.parametrize("name", ["tool_calls", "extraction"])
+def test_private_qa_questions_are_well_formed() -> None:
+    """The Q&A questions (private: checked only where they are) each carry a split tag, a
+    source, a reference answer and where it is (#75)."""
+    if not QUESTIONS.exists():
+        pytest.skip("no private Q&A questions here")
+    items = load_split(QUESTIONS, "dev", load_questions, LOCK)
+    assert len({item["id"] for item in items}) == len(items)
+    for item in items:
+        assert item["source"] in {"owner", "claude"}, item["id"]
+        assert item["question"].strip() and item["answer"].strip(), item["id"]
+        assert item["pdf"].endswith(".pdf"), item["id"]
+        reference = item["reference"]
+        assert reference["section"] is None or reference["section"].strip(), item["id"]
+        assert isinstance(reference["page"], int) and reference["page"] >= 1, item["id"]
+
+
+@pytest.mark.parametrize("name", ["tool_calls", "extraction", "qa"])
 def test_committed_scores_identify_their_split(name: str) -> None:
     for path in RESULTS.glob(f"{name}-*.json"):
         split = json.loads(path.read_text(encoding="utf-8"))["split"]

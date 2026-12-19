@@ -1,9 +1,68 @@
-"""Ordinal agreement between the owner (rows) and Q&A judge (columns)."""
+"""The syllabus Q&A scorers. Pure: no database, no API.
 
+Retrieval: a question's reference is the section its answer is in, and the page (``Reference``).
+A search result is a hit when its section matches the reference's (ignoring case, spacing and a
+trailing colon), or, when the reference's text is under no heading (section None), when its page
+does. The question is a hit at 5 when any of the top 5 results is. The hit rate has a Wilson 95%
+interval over the questions (``evals.stats``).
+
+Judging: ordinal agreement between the owner (rows) and the Q&A judge (columns).
+"""
+
+import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+
+from evals.stats import Interval, wilson
+
+TOP = 5
+
+
+@dataclass(frozen=True)
+class Reference:
+    """Where a question's answer is: its section (None for text under no heading) and page."""
+
+    section: str | None
+    page: int
+
+
+@dataclass(frozen=True)
+class Found:
+    """A search result's section (None for text under no heading) and first page."""
+
+    section: str | None
+    page: int
+
+
+def _section(name: str) -> str:
+    return re.sub(r"\s+", " ", name).strip().rstrip(":").strip().casefold()
+
+
+def is_hit(reference: Reference, results: Sequence[Found]) -> bool:
+    """Whether any of the top ``TOP`` results matches the reference."""
+    for found in results[:TOP]:
+        if reference.section is None:
+            if found.page == reference.page:
+                return True
+        elif found.section is not None and _section(found.section) == _section(reference.section):
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class HitRate:
+    hits: int
+    questions: int
+    rate: float
+    interval: Interval  # Wilson 95%, over the questions
+
+
+def hit_rate(hits: Sequence[bool]) -> HitRate:
+    n = len(hits)
+    rate = sum(hits) / n if n else 0.0
+    return HitRate(sum(hits), n, rate, wilson(rate, n))
 
 
 class Grade(StrEnum):

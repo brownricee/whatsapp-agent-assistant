@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, text
 
+from app.agent.search_tools import SEARCH_SYLLABUS, SearchMode, hybrid_search
 from tests.fakes import FakeVoyage, FakeWhatsAppMedia, ScriptedAnthropic
 from tests.integration.test_worker_syllabus_intake import GOT_CS429, NO_DEADLINES, detect, send_pdf
 from tests.integration.test_worker_syllabus_search import LATE_POLICY, ask, chunk
@@ -234,3 +235,44 @@ async def test_a_question_voyage_cannot_embed_is_searched_by_keyword(
     )
 
     assert [r["section"] for r in result["results"]] == ["Attendance"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "sections"),
+    [
+        ("vector", ["Late Work"]),  # by meaning only
+        ("keyword", ["Attendance"]),  # by words only
+        ("hybrid", ["Late Work", "Attendance"]),  # both, fused
+    ],
+)
+async def test_the_eval_can_search_by_one_side_only(
+    db: Engine,
+    worker_ctx: dict[str, Any],
+    voyage: FakeVoyage,
+    linked_owner: uuid.UUID,
+    mode: SearchMode,
+    sections: list[str],
+) -> None:
+    """The Q&A eval compares search modes (#75); the agent's tool only ever searches hybrid."""
+    voyage.relate(PARAPHRASE, "late work")
+    cs429 = course(db, linked_owner, "CS 429")
+    for section, page, content in [LATE_WORK, *OTHERS]:
+        embedded_chunk(db, voyage, linked_owner, cs429, "CS 429", section, page, content)
+
+    hits = await hybrid_search(
+        worker_ctx["sessions"],
+        worker_ctx["voyage"],
+        linked_owner,
+        f"{PARAPHRASE} attendance",
+        None,
+        mode=mode,
+    )
+
+    assert [hit.section for hit in hits] == sections
+    embedded = [r for r in voyage.requests if r["input_type"] == "query"]
+    assert len(embedded) == (0 if mode == "keyword" else 1)  # keyword-only never embeds
+
+
+def test_the_agents_search_tool_is_unchanged() -> None:
+    """The mode is internal: the agent's schema has only the query and the course."""
+    assert set(SEARCH_SYLLABUS.schema()["input_schema"]["properties"]) == {"query", "course_code"}

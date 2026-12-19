@@ -1,4 +1,10 @@
-"""Judge validation for the syllabus Q&A runner. Only Answer goes to the model."""
+"""The syllabus Q&A judge and its validation. Only Answer goes to the model.
+
+``RUBRIC`` is the judge's system prompt and ``anthropic_complete`` the call that grades one
+answer with it (a forced ``grade`` tool call, so the grade is always one of the three). Every
+Q&A results file carries the judge block: measured against the owner's grades
+(``write_results``) or, until they exist, recorded as not measured (``write_unmeasured``).
+"""
 
 import asyncio
 import hashlib
@@ -8,9 +14,69 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+import anthropic
+from anthropic.types import ToolParam
 from pydantic import TypeAdapter
 
 from evals.qa.scoring import Agreement, Grade, agreement
+
+RUBRIC = """\
+You grade a course assistant's answer to a student's question about their syllabus. You are \
+given the question, a reference answer (correct, with the syllabus section it comes from) and \
+the answer to grade. Grade the answer's content against the reference:
+
+- correct: it gives everything the reference says that the question asks for, and nothing in \
+it contradicts the reference.
+- partial: what it says is right but it leaves out part of what the question asks for, or it \
+is right only with a hedge the reference does not need.
+- wrong: it contradicts the reference, answers a different question, says the syllabus does \
+not say when the reference shows it does, or attributes its claim to a section other than the \
+reference's.
+
+Judge content only. Length, tone, confidence and formatting earn nothing: a longer answer with \
+the same content gets the same grade. Extra detail that does not contradict the reference is \
+fine. Call the grade tool once.
+"""
+
+GRADE_TOOL: ToolParam = {
+    "name": "grade",
+    "description": "Record the grade for the answer.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"grade": {"type": "string", "enum": [str(g) for g in Grade]}},
+        "required": ["grade"],
+    },
+}
+
+type Complete = Callable[[str, str, "Answer"], Awaitable[str]]
+
+
+def anthropic_complete(client: anthropic.AsyncAnthropic) -> Complete:
+    """A ``Judge.complete`` that grades through ``client``: the rubric as the system prompt,
+    the question, reference and answer as the message, and a forced ``grade`` tool call."""
+
+    async def complete(model: str, prompt: str, item: "Answer") -> str:
+        response = await client.messages.create(
+            model=model,
+            max_tokens=200,
+            system=prompt,
+            tools=[GRADE_TOOL],
+            tool_choice={"type": "tool", "name": "grade"},
+            messages=[
+                {
+                    "role": "user",
+                    "content": f"Question: {item.question}\n\n"
+                    f"Reference answer: {item.reference}\n\n"
+                    f"Answer to grade: {item.answer}",
+                }
+            ],
+        )
+        for block in response.content:
+            if block.type == "tool_use":
+                return str(block.input["grade"])
+        raise ValueError("The judge did not call the grade tool")
+
+    return complete
 
 
 @dataclass(frozen=True)
@@ -58,7 +124,7 @@ class Validation:
 class Judge:
     model: str
     prompt: str
-    complete: Callable[[str, str, Answer], Awaitable[str]]
+    complete: Complete
     agent_model: str
 
     def __post_init__(self) -> None:
@@ -99,6 +165,35 @@ class Judge:
         )
         return Validation(agreement(pairs), probes)
 
+    def _block(self) -> dict[str, object]:
+        return {
+            "model": self.model,
+            "prompt_sha256": hashlib.sha256(self.prompt.encode()).hexdigest(),
+        }
+
+    def write_unmeasured(
+        self, *, base: Path, metrics: dict[str, object], summary: str, reason: str
+    ) -> None:
+        """Write the results with the judge block saying agreement was not measured (κ null),
+        and why. Its grades are then not to be used for decisions."""
+        if "judge" in metrics:
+            raise ValueError("The judge key is reserved for validation results")
+        judge = {**self._block(), "kappa": None, "accepted": False, "measured": False}
+        judge["reason"] = reason
+        data = json.dumps({**metrics, "judge": judge}, indent=2, allow_nan=False)
+        lines = [
+            summary.rstrip(),
+            "",
+            "## Judge validation",
+            "",
+            f"Model `{self.model}`, prompt SHA-256 `{judge['prompt_sha256']}`.",
+            f"κ not measured: {reason}. Judge accepted = False; do not use the judged grades for "
+            "decisions.",
+        ]
+        base.parent.mkdir(parents=True, exist_ok=True)
+        base.with_suffix(".json").write_text(data + "\n", encoding="utf-8")
+        base.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     async def write_results(
         self, *, panel: Path, base: Path, metrics: dict[str, object], summary: str
     ) -> Validation:
@@ -112,8 +207,8 @@ class Judge:
         score, probes = result.agreement, result.probes
         digest = hashlib.sha256(self.prompt.encode()).hexdigest()
         judge = {
-            "model": self.model,
-            "prompt_sha256": digest,
+            **self._block(),
+            "measured": True,
             "n": 40,
             **asdict(score),
             "accepted": result.accepted,

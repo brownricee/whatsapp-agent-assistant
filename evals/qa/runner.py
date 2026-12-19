@@ -1,0 +1,474 @@
+"""The syllabus Q&A runner: hit rate at 5 for each search mode, and judged hybrid answers.
+
+Real API calls (Anthropic, and Voyage for the embeddings): never run in CI (the integration test
+scripts both). The data is private: the questions (``private/datasets/qa.json``) and the PDFs
+(``private/fixtures/syllabi/``) are gitignored. Without the questions, or any of their PDFs, the
+run is skipped; a question whose PDF is missing is skipped and listed.
+
+Questions are a JSON list: ``split`` (dev or test), ``source`` (owner or claude), ``id``,
+``pdf`` (its file name in the syllabi folder), ``question``, ``answer`` (the reference answer)
+and ``reference`` (``section``, null for text under no heading, and ``page``: where the answer
+is).
+
+Each syllabus is ingested once, as one owner (``QA_OWNER``), the way a sent PDF is: read and
+chunked, its Course detected (one model call), its chunks embedded, then the Course, Syllabus and
+chunks stored (no Deadlines or grading: they are not measured here). Then, per question:
+
+- **Retrieval**: the question's own words searched in each mode (``hybrid``, ``vector``,
+  ``keyword``: ``hybrid_search``'s internal mode) within its syllabus's Course; a hit at 5 is
+  scored by ``scoring.is_hit``. The agent would write its own query; the question is used as is
+  so the three modes see the same input.
+- **Answer** (hybrid only, the agent's own search): the question goes through ``agent_reply`` as
+  a fresh owner holding a copy of every ingested Course, Syllabus and chunk (so no question sees
+  another's conversation), at ``now``. The reply is the answer.
+- **Judgement**: ``EVAL_JUDGE_MODEL`` grades the answer correct, partial or wrong against the
+  reference answer and section (``judge.RUBRIC``). A question with no reply is wrong, not judged.
+
+Every results file carries the judge's agreement with the owner (``judge.Judge``): measured
+afresh on every run when the owner's grades (``private/datasets/qa-owner.json``, #97) are there,
+otherwise recorded as not measured with κ null. Writes ``qa-<date>.md`` and ``.json`` to the
+committed results and each question's detail (it quotes the syllabus) to the private results.
+"""
+
+import asyncio
+import hashlib
+import json
+import uuid
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import anthropic
+import httpx
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.agent.search_tools import SearchMode, hybrid_search
+from app.agent.service import agent_reply
+from app.core.config import get_settings
+from app.core.token_cipher import TokenCipher
+from app.db.models import Chunk, Course, Direction, Document, Message, MessageStatus, User
+from app.ingestion.chunk import chunk_syllabus
+from app.ingestion.detect import DetectionFailed, detect_course
+from app.ingestion.embed import embed_chunks
+from app.ingestion.forced_call import IngestionLLM
+from app.ingestion.pdf import UnreadablePdf, read_syllabus
+from app.integrations.voyage import VoyageClient
+from app.worker import LLM_TIMEOUT_SECONDS
+from evals.fake_calendar import FakeCalendar
+from evals.harness import (
+    PRIVATE_DATASETS,
+    QA_OWNER,
+    bracket,
+    check_eval_database,
+    prepare_database,
+    seed_owner,
+    share,
+)
+from evals.qa.judge import RUBRIC, Answer, Judge, Validation, anthropic_complete
+from evals.qa.scoring import Found, Grade, HitRate, Reference, hit_rate, is_hit
+from evals.splits import LOCK, Split, load_split, result_stem
+
+EVAL_NAME = "qa"
+QUESTIONS = PRIVATE_DATASETS / "qa.json"
+OWNER_GRADES = PRIVATE_DATASETS / "qa-owner.json"
+MODES: tuple[SearchMode, ...] = ("hybrid", "vector", "keyword")
+NO_OWNER_GRADES = "no owner grades yet (private/datasets/qa-owner.json, #97)"
+
+
+@dataclass(frozen=True)
+class QAResult:
+    hits: dict[SearchMode, HitRate]
+    grades: dict[str, Grade]  # each question's hybrid answer, by id
+    validation: Validation | None  # None when there are no owner grades to measure against
+    skipped: list[str]  # questions whose PDF is missing
+
+    @property
+    def grade_counts(self) -> dict[Grade, int]:
+        counts = Counter(self.grades.values())
+        return {grade: counts[grade] for grade in Grade}
+
+
+@dataclass
+class _Syllabus:
+    """An ingested syllabus: its Course in the ingesting owner's rows, and what to copy."""
+
+    course_id: uuid.UUID
+    course: dict[str, Any]
+    document: dict[str, Any]
+    chunks: list[dict[str, Any]] = field(default_factory=list)
+
+
+def load_questions(path: Path) -> list[dict[str, Any]]:
+    questions: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
+    return questions
+
+
+def _present(
+    questions: Path, syllabi: Path, split: Split, lock: Path
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The questions whose PDF is there, and the ids of those whose PDF is not; nothing when
+    there are no questions."""
+    if not questions.is_file():
+        return [], []
+    items = load_split(questions, split, load_questions, lock)
+    present = [item for item in items if (syllabi / item["pdf"]).is_file()]
+    return present, [str(item["id"]) for item in items if item not in present]
+
+
+def _reference(item: dict[str, Any]) -> Reference:
+    return Reference(item["reference"].get("section"), int(item["reference"]["page"]))
+
+
+def _cited(reference: Reference) -> str:
+    return reference.section if reference.section is not None else f"p. {reference.page}"
+
+
+async def _new_owner(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    async with sessions() as session, session.begin():
+        user = User(
+            wa_phone=f"{QA_OWNER}{uuid.uuid4().hex[:12]}",
+            timezone=get_settings().default_timezone,
+        )
+        session.add(user)
+        await session.flush()
+        return user.id
+
+
+async def _ingest(
+    *,
+    sessions: async_sessionmaker[AsyncSession],
+    llm: anthropic.AsyncAnthropic,
+    voyage: VoyageClient,
+    model: str,
+    user_id: uuid.UUID,
+    pdf: Path,
+) -> _Syllabus | None:
+    """One syllabus read, chunked, detected, embedded and stored for ``user_id``; None when it
+    cannot be read or detected."""
+    data = await asyncio.to_thread(pdf.read_bytes)
+    try:
+        pages = await asyncio.to_thread(read_syllabus, data)
+    except UnreadablePdf:
+        return None
+    raw_text = "\f".join(page.text for page in pages)
+    chunks = chunk_syllabus(pages)
+    async with sessions() as session, session.begin():
+        message = Message(
+            user_id=user_id,
+            direction=Direction.IN,
+            type="document",
+            filename=pdf.name,
+            status=MessageStatus.PROCESSING,
+        )
+        session.add(message)
+        await session.flush()
+        message_id = message.id
+    ingestion = IngestionLLM(client=llm, model=model, sessions=sessions, message_id=message_id)
+    try:
+        detected = await detect_course(llm=ingestion, user_id=user_id, text=raw_text)
+    except DetectionFailed:
+        return None
+    if detected.code is None:
+        return None
+    embeddings = await embed_chunks(voyage, user_id, detected.code, chunks)
+    course = {
+        "code": detected.code,
+        "name": detected.name,
+        "term": detected.term,
+        "instructor": detected.instructor,
+    }
+    document = {
+        "filename": pdf.name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "page_count": len(pages),
+        "raw_text": raw_text,
+        "detected_course": detected.model_dump(),
+    }
+    copied = [
+        {"section": c.section, "page_start": c.page_start, "content": c.content, "embedding": e}
+        for c, e in zip(chunks, embeddings, strict=True)
+    ]
+    async with sessions() as session, session.begin():
+        course_id = await _store(session, user_id, course, document, copied)
+    return _Syllabus(course_id, course, document, copied)
+
+
+async def _store(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    course: dict[str, Any],
+    document: dict[str, Any],
+    chunks: list[dict[str, Any]],
+) -> uuid.UUID:
+    """A Course with its Syllabus and chunks for ``user_id``; the Course's id."""
+    row = Course(user_id=user_id, **course)
+    session.add(row)
+    await session.flush()
+    syllabus = Document(user_id=user_id, course_id=row.id, **document)
+    session.add(syllabus)
+    await session.flush()
+    session.add_all(
+        Chunk(user_id=user_id, document_id=syllabus.id, course_id=row.id, **chunk)
+        for chunk in chunks
+    )
+    await session.flush()
+    return row.id
+
+
+async def _answer(
+    *,
+    sessions: async_sessionmaker[AsyncSession],
+    llm: anthropic.AsyncAnthropic,
+    voyage: VoyageClient,
+    cipher: TokenCipher,
+    syllabi: list[_Syllabus],
+    question: str,
+    now: datetime,
+) -> tuple[str | None, str | None]:
+    """The agent's reply to ``question`` from a fresh owner holding every syllabus, and the
+    error when there is none."""
+    async with sessions() as session:
+        user_id = await seed_owner(
+            session,
+            {"timezone": get_settings().default_timezone},
+            wa_phone=f"{QA_OWNER}{uuid.uuid4().hex[:12]}",
+            cipher=cipher,
+        )
+    async with sessions() as session, session.begin():
+        for syllabus in syllabi:
+            await _store(session, user_id, syllabus.course, syllabus.document, syllabus.chunks)
+        inbound = Message(
+            user_id=user_id,
+            direction=Direction.IN,
+            type="text",
+            body=question,
+            status=MessageStatus.PROCESSING,
+            created_at=now,
+        )
+        session.add(inbound)
+        await session.flush()
+        inbound_id = inbound.id
+    calendar = FakeCalendar([], time_zone=get_settings().default_timezone)
+    async with httpx.AsyncClient(transport=calendar.transport()) as http:
+        try:
+            reply = await agent_reply(
+                sessions=sessions,
+                http=http,
+                llm=llm,
+                voyage=voyage,
+                cipher=cipher,
+                user_id=user_id,
+                inbound_message_id=inbound_id,
+                text=question,
+                now=now,
+            )
+        except Exception as exc:  # one broken question must not end the run
+            return None, type(exc).__name__
+    return reply, None
+
+
+def _summary_markdown(
+    result: QAResult, *, split: Split, run_date: date, model: str, judge_model: str
+) -> str:
+    rows = "".join(
+        f"| {mode} | {share(rate.hits, rate.questions)} "
+        f"{bracket(rate.interval.low, rate.interval.high)} |\n"
+        for mode, rate in result.hits.items()
+    )
+    counts, n = result.grade_counts, len(result.grades)
+    grade_rows = "".join(f"| {grade} | {share(counts[grade], n)} |\n" for grade in Grade)
+    skipped = f"\nSkipped (PDF not found): {', '.join(result.skipped)}.\n" if result.skipped else ""
+    return (
+        f"# Syllabus Q&A eval, {run_date.isoformat()}\n"
+        f"\nSplit: {split}\n\n"
+        f"Agent model `{model}`, judge model `{judge_model}`. {n} private questions. A question "
+        "is a hit at 5 when any of the top 5 results searched with its own words has the "
+        "reference's section (or page, for text under no heading). Wilson 95% intervals over "
+        "the questions in brackets. Answers come from the agent (hybrid search) and are judged "
+        "against the reference answer.\n"
+        "\n"
+        "## Hit rate at 5\n"
+        "\n"
+        "| Mode | Hit rate at 5 [95% CI] |\n"
+        "|---|---|\n"
+        f"{rows}"
+        "\n"
+        "## Hybrid answers, judged\n"
+        "\n"
+        "| Grade | Share |\n"
+        "|---|---|\n"
+        f"{grade_rows}"
+        f"{skipped}"
+    )
+
+
+def _metrics(
+    result: QAResult, *, split: Split, run_date: date, model: str, judge_model: str
+) -> dict[str, object]:
+    return {
+        "eval": EVAL_NAME,
+        "split": split,
+        "date": run_date.isoformat(),
+        "model": model,
+        "judge_model": judge_model,
+        "questions": len(result.grades),
+        "skipped": result.skipped,
+        "hit_rate_at_5": {mode: asdict(rate) for mode, rate in result.hits.items()},
+        "answers": {str(grade): count for grade, count in result.grade_counts.items()},
+    }
+
+
+async def run_qa_eval(
+    *,
+    database_url: str,
+    questions: Path,
+    split: Split = "dev",
+    lock: Path = LOCK,
+    syllabi: Path,
+    owner_grades: Path = OWNER_GRADES,
+    results_dir: Path,
+    private_dir: Path,
+    run_date: date,
+    now: datetime,
+) -> QAResult | None:
+    """Ingest the questions' syllabi, score retrieval in every mode, answer and judge every
+    question and write the results; None (nothing written, no database touched) when the
+    questions or every PDF are missing. ``ValueError`` without a ``VOYAGE_API_KEY``: the vector
+    and hybrid modes need embeddings."""
+    check_eval_database(database_url)
+    present, skipped = _present(questions, syllabi, split, lock)
+    if not present:
+        return None
+    settings = get_settings()
+    if not settings.voyage_api_key.get_secret_value().strip():
+        raise ValueError("The Q&A eval needs VOYAGE_API_KEY: vector search embeds")
+    llm = anthropic.AsyncAnthropic(
+        api_key=settings.anthropic_api_key.get_secret_value().strip(),
+        timeout=LLM_TIMEOUT_SECONDS,
+    )
+    try:  # refuses a judge model that is the agent's before anything is touched
+        judge = Judge(
+            settings.eval_judge_model,
+            RUBRIC,
+            anthropic_complete(llm),
+            agent_model=settings.llm_model,
+        )
+    except ValueError:
+        await llm.close()
+        raise
+    prepare_database(database_url)
+
+    model = settings.llm_model
+    cipher = TokenCipher(settings.token_encryption_key)
+    engine = create_async_engine(database_url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    details: list[dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as voyage_http:
+            voyage = VoyageClient.from_settings(voyage_http, settings)
+            if voyage is None:  # checked above; for the type checker
+                raise ValueError("The Q&A eval needs VOYAGE_API_KEY")
+            ingester = await _new_owner(sessions)
+            ingested: dict[str, _Syllabus | None] = {}
+            for pdf in dict.fromkeys(item["pdf"] for item in present):
+                ingested[pdf] = await _ingest(
+                    sessions=sessions,
+                    llm=llm,
+                    voyage=voyage,
+                    model=model,
+                    user_id=ingester,
+                    pdf=syllabi / pdf,
+                )
+            stored = [s for s in ingested.values() if s is not None]
+            hits: dict[SearchMode, list[bool]] = {mode: [] for mode in MODES}
+            grades: dict[str, Grade] = {}
+            for item in present:
+                reference, syllabus = _reference(item), ingested[item["pdf"]]
+                found: dict[str, list[dict[str, Any]]] = {}
+                for mode in MODES:
+                    results = (
+                        []
+                        if syllabus is None
+                        else await hybrid_search(
+                            sessions,
+                            voyage,
+                            ingester,
+                            item["question"],
+                            [syllabus.course_id],
+                            mode=mode,
+                        )
+                    )
+                    top = [Found(r.section, r.page) for r in results]
+                    hits[mode].append(is_hit(reference, top))
+                    found[mode] = [asdict(f) for f in top]
+                reply, error = await _answer(
+                    sessions=sessions,
+                    llm=llm,
+                    voyage=voyage,
+                    cipher=cipher,
+                    syllabi=stored,
+                    question=item["question"],
+                    now=now,
+                )
+                answer = Answer(
+                    item["question"],
+                    f"{item['answer']} (Syllabus section: {_cited(reference)})",
+                    reply or "",
+                )
+                grades[str(item["id"])] = (
+                    Grade.WRONG if reply is None else await judge.grade(answer)
+                )
+                details.append(
+                    {
+                        "id": item["id"],
+                        "question": item["question"],
+                        "reference": asdict(reference),
+                        "found": found,
+                        "hits": {mode: hits[mode][-1] for mode in MODES},
+                        "answer": reply,
+                        "error": error if syllabus is not None else "syllabus not ingested",
+                        "grade": str(grades[str(item["id"])]),
+                    }
+                )
+        # Inside the client's lifetime: measuring the judge against the owner's grades calls it.
+        result = QAResult(
+            hits={mode: hit_rate(found) for mode, found in hits.items()},
+            grades=grades,
+            validation=None,
+            skipped=skipped,
+        )
+        stem = result_stem(EVAL_NAME, run_date, split)
+        metrics = _metrics(
+            result, split=split, run_date=run_date, model=model, judge_model=judge.model
+        )
+        summary = _summary_markdown(
+            result, split=split, run_date=run_date, model=model, judge_model=judge.model
+        )
+        base = results_dir / stem
+        await asyncio.to_thread(_write_details, private_dir / f"{stem}.jsonl", details, split)
+        if await asyncio.to_thread(owner_grades.is_file):
+            validation = await judge.write_results(
+                panel=owner_grades, base=base, metrics=metrics, summary=summary
+            )
+            result = QAResult(result.hits, result.grades, validation, result.skipped)
+        else:
+            await asyncio.to_thread(
+                judge.write_unmeasured,
+                base=base,
+                metrics=metrics,
+                summary=summary,
+                reason=NO_OWNER_GRADES,
+            )
+    finally:
+        await llm.close()
+        await engine.dispose()
+    return result
+
+
+def _write_details(path: Path, details: list[dict[str, Any]], split: Split) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(json.dumps(dict(d, split=split)) + "\n" for d in details), encoding="utf-8"
+    )

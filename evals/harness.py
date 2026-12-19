@@ -64,6 +64,9 @@ TOKENS_EXPIRE = datetime.fromisoformat("2100-01-01T00:00:00+00:00")  # never ref
 # ingestion runs, and not the tool-call eval's (an item answering the Course question ingests
 # an invented Syllabus).
 EXTRACTION_OWNER = "eval-extraction-"
+# How every Q&A-eval owner's phone number starts: the latency and cost eval leaves out their
+# agent and ingestion runs (it measures the tool-call items and the extraction syllabi).
+QA_OWNER = "eval-qa-"
 
 
 def check_eval_database(database_url: str) -> str:

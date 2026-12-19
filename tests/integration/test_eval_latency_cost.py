@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
-from evals.harness import EXTRACTION_OWNER, rebuild_database
+from evals.harness import EXTRACTION_OWNER, QA_OWNER, rebuild_database
 from evals.latency_cost.runner import run_latency_cost_eval
 from evals.latency_cost.scoring import Price
 
@@ -46,8 +46,10 @@ def _seed_runs(database_url: str) -> None:
                 ).scalar_one()
 
             tool_calls, extraction = owner("15550000001"), owner(f"{EXTRACTION_OWNER}abc123")
+            qa = owner(f"{QA_OWNER}def456")
             a1, a2 = message(tool_calls), message(tool_calls)
             syllabus = message(extraction)
+            question = message(qa)
             rows = [
                 # owner, kind, message, input, cache read, cache write, output, latency
                 (tool_calls, "agent", a1, 13_500, 12_000, 0, 400, 2000),
@@ -55,6 +57,17 @@ def _seed_runs(database_url: str) -> None:
                 (tool_calls, "ingestion", a2, 900_000, 0, 0, 90_000, 99_000),  # not counted
                 (extraction, "ingestion", syllabus, 4000, 0, 0, 100, 1500),
                 (extraction, "ingestion", syllabus, 20_000, 0, 0, 3000, 25_000),
+                (
+                    qa,
+                    "agent",
+                    question,
+                    700_000,
+                    0,
+                    0,
+                    70_000,
+                    77_000,
+                ),  # the Q&A eval's: not counted
+                (qa, "ingestion", question, 800_000, 0, 0, 80_000, 88_000),  # nor this
             ]
             for user, kind, msg, inp, read, write, out, latency in rows:
                 conn.execute(

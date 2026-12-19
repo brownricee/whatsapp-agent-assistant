@@ -1,34 +1,31 @@
-# Judge validation for the Q&A runner
+# Syllabus Q&A eval
 
-Have the owner grade hybrid answers before showing any judge verdicts. Store a JSON array in
-`private/datasets/qa-owner.json` with 20 `tune` and 40 `measure` rows. Give each answer a
-unique ID. Only use the first group to adjust the rubric. Include the source section or page
-in the reference. One invented row looks like this.
+`make evals` runs `python -m evals.qa --split dev` after the extraction evals. It needs
+`VOYAGE_API_KEY` and the private files. Without them it skips and prints why.
+
+- Questions: `private/datasets/qa.json`, one object per question: `id`, `split`, `source`,
+  `pdf`, `question`, `answer` (the reference answer) and `reference` (`section`, or null for
+  text under no heading, and `page`). Claude drafted the Dev Set questions from the five Dev Set
+  syllabi. The owner corrects them before the numbers are trusted.
+- What a run measures: hit rate at 5 for hybrid, vector-only and keyword-only search, and the
+  agent's hybrid answers graded correct, partial or wrong by `EVAL_JUDGE_MODEL`. See
+  `runner.py` for the details.
+
+## Judge validation
+
+Have the owner grade hybrid answers before showing them any judge verdicts. Store a JSON array
+in `private/datasets/qa-owner.json` with 20 `tune` and 40 `measure` rows (#97). Give each answer
+a unique ID. Use only the `tune` group to adjust `judge.RUBRIC`. Include the source section or
+page in the reference. One invented row looks like this:
 
 ```json
 {"id":"q01","split":"measure","item":{"question":"When is lab?","reference":"Schedule says Friday.","answer":"Monday."},"owner":"wrong"}
 ```
 
-In #75, supply an async `complete(model, prompt, item)` that grades one `Answer` in isolation
-and returns exactly `wrong`, `partial` or `correct`. Pass the full rubric as the prompt.
-Use the same judge for hybrid answers and the report. Construct the judge before grading
-to check model separation. The writer makes 43 additional calls each time, including three probes.
+When that file exists, every run measures the judge afresh: 40 grades plus three bias probes,
+43 extra calls. It writes weighted κ, the confusion matrix and the probe results into the Q&A
+results files. Until the file exists, the results record κ as null and say why. Use judged
+grades for decisions only when `judge.accepted` is true.
 
-```python
-from pathlib import Path
-from evals.qa.judge import Judge
-
-judge = Judge(settings.eval_judge_model, rubric, complete, agent_model=settings.llm_model)
-grade = await judge.grade(hybrid_answer)
-# After aggregating the run, pass only public metrics and summary text.
-validation = await judge.write_results(
-    panel=Path("private/datasets/qa-owner.json"),
-    base=Path("evals/results/qa-2026-12-19"),
-    metrics=aggregates,
-    summary=markdown,
-)
-```
-
-The JSON and Markdown files include agreement and probe results even on failure.
-Use judged scores for decisions only when `validation.accepted` is true.
-Run `python -m pytest tests/unit/test_eval_qa.py` for offline examples with a scripted judge.
+Run `python -m pytest tests/unit/test_eval_qa.py tests/unit/test_eval_qa_hits.py` for offline
+examples, and `tests/integration/test_eval_qa.py` for a scripted end-to-end run.
