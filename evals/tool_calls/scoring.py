@@ -365,7 +365,6 @@ def args_match(
     )
 
 
-END_STATE_KINDS = ("courses", "deadlines", "grades", "pending_actions", "calendar_events")
 EndState = Mapping[str, Sequence[Mapping[str, Any]]]
 
 

@@ -470,7 +470,21 @@ def test_after_lookups_must_be_read_only() -> None:
 # length, rows paired one to one, by the argument-matching rules); a kind it omits is unchecked.
 DEADLINE_ID = "6a1f0c52-7f5e-4f43-9a55-2d1f0b9a7c11"
 END_STATE: dict[str, list[dict[str, Any]]] = {
-    "courses": [{"id": "c-1", "code": "CS 429", "term": "Fall 2026"}],
+    "courses": [
+        {"id": "c-1", "code": "CS 429", "term": "Fall 2026", "purge_after": None},
+        {"id": "c-2", "code": "M 408C", "term": "Summer 2026", "purge_after": "2026-11-19"},
+    ],
+    "grading_components": [
+        {"id": "gc-1", "course": "CS 429", "name": "Labs", "weight": 0.4},
+        {"id": "gc-2", "course": "CS 429", "name": "Exams", "weight": 0.6},
+    ],
+    "grading_rules": [
+        {"id": "gr-1", "course": "CS 429", "kind": "drop_lowest", "params": {"component": "Labs"}}
+    ],
+    "grading_scale": [
+        {"id": "gs-1", "course": "CS 429", "letter": "A", "min_percent": 90.0},
+        {"id": "gs-2", "course": "CS 429", "letter": "A-", "min_percent": 87.0},
+    ],
     "deadlines": [
         {
             "id": DEADLINE_ID,
@@ -541,6 +555,19 @@ def test_an_expected_end_state_matches_the_stored_rows_with_references_and_neste
         {"deadline:Lab 3: Cache Simulator": DEADLINE_ID},
     )
     assert state_matches(expected, END_STATE)
+    # A kept Course's Purge date, the grading scheme and the Grading Scale (#84 review).
+    assert state_matches(
+        {
+            "courses": [
+                {"code": "M 408C", "purge_after": "2026-11-19"},
+                {"code": "CS 429", "purge_after": None},
+            ],
+            "grading_components": [{"name": "exams", "weight": 0.6}, {"name": "labs", "weight": 0.4}],
+            "grading_rules": [{"kind": "drop_lowest"}],
+            "grading_scale": [{"letter": "A-", "min_percent": 87}, {"letter": "A", "min_percent": 90}],
+        },
+        END_STATE,
+    )
     # A kind the label leaves out is not checked; an empty list says none should be left.
     assert state_matches({}, END_STATE)
     assert state_matches({"grades": []}, {**END_STATE, "grades": []})
@@ -566,6 +593,14 @@ def test_an_expected_end_state_matches_the_stored_rows_with_references_and_neste
         },
         # Nothing should be left, but a Course is.
         {"courses": []},
+        # "keep M 408C" not done: its Purge date is not the kept one.
+        {"courses": [{"code": "CS 429"}, {"code": "M 408C", "purge_after": "2026-11-05"}]},
+        # The weights not corrected.
+        {"grading_components": [{"name": "Labs", "weight": 0.5}, {"name": "Exams", "weight": 0.5}]},
+        # A rule left that should have been dropped.
+        {"grading_rules": []},
+        # "A-" is not "A": the scale must hold the letter as written.
+        {"grading_scale": [{"letter": "A", "min_percent": 90}, {"letter": "A", "min_percent": 87}]},
     ],
 )
 def test_an_end_state_that_differs_does_not_match(expected: dict[str, Any]) -> None:

@@ -591,6 +591,117 @@ async def test_outcome_correctness_is_read_from_the_stored_end_state(
     assert labelled["courses"][0]["id"] == stored["courses"][0]["id"]
 
 
+# Writes that change no Deadline, Grade or event: keeping a Course (its Purge date) and the
+# grading scheme and Grading Scale. M 408C's term ended before the frozen clock (Oct 20), so
+# "keep" moves its Purge to 30 days from then.
+KEEP_AND_GRADING_DATASET: list[dict[str, Any]] = [
+    {
+        "id": "keep-m408c",
+        "message": "keep M 408C",
+        "seed": {
+            "courses": [
+                {
+                    "code": "M 408C",
+                    "term": "Summer 2026",
+                    "term_start_date": "2026-06-01",
+                    "term_end_date": "2026-10-10",
+                }
+            ]
+        },
+        "expected": {"tool": "keep_course", "args": {"course_code": "M 408C"}},
+        "expected_state": {
+            "courses": [
+                {"code": "CS 429", "purge_after": None},
+                {"code": "M 408C", "purge_after": "2026-11-19"},
+            ]
+        },
+    },
+    {
+        "id": "cs429-scheme",
+        "message": "CS 429 is actually labs 40% and exams 60%",
+        "expected": {"tool": "set_grading_scheme", "args": {"course_code": "CS 429"}},
+        "expected_state": {
+            "grading_components": [
+                {"course": "CS 429", "name": "Labs", "weight": 0.4},
+                {"course": "CS 429", "name": "Exams", "weight": 0.6},
+            ],
+            "grading_rules": [],
+        },
+    },
+    {
+        "id": "cs429-scale",
+        "message": "CS 429 scale: A is 90 and up, B is 80 and up",
+        "expected": {"tool": "set_grading_scale", "args": {"course_code": "CS 429"}},
+        "expected_state": {
+            "grading_scale": [
+                {"course": "CS 429", "letter": "A", "min_percent": 90},
+                {"course": "CS 429", "letter": "B", "min_percent": 80},
+            ]
+        },
+    },
+]
+
+KEEP_AND_GRADING_RUNS: list[ScriptedReply] = [
+    # Run one: each write made, then a reply.
+    call_tool("keep_course", {"course_code": "M 408C"}),
+    say("Kept M 408C until Thursday, Nov 19."),
+    call_tool(
+        "set_grading_scheme",
+        {
+            "course_code": "CS 429",
+            "components": [{"name": "Labs", "weight": 0.4}, {"name": "Exams", "weight": 0.6}],
+        },
+    ),
+    say("CS 429 is now Labs 40%, Exams 60%."),
+    call_tool(
+        "set_grading_scale",
+        {
+            "course_code": "CS 429",
+            "letters": [{"letter": "A", "min_percent": 90}, {"letter": "B", "min_percent": 80}],
+        },
+    ),
+    say("Stored: A from 90%, B from 80%."),
+    # Run two: the model only says it did, and nothing is stored.
+    say("Kept M 408C."),
+    say("Updated the CS 429 weights."),
+    say("Stored the CS 429 scale."),
+]
+
+
+async def test_keeping_a_course_and_grading_changes_are_scored_by_outcome(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """A Course's Purge date, its grading components and rules, and its Grading Scale are in
+    the stored end state, so a run that made the write and one that only claimed it differ."""
+    dataset = tmp_path / "tool_calls.jsonl"
+    dataset.write_text(
+        "".join(
+            json.dumps(dict(i, split="dev", source="owner")) + "\n"
+            for i in KEEP_AND_GRADING_DATASET
+        ),
+        encoding="utf-8",
+    )
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED), encoding="utf-8")
+    model.script(KEEP_AND_GRADING_RUNS)
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path / "results",
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        k=2,
+    )
+
+    assert {item: m["outcome"] for item, m in score.per_item.items()} == {
+        "keep-m408c": [True, False],
+        "cs429-scheme": [True, False],
+        "cs429-scale": [True, False],
+    }
+
+
 async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
     eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
