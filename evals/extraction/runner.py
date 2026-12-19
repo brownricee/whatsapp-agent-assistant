@@ -61,7 +61,13 @@ from evals.extraction.scoring import (
     score_deadlines,
     score_grading,
 )
-from evals.harness import PRIVATE_DATASETS, check_eval_database, prepare_database, share
+from evals.harness import (
+    EXTRACTION_OWNER,
+    PRIVATE_DATASETS,
+    check_eval_database,
+    prepare_database,
+    share,
+)
 
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
@@ -119,7 +125,7 @@ async def _new_owner(
     one left in the database."""
     async with sessions() as session, session.begin():
         user = User(
-            wa_phone=f"eval-extraction-{uuid.uuid4().hex[:12]}",
+            wa_phone=f"{EXTRACTION_OWNER}{uuid.uuid4().hex[:12]}",
             timezone=get_settings().default_timezone,
         )
         session.add(user)

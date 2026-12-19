@@ -409,9 +409,9 @@ Tests prove the code works; evals measure how well the AI parts work and produce
 | Deadline extraction | 5–10 real syllabi from different departments, hand-labeled deadlines | Precision, recall, and date-exact match |
 | Grading extraction | Same syllabi, hand-labeled weights | % of courses with all weights correct |
 | Syllabus Q&A | About 50 questions with reference answers and source sections | Retrieval hit rate at 5; answer correctness (LLM judge plus spot checks); compare hybrid vs vector-only vs keyword-only |
-| Latency and cost | All eval runs | Median and p95 latency per message; tokens per message |
+| Latency and cost | The tool-call runs (agent) and extraction runs (ingestion), reported apart | Median and p95 latency, tokens and dollars per message; dollars from a per-model price table (uncached input, cache read, cache write, output) |
 
-Each eval script reads its dataset from `evals/datasets/` (invented data) or `private/datasets/` (syllabus-derived, gitignored), writes a dated JSON and Markdown table to `evals/results/`, and can be run with `make evals`.
+Each eval script reads its dataset from `evals/datasets/` (invented data) or `private/datasets/` (syllabus-derived, gitignored), or for latency and cost the other evals' `agent_runs` rows in the eval database, writes a dated JSON and Markdown table to `evals/results/`, and can be run with `make evals`.
 
 ## Constraints, risks, and non-goals
 

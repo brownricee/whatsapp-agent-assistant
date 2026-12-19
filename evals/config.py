@@ -1,0 +1,17 @@
+"""Eval configuration: the per-model price table the latency and cost eval prices runs with.
+
+USD per million tokens, Anthropic first-party API rates (claude-api skill's model table, cached
+2026-11-03). Cache write is the 5-minute cache's (1.25x input), the only one the app uses.
+Claude Haiku 5.5's price is its rate for prompts up to 100K tokens, which every agent and
+ingestion call is. A run whose model is missing here stops the latency and cost eval with a
+``KeyError``: add the model rather than let it count as free.
+"""
+
+from evals.latency_cost.scoring import Price
+
+PRICES: dict[str, Price] = {
+    "claude-sonnet-5-5": Price(input=2.00, cache_read=0.10, cache_write=2.50, output=10.00),
+    "claude-opus-5-5": Price(input=4.00, cache_read=0.20, cache_write=5.00, output=20.00),
+    "claude-haiku-5-5": Price(input=0.10, cache_read=0.01, cache_write=0.125, output=0.50),
+    "claude-fable-5-2": Price(input=8.00, cache_read=0.20, cache_write=10.00, output=40.00),
+}

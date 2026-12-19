@@ -60,6 +60,11 @@ EVAL_ACCESS_TOKEN = "eval-access-token"  # noqa: S105
 EVAL_REFRESH_TOKEN = "eval-refresh-token"  # noqa: S105
 TOKENS_EXPIRE = datetime.fromisoformat("2100-01-01T00:00:00+00:00")  # never refreshed
 
+# How every extraction-eval owner's phone number starts: the latency and cost eval counts their
+# ingestion runs, and not the tool-call eval's (an item answering the Course question ingests
+# an invented Syllabus).
+EXTRACTION_OWNER = "eval-extraction-"
+
 
 def check_eval_database(database_url: str) -> str:
     """The database's name; ``ValueError`` unless it is an eval database."""
