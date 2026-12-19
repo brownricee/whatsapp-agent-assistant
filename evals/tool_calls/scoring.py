@@ -12,6 +12,10 @@ Argument matching, per argument the label lists (the others are ignored):
 - an ISO date ("2026-10-23") matches a value resolving to that day;
 - any other string matches a string containing it, ignoring case;
 - None matches a missing or null argument;
+- an object matches an object whose keys match every key the label lists, by these same rules
+  (the others are ignored);
+- a list matches a list of the same length whose items pair up one to one, in any order, by
+  these same rules (grading components, letters, what-ifs, Deadline ids);
 - anything else must be equal (a bool only to a bool).
 """
 
@@ -43,6 +47,16 @@ class ItemScore:
     id: str
     correct_tool: bool
     correct_args: bool
+    expected_tool: str | None  # None: no tool call expected
+
+
+@dataclass(frozen=True)
+class ToolTally:
+    """The counts for the items expecting one tool."""
+
+    items: int
+    correct_tool: int
+    correct_args: int
 
 
 @dataclass(frozen=True)
@@ -59,6 +73,21 @@ class ToolCallScore:
     @property
     def args_accuracy(self) -> float:
         return self.correct_args / self.items if self.items else 0.0
+
+    @property
+    def by_tool(self) -> dict[str | None, ToolTally]:
+        """The counts per expected tool (None: no tool expected), in first-seen order."""
+        groups: dict[str | None, list[ItemScore]] = {}
+        for item in self.per_item:
+            groups.setdefault(item.expected_tool, []).append(item)
+        return {
+            tool: ToolTally(
+                items=len(group),
+                correct_tool=sum(i.correct_tool for i in group),
+                correct_args=sum(i.correct_args for i in group),
+            )
+            for tool, group in groups.items()
+        }
 
 
 def _expected_moment(value: str) -> datetime | date | None:
@@ -90,9 +119,34 @@ def _predicted_moment(value: Any, *, now: datetime, tz: ZoneInfo) -> datetime | 
         return None
 
 
+def _lists_match(
+    expected: Sequence[Any], predicted: Sequence[Any], *, now: datetime, tz: ZoneInfo
+) -> bool:
+    """Same length, and every expected item paired with its own matching predicted item."""
+    if len(expected) != len(predicted):
+        return False
+    paired: dict[int, int] = {}  # predicted index -> expected index
+
+    def place(e: int, tried: set[int]) -> bool:  # augmenting path (Kuhn's algorithm)
+        for p, value in enumerate(predicted):
+            if p in tried or not _value_matches(expected[e], value, now=now, tz=tz):
+                continue
+            tried.add(p)
+            if p not in paired or place(paired[p], tried):
+                paired[p] = e
+                return True
+        return False
+
+    return all(place(e, set()) for e in range(len(expected)))
+
+
 def _value_matches(expected: Any, predicted: Any, *, now: datetime, tz: ZoneInfo) -> bool:
     if expected is None:
         return predicted is None
+    if isinstance(expected, Mapping):
+        return isinstance(predicted, Mapping) and args_match(expected, predicted, now=now, tz=tz)
+    if isinstance(expected, list):
+        return isinstance(predicted, list) and _lists_match(expected, predicted, now=now, tz=tz)
     if isinstance(expected, str):
         if not isinstance(predicted, str):
             return False
@@ -127,18 +181,19 @@ def args_match(
 
 def _score_item(label: Mapping[str, Any], prediction: Prediction | None) -> ItemScore:
     item_id = str(label["id"])
-    if prediction is None:
-        return ItemScore(item_id, correct_tool=False, correct_args=False)
     tool = label.get("tool")
+    if prediction is None:
+        return ItemScore(item_id, correct_tool=False, correct_args=False, expected_tool=tool)
     if tool is None:
         right = not prediction.calls
-        return ItemScore(item_id, correct_tool=right, correct_args=right)
+        return ItemScore(item_id, correct_tool=right, correct_args=right, expected_tool=None)
     named = [call for call in prediction.calls if call.name == tool]
     expected_args = label.get("args") or {}
     return ItemScore(
         item_id,
         correct_tool=bool(named),
         correct_args=any(args_match(expected_args, call.args) for call in named),
+        expected_tool=tool,
     )
 
 

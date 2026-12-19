@@ -4,19 +4,34 @@ Real API calls: never run in CI (the smoke test scripts the model instead).
 
 A dataset item is one JSON line: ``id``, ``message``, optional ``history`` (earlier text turns,
 ``{"role": "user" | "assistant", "content"}``, oldest first), optional ``pending_action``
-(``action_type``, ``payload``, ``summary``: open when the message arrives) and ``expected``
-(``tool``, None for no tool call, and key ``args``; see ``scoring``).
+(``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
+(state added to the seed fixture for this item only; see ``harness``), optional
+``after_lookups`` (read-only tools the model may call before the scored response) and
+``expected`` (``tool``, None for no tool call, and key ``args``; see ``scoring``).
 
-Each item gets a fresh owner seeded from the seed fixture, its history and Pending Action as
-stored rows, a fresh fake calendar holding the seed's events, and runs through ``agent_reply``
-(the worker's own entry to the agent loop, tools, schemas and database) at the frozen clock. The
-model's first response is captured off the wire, and only its tool calls are scored. The
-``agent_runs`` rows stay in the eval database for the latency and cost eval.
+The scored response is the model's first one that calls a tool not in ``after_lookups``, or
+calls none: by default its first response. ``after_lookups`` is for a tool that takes an id or
+name the model must look up first (``update_event`` after ``search_events``, ``remove_deadline``
+after ``get_deadlines``, ``record_grade`` after ``get_grading_scheme``). History reaches the
+model as text only, so no earlier turn can hand it the id. A model that skips the lookup is
+scored on its first response, and one that looks up twice on the response after both.
+
+An id that only exists once seeded is written as a reference, a whole string
+``{deadline:<title>}``, ``{course:<code>}`` or ``{syllabus:<filename>}``, in ``expected`` args
+and in the Pending Action's payload; each is resolved to the id seeded for the item.
+
+Each item gets a fresh owner seeded from the seed fixture and its own extras, its history and
+Pending Action as stored rows, a fresh fake calendar holding the seed's events, and runs through
+``agent_reply`` (the worker's own entry to the agent loop, tools, schemas and database) at the
+frozen clock. Every model response is captured off the wire, and only the tool calls of the
+scored one count. The ``agent_runs`` rows stay in the eval database for the latency and
+cost eval.
 """
 
 import json
+import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -30,21 +45,31 @@ from app.agent.pending_actions import EXPIRY
 from app.agent.service import agent_reply
 from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
-from app.db.models import AgentRun, Direction, Message, MessageStatus, PendingAction
+from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
 from evals.fake_calendar import FakeCalendar
-from evals.harness import EVALS, check_eval_database, load_seed, rebuild_database, seed_owner
-from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, score
+from evals.harness import (
+    EVALS,
+    check_eval_database,
+    load_seed,
+    merge_seed,
+    rebuild_database,
+    seed_owner,
+    seeded_refs,
+)
+from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, ToolTally, score
 
 EVAL_NAME = "tool_calls"
 MESSAGES_PATH = "/v1/messages"
 DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented messages only
+_REFERENCE = re.compile(r"^\{((?:deadline|course|syllabus):.+)\}$")
+NO_TOOL = "(no tool)"  # how the summary names the items expecting no tool call
 
 
 @dataclass
-class _FirstResponses:
-    """Records each successful Messages API response; the first one per item is scored."""
+class _Responses:
+    """Records each successful Messages API response, in order; the item names the one scored."""
 
     bodies: list[dict[str, Any]] = field(default_factory=list)
 
@@ -52,6 +77,20 @@ class _FirstResponses:
         if response.request.url.path == MESSAGES_PATH and response.status_code == 200:
             await response.aread()
             self.bodies.append(response.json())
+
+
+def resolve_refs(value: Any, refs: dict[str, str]) -> Any:
+    """``value`` with every reference string (``{deadline:Midterm 2}``) replaced by its id, at
+    any depth. ``KeyError`` for a reference nothing seeded answers to."""
+    if isinstance(value, str) and (match := _REFERENCE.match(value)) is not None:
+        if match[1] not in refs:
+            raise KeyError(f"no seeded row answers to {value!r}")
+        return refs[match[1]]
+    if isinstance(value, dict):
+        return {k: resolve_refs(v, refs) for k, v in value.items()}
+    if isinstance(value, list):
+        return [resolve_refs(v, refs) for v in value]
+    return value
 
 
 def load_dataset(path: Path) -> list[dict[str, Any]]:
@@ -106,6 +145,18 @@ async def _store_item(session: AsyncSession, user_id: uuid.UUID, item: dict[str,
     return inbound_row.id
 
 
+def scored_response(
+    bodies: list[dict[str, Any]], after_lookups: list[str]
+) -> tuple[int, list[ToolCall]] | None:
+    """The scored response, 1-based, and its tool calls: the first that calls a tool not in
+    ``after_lookups``, or none. None when there is no such response (the run failed first)."""
+    for n, body in enumerate(bodies, start=1):
+        calls = _calls(body)
+        if not calls or any(call.name not in after_lookups for call in calls):
+            return n, calls
+    return None
+
+
 def _calls(response: dict[str, Any]) -> list[ToolCall]:
     return [
         ToolCall(block["name"], block["input"])
@@ -114,22 +165,44 @@ def _calls(response: dict[str, Any]) -> list[ToolCall]:
     ]
 
 
-def _summary_markdown(result: ToolCallScore, *, run_date: date, model: str) -> str:
-    def share(n: int) -> str:
-        percent = 100 * n / result.items if result.items else 0.0
-        return f"{percent:.1f}% ({n}/{result.items})"
+def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
+    """The per-tool counts, by tool name (``NO_TOOL`` for none), sorted by name."""
+    named = {tool or NO_TOOL: tally for tool, tally in result.by_tool.items()}
+    return dict(sorted(named.items()))
 
+
+def _share(n: int, of: int) -> str:
+    percent = 100 * n / of if of else 0.0
+    return f"{percent:.1f}% ({n}/{of})"
+
+
+def _summary_markdown(
+    result: ToolCallScore, *, run_date: date, model: str, label: str | None
+) -> str:
+    rows = "".join(
+        f"| {tool} | {t.items} | {_share(t.correct_tool, t.items)} | "
+        f"{_share(t.correct_args, t.items)} |\n"
+        for tool, t in _tallies(result).items()
+    )
     return (
         f"# Tool-call eval, {run_date.isoformat()}\n"
         "\n"
-        f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). Only the "
-        "first model response's tool calls are scored.\n"
+        + (f"**{label}.**\n\n" if label else "")
+        + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). Only the "
+        "tool calls of one response per item are scored: the first, or for a tool that needs "
+        "an id or name looked up, the first after the lookups.\n"
         "\n"
         "| Metric | Value |\n"
         "|---|---|\n"
         f"| Items | {result.items} |\n"
-        f"| Correct tool | {share(result.correct_tool)} |\n"
-        f"| Correct arguments | {share(result.correct_args)} |\n"
+        f"| Correct tool | {_share(result.correct_tool, result.items)} |\n"
+        f"| Correct arguments | {_share(result.correct_args, result.items)} |\n"
+        "\n"
+        "## By expected tool\n"
+        "\n"
+        "| Tool | Items | Correct tool | Correct arguments |\n"
+        "|---|---|---|---|\n"
+        f"{rows}"
     )
 
 
@@ -141,16 +214,18 @@ def _write_results(
     private_dir: Path,
     run_date: date,
     model: str,
+    label: str | None,
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{EVAL_NAME}-{run_date.isoformat()}"
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, run_date=run_date, model=model), encoding="utf-8"
+        _summary_markdown(result, run_date=run_date, model=model, label=label), encoding="utf-8"
     )
     aggregate = {
         "eval": EVAL_NAME,
         "date": run_date.isoformat(),
+        **({"label": label} if label else {}),
         "model": model,
         "frozen_now": FROZEN_NOW.isoformat(),
         "items": result.items,
@@ -158,6 +233,7 @@ def _write_results(
         "correct_args": result.correct_args,
         "tool_accuracy": result.tool_accuracy,
         "args_accuracy": result.args_accuracy,
+        "by_tool": {tool: asdict(tally) for tool, tally in _tallies(result).items()},
     }
     (results_dir / f"{stem}.json").write_text(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
@@ -175,8 +251,10 @@ async def run_tool_call_eval(
     results_dir: Path,
     private_dir: Path,
     run_date: date,
+    label: str | None = None,
 ) -> ToolCallScore:
-    """Rebuild and seed the eval database, run every item, score them and write the results."""
+    """Rebuild and seed the eval database, run every item, score them and write the results.
+    ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the aggregate."""
     check_eval_database(database_url)
     items = load_dataset(dataset)
     seeded = load_seed(seed)
@@ -185,7 +263,7 @@ async def run_tool_call_eval(
     settings = get_settings()
     model = settings.llm_model
     cipher = TokenCipher(settings.token_encryption_key)
-    responses = _FirstResponses()
+    responses = _Responses()
     llm = anthropic.AsyncAnthropic(
         api_key=settings.anthropic_api_key.get_secret_value().strip(),
         timeout=LLM_TIMEOUT_SECONDS,
@@ -195,16 +273,22 @@ async def run_tool_call_eval(
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     predictions: dict[str, Prediction] = {}
     runs: dict[str, dict[str, Any]] = {}
+    expected: dict[str, dict[str, Any]] = {}  # each item's label, references resolved
+    scored_at: dict[str, int] = {}  # which response was scored, 1-based
     try:
         for n, item in enumerate(items):
+            item_seed = merge_seed(seeded, item.get("seed"))
             async with sessions() as session:
                 user_id = await seed_owner(
-                    session, seeded, wa_phone=f"1555000{n:04d}", cipher=cipher
+                    session, item_seed, wa_phone=f"1555000{n:04d}", cipher=cipher
                 )
+                refs = await seeded_refs(session, user_id)
+                item = resolve_refs(item, refs)
                 inbound_id = await _store_item(session, user_id, item)
+            expected[str(item["id"])] = item["expected"]
             calendar = FakeCalendar(
-                seeded.get("calendar_events", []),
-                time_zone=seeded.get("timezone", "America/Chicago"),
+                item_seed.get("calendar_events", []),
+                time_zone=item_seed.get("timezone", "America/Chicago"),
             )
             responses.bodies.clear()
             reply: str | None = None
@@ -224,12 +308,17 @@ async def run_tool_call_eval(
                     )
                 except Exception as exc:  # one broken item must not end the run
                     failure = type(exc).__name__
-            if responses.bodies:
-                predictions[str(item["id"])] = Prediction(_calls(responses.bodies[0]))
+            found = scored_response(responses.bodies, item.get("after_lookups", []))
+            if found is not None:
+                scored_at[str(item["id"])], calls = found
+                predictions[str(item["id"])] = Prediction(calls)
             async with sessions() as session:
                 run_error = (
                     await session.execute(
-                        select(AgentRun.error).where(AgentRun.message_id == inbound_id)
+                        select(AgentRun.error).where(
+                            AgentRun.message_id == inbound_id,
+                            AgentRun.kind == AgentRunKind.AGENT,  # not a Syllabus's ingestion
+                        )
                     )
                 ).scalar_one_or_none()
             runs[str(item["id"])] = {"reply": reply, "error": failure or run_error}
@@ -237,7 +326,7 @@ async def run_tool_call_eval(
         await llm.close()
         await engine.dispose()
 
-    labels = [{"id": item["id"], **item["expected"]} for item in items]
+    labels = [{"id": item["id"], **expected[str(item["id"])]} for item in items]
     result = score(labels, predictions)
     details = []
     for item, item_score in zip(items, result.per_item, strict=True):
@@ -246,7 +335,8 @@ async def run_tool_call_eval(
             {
                 "id": item_score.id,
                 "message": item["message"],
-                "expected": item["expected"],
+                "scored_response": scored_at.get(item_score.id),
+                "expected": expected[item_score.id],
                 "predicted": None
                 if prediction is None
                 else [{"name": c.name, "args": c.args} for c in prediction.calls],
@@ -262,5 +352,6 @@ async def run_tool_call_eval(
         private_dir=private_dir,
         run_date=run_date,
         model=model,
+        label=label,
     )
     return result

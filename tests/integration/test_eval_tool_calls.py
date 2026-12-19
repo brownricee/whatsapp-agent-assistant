@@ -13,6 +13,7 @@ touched.
 
 import json
 import os
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.conftest import TEST_ENV
-from tests.fakes import ScriptedAnthropic, call_tool, say, system_text, tool_result
+from tests.fakes import (
+    Reply,
+    ScriptedAnthropic,
+    ScriptedReply,
+    call_tool,
+    say,
+    system_text,
+    tool_result,
+)
 from tests.support import require_or_skip
 
 pytestmark = pytest.mark.services
@@ -210,3 +219,155 @@ async def test_the_runner_refuses_a_database_that_is_not_an_eval_database(
             private_dir=tmp_path / "private",
             run_date=RUN_DATE,
         )
+
+
+# #73: an item can list lookups the model may make first (a tool that needs an id looks it up),
+# and is scored on the first response that calls anything else,
+# name seeded rows by reference ("{deadline:<title>}", "{course:<code>}", "{syllabus:<file>}")
+# because their ids only exist once seeded, and add state of its own to the seed (a Syllabus
+# waiting for the Course question, a Course waiting for its term start) that no other item sees.
+LATER_DATASET: list[dict[str, Any]] = [
+    {
+        "id": "remove-lab-3",
+        "message": "Remove Lab 3 from CS 429, it got cancelled",
+        "after_lookups": ["get_deadlines"],
+        "expected": {
+            "tool": "remove_deadline",
+            "args": {"deadline_id": "{deadline:Lab 3: Bomb}"},
+        },
+    },
+    {
+        "id": "same-course-syllabus",
+        "message": "same course",
+        "seed": {
+            "courses": [
+                {
+                    "code": "PHY 303K",
+                    "term": "Fall 2026",
+                    "deadlines": [
+                        {
+                            "title": "Problem Set 1",
+                            "type": "assignment",
+                            "week_number": 3,
+                            "weekday": 2,
+                            "date_text": "Week 3, Wednesday",
+                        }
+                    ],
+                }
+            ],
+            "syllabi": [
+                {
+                    "filename": "cs429-v2.pdf",
+                    "detected_course": {"code": "CS 429", "term": "Fall 2026"},
+                }
+            ],
+        },
+        "expected": {
+            "tool": "assign_syllabus_course",
+            "args": {"document_id": "{syllabus:cs429-v2.pdf}", "course_id": "{course:CS 429}"},
+        },
+    },
+    {
+        "id": "record-without-the-lookup",
+        "message": "got 9/10 on CS 429 Lab 2",
+        "after_lookups": ["get_grading_scheme"],
+        "expected": {
+            "tool": "record_grade",
+            "args": {"component": "lab", "label": "lab 2", "score": 9, "max_score": 10},
+        },
+    },
+]
+
+
+def _remove_the_listed_lab(request: dict[str, Any]) -> Reply:
+    """The model's second turn: remove the Deadline get_deadlines just returned, by its id."""
+    listed = tool_result(request)["deadlines"]
+    lab = next(d for d in listed if d["title"] == "Lab 3: Bomb")
+    return call_tool("remove_deadline", {"deadline_id": lab["id"]}, tool_id="toolu_2")
+
+
+def _assign_to_the_course_shown(request: dict[str, Any]) -> Reply:
+    """Answer the Course question with the ids the system prompt shows. The call runs, so the
+    Syllabus's ingestion calls the model too, and writes ``agent_runs`` rows of its own for the
+    same message."""
+    prompt = system_text(request)
+    document_id = re.search(r"document_id ([0-9a-f-]{36})", prompt)
+    course_id = re.search(r"course_id ([0-9a-f-]{36})", prompt)
+    assert document_id and course_id, prompt
+    return call_tool(
+        "assign_syllabus_course",
+        {"document_id": document_id[1], "course_id": course_id[1]},
+    )
+
+
+LATER_RUN: list[ScriptedReply] = [
+    call_tool("get_deadlines", {"course_code": "CS 429"}),
+    _remove_the_listed_lab,
+    say("Removed Lab 3: Bomb."),
+    _assign_to_the_course_shown,
+    *[say("Done.")] * 3,  # ingestion's calls (refused: not its tool) and the agent's reply
+    # Item three skips the lookup it may make: its first response is the one scored.
+    call_tool(
+        "record_grade",
+        {
+            "course_code": "CS 429",
+            "component": "Labs",
+            "label": "Lab 2",
+            "score": 9,
+            "max_score": 10,
+        },
+    ),
+]
+
+
+async def test_later_responses_references_and_per_item_seed_extras(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "tool_calls.jsonl"
+    dataset.write_text("".join(json.dumps(i) + "\n" for i in LATER_DATASET), encoding="utf-8")
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED), encoding="utf-8")
+    results, private = tmp_path / "results", tmp_path / "private"
+    model.script(LATER_RUN, then_forever=say("Done."))
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+        label="Baseline for #61",
+    )
+
+    # Item one is scored on the response after its lookup, item three on its first; the
+    # references named the seeded rows.
+    assert (score.items, score.correct_tool, score.correct_args) == (3, 3, 3)
+    # Item two's extras reach its prompt, and not item one's.
+    first, second = model.requests[0], model.requests[3]
+    assert "Syllabi waiting" not in system_text(first)
+    assert "Courses waiting for their term start date:\n- PHY 303K" in system_text(second)
+    assert "cs429-v2.pdf" in system_text(second)
+
+    summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
+    assert "Baseline for #61" in summary
+    assert "| remove_deadline | 1 | 100.0% (1/1) | 100.0% (1/1) |" in summary
+    aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
+    assert aggregate["label"] == "Baseline for #61"
+    assert aggregate["by_tool"]["assign_syllabus_course"] == {
+        "items": 1,
+        "correct_tool": 1,
+        "correct_args": 1,
+    }
+    detail = [
+        json.loads(line)
+        for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert detail[0]["scored_response"] == 2
+    assert detail[2]["scored_response"] == 1
+    assert detail[0]["predicted"][0]["name"] == "remove_deadline"
+    # The detail shows the label with its references resolved to the ids that were scored.
+    assert (
+        detail[0]["expected"]["args"]["deadline_id"]
+        == (detail[0]["predicted"][0]["args"]["deadline_id"])
+    )

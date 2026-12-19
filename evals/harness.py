@@ -7,9 +7,20 @@ dev database is never touched: a database whose name does not contain ``eval`` i
 The seed fixture (``evals/seed.json``, committed) holds invented Courses with their Deadlines,
 grading scheme and Grades, and the fake calendar's fixed events. ``seed_owner`` writes one owner
 holding all of it; the tool-call runner seeds a fresh owner per item, so no item sees another's
-messages, Pending Actions or writes.
+messages, Pending Actions or writes. An item can add to the seed (``merge_seed``) state only it
+should see: a Syllabus waiting for the Course question (``syllabi``), or a Course whose Deadlines
+are given by week and wait for its term start. ``seeded_refs`` names the seeded rows, whose ids
+only exist once written, so a dataset can refer to them.
+
+A Course takes ``code`` and optionally ``name``, ``term``, ``instructor``, ``term_start_date``,
+``term_end_date``, ``purge_after``, ``deadlines``, ``grading`` and ``grades``. A Deadline has a
+``due_at``, or a ``week_number`` and ``weekday`` (0 is Monday) while it waits for the term start.
+A Syllabus has a ``filename``, the ``detected_course`` (``code``, ``term``) it was read as and
+optionally its ``raw_text`` (else a short invented one: answering the Course question ingests it,
+and the model refuses empty text).
 """
 
+import hashlib
 import json
 import uuid
 from datetime import date, datetime
@@ -18,7 +29,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +37,7 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import (
     Course,
     Deadline,
+    Document,
     GoogleCredential,
     GradeRow,
     GradingComponent,
@@ -77,6 +89,32 @@ def load_seed(path: Path) -> dict[str, Any]:
     return seed
 
 
+def merge_seed(base: dict[str, Any], extra: dict[str, Any] | None) -> dict[str, Any]:
+    """``base`` with ``extra``'s courses, syllabi and calendar events added after its own."""
+    if not extra:
+        return base
+    merged = dict(base)
+    for key in ("courses", "syllabi", "calendar_events"):
+        merged[key] = [*base.get(key, []), *extra.get(key, [])]
+    return merged
+
+
+async def seeded_refs(session: AsyncSession, user_id: uuid.UUID) -> dict[str, str]:
+    """The owner's seeded rows by reference: ``deadline:<title>``, ``course:<code>`` and
+    ``syllabus:<filename>``, each to its id. A name two rows share is left out, so a reference
+    to it fails loudly rather than picking one."""
+    found: dict[str, list[str]] = {}
+    queries = [
+        ("deadline", select(Deadline.title, Deadline.id).where(Deadline.user_id == user_id)),
+        ("course", select(Course.code, Course.id).where(Course.user_id == user_id)),
+        ("syllabus", select(Document.filename, Document.id).where(Document.user_id == user_id)),
+    ]
+    for kind, query in queries:
+        for name, row_id in (await session.execute(query)).all():
+            found.setdefault(f"{kind}:{name}", []).append(str(row_id))
+    return {ref: ids[0] for ref, ids in found.items() if len(ids) == 1}
+
+
 async def seed_owner(
     session: AsyncSession, seed: dict[str, Any], *, wa_phone: str, cipher: TokenCipher
 ) -> uuid.UUID:
@@ -95,12 +133,41 @@ async def seed_owner(
     )
     for spec in seed.get("courses", []):
         await _seed_course(session, user.id, spec)
+    for syllabus in seed.get("syllabi", []):
+        _seed_waiting_syllabus(session, user.id, syllabus)
     await session.commit()
     return user.id
 
 
 def _day(value: str | None) -> date | None:
     return date.fromisoformat(value) if value else None
+
+
+def _invented_syllabus_text(detected: dict[str, Any]) -> str:
+    course = " ".join(filter(None, [detected.get("code"), detected.get("term")])) or "Course"
+    return (
+        f"{course} Syllabus\n"
+        "Grading: Homework 40%, Exams 60%.\n"
+        "Late work loses 10% per day.\n"
+        "Exam 1: Thursday, November 12, 7-9 PM.\n"
+    )
+
+
+def _seed_waiting_syllabus(session: AsyncSession, user_id: uuid.UUID, spec: dict[str, Any]) -> None:
+    """A Syllabus with no Course yet: waiting for the answer to "Is this for <course>, or a new
+    course?"."""
+    filename = spec["filename"]
+    session.add(
+        Document(
+            user_id=user_id,
+            course_id=None,
+            filename=filename,
+            sha256=hashlib.sha256(filename.encode()).hexdigest(),
+            page_count=1,
+            raw_text=spec.get("raw_text") or _invented_syllabus_text(spec["detected_course"]),
+            detected_course=spec["detected_course"],
+        )
+    )
 
 
 async def _seed_course(session: AsyncSession, user_id: uuid.UUID, spec: dict[str, Any]) -> None:
@@ -113,6 +180,7 @@ async def _seed_course(session: AsyncSession, user_id: uuid.UUID, spec: dict[str
         term_start_date=_day(spec.get("term_start_date")),
         term_end_date=_day(spec.get("term_end_date")),
         term_source="syllabus" if spec.get("term_start_date") else None,
+        purge_after=_day(spec.get("purge_after")),
     )
     session.add(course)
     await session.flush()
@@ -123,9 +191,11 @@ async def _seed_course(session: AsyncSession, user_id: uuid.UUID, spec: dict[str
                 course_id=course.id,
                 title=d["title"],
                 type=d["type"],
-                due_at=datetime.fromisoformat(d["due_at"]),
+                due_at=datetime.fromisoformat(d["due_at"]) if d.get("due_at") else None,
+                week_number=d.get("week_number"),
+                weekday=d.get("weekday"),
                 time_assumed=d.get("time_assumed", False),
-                date_text=d.get("date_text", d["due_at"]),
+                date_text=d.get("date_text", d.get("due_at", "")),
                 source_text=d.get("source_text", d["title"]),
                 confidence=1.0,
             )

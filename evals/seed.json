@@ -63,6 +63,15 @@
       "deadlines": [
         {"title": "Response Paper 2", "type": "assignment", "due_at": "2026-10-27T17:00:00-05:00", "date_text": "Oct 27, 5 PM"}
       ]
+    },
+    {
+      "code": "UGS 302",
+      "name": "Signature Course: Cities and Memory",
+      "term": "Summer 2026",
+      "instructor": "Dr. Mara Quist",
+      "term_start_date": "2026-06-04",
+      "term_end_date": "2026-08-14",
+      "purge_after": "2026-10-28"
     }
   ],
   "calendar_events": [
@@ -70,6 +79,9 @@
     {"id": "evt-oh", "summary": "CS 429 office hours", "start": "2026-10-20T15:00:00-05:00", "end": "2026-10-20T16:00:00-05:00"},
     {"id": "evt-gym", "summary": "Gym", "start": "2026-10-21T07:00:00-05:00", "end": "2026-10-21T08:00:00-05:00"},
     {"id": "evt-dentist", "summary": "Dentist appointment", "start": "2026-10-23T14:30:00-05:00", "end": "2026-10-23T15:30:00-05:00"},
-    {"id": "evt-study-group", "summary": "Study group", "start": "2026-10-22T18:00:00-05:00", "end": "2026-10-22T19:00:00-05:00", "bot_created": true}
+    {"id": "evt-study-group", "summary": "Study group", "start": "2026-10-22T18:00:00-05:00", "end": "2026-10-22T19:00:00-05:00", "bot_created": true},
+    {"id": "evt-club", "summary": "Robotics club", "start": "2026-10-21T17:00:00-05:00", "end": "2026-10-21T18:00:00-05:00"},
+    {"id": "evt-lunch", "summary": "Lunch with Sam", "start": "2026-10-23T12:00:00-05:00", "end": "2026-10-23T13:00:00-05:00"},
+    {"id": "evt-review", "summary": "CS 429 review session", "start": "2026-10-26T16:00:00-05:00", "end": "2026-10-26T17:00:00-05:00", "bot_created": true}
   ]
 }

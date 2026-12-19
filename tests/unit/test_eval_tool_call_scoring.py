@@ -136,3 +136,79 @@ def test_an_item_without_a_prediction_is_wrong() -> None:
 def test_no_items_scores_zero() -> None:
     result = score([], {})
     assert (result.items, result.tool_accuracy, result.args_accuracy) == (0, 0.0, 0.0)
+
+
+# Nested arguments (grading components, letter scales, what-ifs, a Pending Action's payload)
+# follow the same rules one level down: an object matches when every key the label lists matches,
+# and a list matches a list of the same length whose items pair up one to one, in any order.
+@pytest.mark.parametrize(
+    ("expected", "predicted"),
+    [
+        (
+            {"payload": {"event_id": "evt-gym"}},
+            {"payload": {"event_id": "evt-gym", "note": "ignored"}},
+        ),
+        (
+            {"payload": {"start": "2026-10-22T20:00"}},
+            {"payload": {"event_id": "evt-x", "start": "Thursday 8pm"}},
+        ),
+        (
+            {"components": [{"name": "labs", "weight": 0.3}, {"name": "exams", "weight": 0.7}]},
+            {"components": [{"name": "Exams", "weight": 0.7}, {"name": "Labs", "weight": 0.3}]},
+        ),
+        ({"deadline_ids": ["abc"]}, {"deadline_ids": ["abc"]}),
+        ({"what_ifs": [{"score": 90}]}, {"what_ifs": [{"component": "Final", "score": 90}]}),
+        ({"payload": {}}, {"payload": {"anything": 1}}),
+    ],
+)
+def test_nested_arguments_that_match(expected: dict[str, Any], predicted: dict[str, Any]) -> None:
+    assert args_match(expected, predicted)
+
+
+@pytest.mark.parametrize(
+    ("expected", "predicted"),
+    [
+        ({"payload": {"event_id": "evt-gym"}}, {"payload": {"event_id": "evt-dentist"}}),
+        ({"payload": {"event_id": "evt-gym"}}, {"payload": "evt-gym"}),
+        (
+            {"components": [{"name": "labs", "weight": 0.3}, {"name": "exams", "weight": 0.7}]},
+            {"components": [{"name": "Labs", "weight": 0.3}]},
+        ),
+        (
+            {"components": [{"name": "labs", "weight": 0.3}, {"name": "exams", "weight": 0.7}]},
+            {"components": [{"name": "Labs", "weight": 0.3}, {"name": "Exams", "weight": 0.6}]},
+        ),
+        # one to one: one predicted item cannot stand for two expected ones
+        (
+            {"letters": [{"letter": "A"}, {"letter": "A"}]},
+            {"letters": [{"letter": "A"}, {"letter": "B"}]},
+        ),
+        ({"deadline_ids": ["abc"]}, {"deadline_ids": "abc"}),
+    ],
+)
+def test_nested_arguments_that_do_not_match(
+    expected: dict[str, Any], predicted: dict[str, Any]
+) -> None:
+    assert not args_match(expected, predicted)
+
+
+def test_score_breaks_the_counts_down_by_expected_tool() -> None:
+    """For before-and-after comparisons (#61): which tools got better or worse."""
+    labels: list[dict[str, Any]] = [
+        {"id": "a", "tool": "get_deadlines", "args": {"course_code": "CS 429"}},
+        {"id": "b", "tool": "get_deadlines", "args": {"course_code": "CS 429"}},
+        {"id": "c", "tool": "confirm_action", "args": {}},
+        {"id": "d", "tool": None, "args": {}},
+    ]
+    predictions = {
+        "a": _prediction(("get_deadlines", {"course_code": "CS 429"})),
+        "b": _prediction(("get_deadlines", {"course_code": "M 408D"})),
+        "c": _prediction(("cancel_action", {})),
+        "d": _prediction(),
+    }
+    by_tool = score(labels, predictions).by_tool
+    assert {tool: (t.items, t.correct_tool, t.correct_args) for tool, t in by_tool.items()} == {
+        "get_deadlines": (2, 2, 1),
+        "confirm_action": (1, 0, 0),
+        None: (1, 1, 1),
+    }

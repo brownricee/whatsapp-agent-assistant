@@ -13,6 +13,7 @@ import json
 import math
 import random
 import re
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -25,6 +26,8 @@ CALENDAR_PRIMARY_URL = "https://www.googleapis.com/calendar/v3/calendars/primary
 CALENDAR_EVENTS_URL = f"{CALENDAR_PRIMARY_URL}/events"
 
 Reply = tuple[int, dict[str, Any]]  # an HTTP status and its JSON body
+# A scripted reply, or one made from the request it answers (to echo an id a tool returned).
+ScriptedReply = Reply | Callable[[dict[str, Any]], Reply]
 
 
 def _message(content: list[dict[str, Any]], stop_reason: str) -> Reply:
@@ -112,13 +115,16 @@ class ScriptedAnthropic:
     def __init__(self, mock: Any) -> None:
         self.requests: list[dict[str, Any]] = []
         self.headers: list[httpx.Headers] = []
-        self._script: list[Reply] = []
+        self._script: list[ScriptedReply] = []
         self._repeat: Reply | None = None
         self._echo = False
         mock.post(ANTHROPIC_URL).mock(side_effect=self._respond)
 
-    def script(self, replies: list[Reply], *, then_forever: Reply | None = None) -> None:
-        """The next replies, in order; after them ``then_forever`` repeats (default: fail)."""
+    def script(
+        self, replies: Sequence[ScriptedReply], *, then_forever: Reply | None = None
+    ) -> None:
+        """The next replies, in order; after them ``then_forever`` repeats (default: fail). A
+        reply may be a function of the request body it answers."""
         self._script = list(replies)
         self._repeat = then_forever
 
@@ -133,7 +139,8 @@ class ScriptedAnthropic:
         if self._echo:
             status, payload = say(body["messages"][-1]["content"])
         elif self._script:
-            status, payload = self._script.pop(0)
+            reply = self._script.pop(0)
+            status, payload = reply(body) if callable(reply) else reply
         elif self._repeat is not None:
             status, payload = self._repeat
         else:

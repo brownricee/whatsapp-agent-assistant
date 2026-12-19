@@ -1,0 +1,129 @@
+{
+  "eval": "tool_calls",
+  "date": "2026-12-19",
+  "label": "Baseline for #61",
+  "model": "claude-sonnet-5-5",
+  "frozen_now": "2026-10-20T10:00:00-05:00",
+  "items": 109,
+  "correct_tool": 106,
+  "correct_args": 106,
+  "tool_accuracy": 0.9724770642201835,
+  "args_accuracy": 0.9724770642201835,
+  "by_tool": {
+    "(no tool)": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "add_deadline": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "assign_syllabus_course": {
+      "items": 3,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "calculate_needed_score": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "cancel_action": {
+      "items": 4,
+      "correct_tool": 4,
+      "correct_args": 4
+    },
+    "confirm_action": {
+      "items": 6,
+      "correct_tool": 6,
+      "correct_args": 6
+    },
+    "create_event": {
+      "items": 8,
+      "correct_tool": 8,
+      "correct_args": 8
+    },
+    "find_free_time": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "get_deadlines": {
+      "items": 7,
+      "correct_tool": 7,
+      "correct_args": 7
+    },
+    "get_grading_scheme": {
+      "items": 4,
+      "correct_tool": 4,
+      "correct_args": 4
+    },
+    "keep_course": {
+      "items": 4,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "list_events": {
+      "items": 6,
+      "correct_tool": 6,
+      "correct_args": 6
+    },
+    "propose_action": {
+      "items": 10,
+      "correct_tool": 10,
+      "correct_args": 10
+    },
+    "record_grade": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "remove_deadline": {
+      "items": 3,
+      "correct_tool": 2,
+      "correct_args": 2
+    },
+    "remove_grade": {
+      "items": 3,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "search_events": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "search_syllabus": {
+      "items": 5,
+      "correct_tool": 5,
+      "correct_args": 5
+    },
+    "set_grading_scale": {
+      "items": 2,
+      "correct_tool": 2,
+      "correct_args": 2
+    },
+    "set_grading_scheme": {
+      "items": 3,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "set_term_start": {
+      "items": 3,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "update_deadline": {
+      "items": 4,
+      "correct_tool": 3,
+      "correct_args": 3
+    },
+    "update_event": {
+      "items": 4,
+      "correct_tool": 4,
+      "correct_args": 4
+    }
+  }
+}

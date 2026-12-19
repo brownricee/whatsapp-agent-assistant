@@ -25,6 +25,9 @@ def main() -> None:
     parser.add_argument("--seed", type=Path, default=SEED)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
     parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
+    parser.add_argument(
+        "--label", help='a note heading the summary, e.g. "Baseline for #61"', default=None
+    )
     args = parser.parse_args()
     configure_logging("WARNING")  # the agent's per-run info lines would bury the table
     day = run_date(datetime.now(UTC))
@@ -36,6 +39,7 @@ def main() -> None:
             results_dir=args.results_dir,
             private_dir=args.private_dir,
             run_date=day,
+            label=args.label,
         )
     )
     summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"
