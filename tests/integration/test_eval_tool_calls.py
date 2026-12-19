@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.harness import CostCapExceeded
 from evals.splits import Split
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.fakes import (
@@ -443,6 +444,9 @@ async def test_k_runs_score_each_item_in_each_run(
 
     summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
     assert "k = 2 runs per item." in summary
+    # #87: the run states its own cost. Nine responses of 10 input and 5 output tokens at
+    # claude-sonnet-5-5's $2 and $10 per million: 9 x $0.00007 = $0.00063.
+    assert "Cost: $0.0006, from this run's `agent_runs` rows" in summary
     assert (
         "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | "
         "100.0% (2/2) [34.2, 100.0] |"
@@ -458,6 +462,7 @@ async def test_k_runs_score_each_item_in_each_run(
     ) in summary
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
+    assert aggregate["cost_usd"] == pytest.approx(0.00063)
     assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]
     harmful = aggregate["metrics"]["harmful"]
     assert harmful["any_run"] == 0.5
@@ -486,3 +491,46 @@ async def test_k_must_be_at_least_one(tmp_path: Path) -> None:
             run_date=RUN_DATE,
             k=0,
         )
+
+
+async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#87: 2 items x k = 2 x $0.03 a call is an estimated $0.12, over a $0.10 cap: the run
+    refuses before any API call, leaves the eval database as the last run left it and writes no
+    results."""
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN)
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path / "earlier",
+        private_dir=tmp_path / "earlier-private",
+        run_date=RUN_DATE,
+    )
+    requests_before = len(model.requests)
+    results, private = tmp_path / "results", tmp_path / "private"
+
+    with pytest.raises(CostCapExceeded, match=r"\$0\.12.*\$0\.10"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=results,
+            private_dir=private,
+            run_date=RUN_DATE,
+            k=2,
+            call_estimate=0.03,
+            cost_cap=0.10,
+        )
+
+    assert len(model.requests) == requests_before
+    assert not results.exists() and not private.exists()
+    engine = create_engine(eval_database_url)
+    try:
+        with engine.connect() as conn:
+            runs: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
+    finally:
+        engine.dispose()
+    assert runs == 2  # the earlier run's: the database was not rebuilt
