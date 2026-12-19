@@ -116,7 +116,8 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert result is not None
     d = result.deadlines
     assert (d.labelled, d.predicted, d.matched, d.exact) == (2, 2, 1, 0)
-    assert (result.grading.courses, result.grading.all_correct) == (1, 1)
+    assert result.k == 1
+    assert result.grading_runs == {"cs429-fall2026": [True]}
     assert result.skipped == ["gone"]
     # The PDF's text reached the model, and the run's ingestion calls are in the eval database.
     assert "HW 1 due Sep 12." in json.dumps(model.requests[1]["messages"])
@@ -139,20 +140,30 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     stem = "extraction-2026-12-19-test" if split == "test" else "extraction-2026-12-19"
     summary = (results / f"{stem}.md").read_text(encoding="utf-8")
     assert f"Split: {split}" in summary
-    assert "| Deadline precision | 50.0% (1/2) |" in summary
+    # One syllabus: every bootstrap resample is the same, so the intervals have no width.
+    assert "| Deadline precision | 50.0% (1/2) | 50.0% [50.0, 50.0] | 50.0% [50.0, 50.0] |" in (
+        summary
+    )
     assert "| Deadline recall | 50.0% (1/2) |" in summary
-    assert "| Date-exact match | 0.0% (0/1) |" in summary
-    assert "| Grading weights all correct | 100.0% (1/1) |" in summary
-    assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | yes |" in summary
+    assert "| Date-exact match | 0.0% (0/1) | 0.0% [0.0, 0.0] |" in summary
+    assert "| Grading weights all correct | 100.0% (1/1) | 100.0% [100.0, 100.0] |" in summary
+    assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | 1/1 |" in summary
+    assert "seed 80, 10000 resamples" in summary
     assert "Skipped (PDF not found): gone." in summary
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
     assert aggregate["deadlines"]["precision"] == 0.5
     assert aggregate["grading"]["share"] == 1.0
+    assert aggregate["k"] == 1
+    assert aggregate["bootstrap"] == {"unit": "syllabus", "seed": 80, "resamples": 10000}
+    assert aggregate["deadlines"]["per_syllabus_mean"]["recall"]["value"] == 0.5
+    assert aggregate["deadlines"]["per_syllabus"]["cs429-fall2026"]["runs"] == [
+        {"labelled": 2, "predicted": 2, "matched": 1, "exact": 0}
+    ]
     (detail,) = [
         json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
     ]
-    assert detail["split"] == split
+    assert (detail["split"], detail["repeat"]) == (split, 0)
     assert detail["detected_course"] == "CS 429 (Fall 2026)"
     assert detail["error"] is None
     assert detail["deadlines"]["matched"] == 1
@@ -183,3 +194,57 @@ async def test_without_the_private_files_the_run_is_skipped(missing: str, tmp_pa
 
     assert result is None
     assert not results.exists()
+
+
+async def test_k_runs_ingest_each_syllabus_k_times(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#85: with k = 2 each syllabus is ingested twice, as a fresh owner each time, and each
+    run's counts are kept per syllabus."""
+    labels, syllabi = _inputs(tmp_path)
+    results, private = tmp_path / "results", tmp_path / "private"
+    # Run two extracts both Deadlines on the day, but one weight wrong.
+    second = call_tool(
+        "report_syllabus",
+        {
+            "deadlines": [
+                _deadline("Homework 1", "assignment", "2026-09-11"),
+                _deadline("Midterm 1", "exam", "2026-10-08"),
+            ],
+            "grading_components": [
+                {"name": "Exams", "weight": 0.5},
+                {"name": "Homework", "weight": 0.5},
+            ],
+        },
+    )
+    model.script([DETECT, EXTRACT, DETECT, second])
+
+    result = await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+        now=NOW,
+        k=2,
+    )
+
+    assert result is not None and result.k == 2
+    d = result.deadlines
+    assert (d.labelled, d.predicted, d.matched, d.exact) == (4, 4, 3, 2)
+    assert result.grading_runs == {"cs429-fall2026": [True, False]}
+    summary = (results / "extraction-2026-12-19.md").read_text(encoding="utf-8")
+    assert "k = 2 runs each" in summary
+    assert "| Deadline recall | 75.0% (3/4) |" in summary
+    assert "| cs429-fall2026 | 4 | 4 | 3 | 2 | 1/2 |" in summary
+    aggregate = json.loads((results / "extraction-2026-12-19.json").read_text(encoding="utf-8"))
+    assert aggregate["k"] == 2
+    runs = aggregate["deadlines"]["per_syllabus"]["cs429-fall2026"]["runs"]
+    assert [r["matched"] for r in runs] == [1, 2]
+    assert aggregate["grading"]["share"] == 0.5
+    detail = [
+        json.loads(line)
+        for line in (private / "extraction-2026-12-19.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [d["repeat"] for d in detail] == [0, 1]

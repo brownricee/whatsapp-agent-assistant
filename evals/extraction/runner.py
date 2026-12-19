@@ -21,6 +21,12 @@ Components are the predictions. A syllabus whose detection or extraction failed 
 counts as predicting nothing. The ingestion ``agent_runs`` rows stay in the eval database for
 the latency and cost table, which is why this run keeps the database the tool-call eval rebuilt
 (run on its own again, it adds a second set: ``make evals`` rebuilds first).
+
+With ``k`` above 1 every syllabus is ingested k times (a fresh owner each time, at the production
+temperature) and each run is scored on its own. Precision, recall and date-exact are reported
+pooled over Deadlines and averaged per syllabus, with 95% intervals bootstrapped over syllabi;
+the bootstrap's seed and resample count are recorded (see ``scoring``). Report runs on the Test
+Set default to ``REPORT_K``; everyday runs to 1.
 """
 
 import asyncio
@@ -54,10 +60,16 @@ from app.ingestion.pdf import UnreadablePdf, read_syllabus
 from app.ingestion.pipeline import finish_ingestion, new_course
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.extraction.scoring import (
+    DEADLINE_METRICS,
+    DeadlineEstimate,
     DeadlineItem,
+    DeadlineMetric,
     DeadlineScore,
     GradingScore,
     Weight,
+    estimate_deadlines,
+    estimate_grading,
+    per_syllabus_over_runs,
     score_deadlines,
     score_grading,
 )
@@ -69,16 +81,70 @@ from evals.harness import (
     share,
 )
 from evals.splits import LOCK, Split, load_split, result_stem
+from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
+REPORT_K = 3  # runs per syllabus in a report run (the Test Set)
+METRIC_NAMES: dict[DeadlineMetric, str] = {
+    "precision": "Deadline precision",
+    "recall": "Deadline recall",
+    "date_exact": "Date-exact match",
+}
+
+
+@dataclass(frozen=True)
+class ExtractionRun:
+    """One run over the syllabi, scored."""
+
+    deadlines: DeadlineScore  # summed, with each syllabus's counts in per_course
+    grading: GradingScore
 
 
 @dataclass(frozen=True)
 class ExtractionResult:
-    deadlines: DeadlineScore
-    grading: GradingScore
+    runs: list[ExtractionRun]
     skipped: list[str]  # syllabi whose PDF is missing
+    seed: int = BOOTSTRAP_SEED
+    resamples: int = RESAMPLES
+
+    @property
+    def k(self) -> int:
+        return len(self.runs)
+
+    @property
+    def per_syllabus(self) -> dict[str, DeadlineScore]:
+        """Each syllabus's Deadline counts, summed over the runs."""
+        return per_syllabus_over_runs([run.deadlines.per_course for run in self.runs])
+
+    @property
+    def deadlines(self) -> DeadlineScore:
+        """The Deadline counts summed over every syllabus and run."""
+        per_syllabus = self.per_syllabus
+        return DeadlineScore(
+            labelled=sum(s.labelled for s in per_syllabus.values()),
+            predicted=sum(s.predicted for s in per_syllabus.values()),
+            matched=sum(s.matched for s in per_syllabus.values()),
+            exact=sum(s.exact for s in per_syllabus.values()),
+            per_course=per_syllabus,
+        )
+
+    @property
+    def grading_runs(self) -> dict[str, list[bool]]:
+        """Each syllabus's grading, right or not, in each run."""
+        return {
+            syllabus: [run.grading.per_course[syllabus] for run in self.runs]
+            for syllabus in self.runs[0].grading.per_course
+        }
+
+    def estimates(self) -> dict[DeadlineMetric, DeadlineEstimate]:
+        return {
+            m: estimate_deadlines(self.per_syllabus, m, seed=self.seed, resamples=self.resamples)
+            for m in DEADLINE_METRICS
+        }
+
+    def grading_estimate(self) -> tuple[float, Interval | None]:
+        return estimate_grading(self.grading_runs, seed=self.seed, resamples=self.resamples)
 
 
 @dataclass(frozen=True)
@@ -222,31 +288,59 @@ def _counts(score: DeadlineScore) -> dict[str, int]:
     }
 
 
+def _percent(value: float | None, interval: Interval | None) -> str:
+    """ "50.0% [9.5, 90.5]"; "n/a" for an undefined value."""
+    if value is None:
+        return "n/a"
+    bounds = f" [{100 * interval.low:.1f}, {100 * interval.high:.1f}]" if interval else ""
+    return f"{100 * value:.1f}%{bounds}"
+
+
+def _interval_json(interval: Interval | None) -> dict[str, float] | None:
+    return None if interval is None else asdict(interval)
+
+
 def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date, model: str) -> str:
-    d, g = result.deadlines, result.grading
+    d, k = result.deadlines, result.k
+    numerators = {"precision": (d.matched, d.predicted), "recall": (d.matched, d.labelled)}
+    numerators["date_exact"] = (d.exact, d.matched)
+    metric_rows = "".join(
+        f"| {METRIC_NAMES[m]} | {share(*numerators[m])} | "
+        f"{_percent(e.pooled, e.pooled_interval)} | "
+        f"{_percent(e.per_syllabus_mean, e.mean_interval)} |\n"
+        for m, e in result.estimates().items()
+    )
+    grading, grading_interval = result.grading_estimate()
+    grading_runs = result.grading_runs
+    right = sum(sum(runs) for runs in grading_runs.values())
     rows = "".join(
         f"| {course} | {s.labelled} | {s.predicted} | {s.matched} | {s.exact} | "
-        f"{'yes' if g.per_course.get(course) else 'no'} |\n"
+        f"{sum(grading_runs[course])}/{k} |\n"
         for course, s in d.per_course.items()
     )
     skipped = f"\nSkipped (PDF not found): {', '.join(result.skipped)}.\n" if result.skipped else ""
     return (
         f"# Extraction evals, {run_date.isoformat()}\n"
         f"\nSplit: {split}\n\n"
-        f"Model `{model}`. {g.courses} private syllabi through ingestion. A predicted Deadline "
+        f"Model `{model}`. {len(grading_runs)} private syllabi through ingestion, "
+        f"k = {k} run{'s' if k != 1 else ''} each. A predicted Deadline "
         "matches a labelled one with the same type, a date within a day and a fuzzy title "
         "match, one to one (the most matches, then the most on the same day). A course's "
         "grading is right when its extracted Grading Components pair up with the labelled "
         "ones, names matching and every weight equal, none missing or extra.\n"
         "\n"
-        "| Metric | Value |\n"
-        "|---|---|\n"
-        f"| Deadline precision | {share(d.matched, d.predicted)} |\n"
-        f"| Deadline recall | {share(d.matched, d.labelled)} |\n"
-        f"| Date-exact match | {share(d.exact, d.matched)} |\n"
-        f"| Grading weights all correct | {share(g.all_correct, g.courses)} |\n"
+        "Pooled counts every Deadline of every run together; per syllabus averages each "
+        "syllabus's own score (one leaving the metric undefined is left out). The 95% "
+        f"intervals are bootstrapped over syllabi (seed {result.seed}, {result.resamples} "
+        "resamples).\n"
         "\n"
-        "## By syllabus\n"
+        "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n"
+        "|---|---|---|---|\n"
+        f"{metric_rows}"
+        f"| Grading weights all correct | {share(right, k * len(grading_runs))} | "
+        f"{_percent(grading, grading_interval)} | {_percent(grading, grading_interval)} |\n"
+        "\n"
+        f"## By syllabus (counts summed over the {k} run{'s' if k != 1 else ''})\n"
         "\n"
         "| Syllabus | Labelled | Predicted | Matched | Same day | Weights all correct |\n"
         "|---|---|---|---|---|---|\n"
@@ -271,26 +365,45 @@ def _write_results(
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(result, split=split, run_date=run_date, model=model), encoding="utf-8"
     )
-    d, g = result.deadlines, result.grading
+    d = result.deadlines
+    estimates = result.estimates()
+    grading, grading_interval = result.grading_estimate()
+    grading_runs = result.grading_runs
     aggregate = {
         "eval": EVAL_NAME,
         "split": split,
         "date": run_date.isoformat(),
         "model": model,
-        "syllabi": g.courses,
+        "k": result.k,
+        "bootstrap": {"unit": "syllabus", "seed": result.seed, "resamples": result.resamples},
+        "syllabi": len(grading_runs),
         "skipped": result.skipped,
         "deadlines": {
             **_counts(d),
-            "precision": d.precision,
-            "recall": d.recall,
-            "date_exact": d.date_exact,
-            "per_syllabus": {course: _counts(s) for course, s in d.per_course.items()},
+            "precision": estimates["precision"].pooled,
+            "recall": estimates["recall"].pooled,
+            "date_exact": estimates["date_exact"].pooled,
+            "pooled": {
+                m: {"value": e.pooled, "interval": _interval_json(e.pooled_interval)}
+                for m, e in estimates.items()
+            },
+            "per_syllabus_mean": {
+                m: {"value": e.per_syllabus_mean, "interval": _interval_json(e.mean_interval)}
+                for m, e in estimates.items()
+            },
+            # Each syllabus's counts summed, and in each run, for paired comparisons.
+            "per_syllabus": {
+                course: {
+                    **_counts(s),
+                    "runs": [_counts(run.deadlines.per_course[course]) for run in result.runs],
+                }
+                for course, s in d.per_course.items()
+            },
         },
         "grading": {
-            "courses": g.courses,
-            "all_correct": g.all_correct,
-            "share": g.share,
-            "per_syllabus": dict(g.per_course),
+            "share": grading,
+            "interval": _interval_json(grading_interval),
+            "per_syllabus": grading_runs,
         },
     }
     (results_dir / f"{stem}.json").write_text(
@@ -313,10 +426,13 @@ async def run_extraction_eval(
     private_dir: Path,
     run_date: date,
     now: datetime,
+    k: int = 1,
 ) -> ExtractionResult | None:
-    """Ingest every labelled syllabus found, score the Deadline and grading extraction and write
-    the results; None (nothing written, no database touched) when the labels or every PDF are
-    missing. ``now`` is when the syllabi count as sent."""
+    """Ingest every labelled syllabus found ``k`` times, score the Deadline and grading
+    extraction of each run and write the results; None (nothing written, no database touched)
+    when the labels or every PDF are missing. ``now`` is when the syllabi count as sent."""
+    if k < 1:
+        raise ValueError(f"k must be at least 1, not {k}")
     check_eval_database(database_url)
     present, skipped = _present(labels, syllabi, split, lock)
     if not present:
@@ -331,49 +447,59 @@ async def run_extraction_eval(
     )
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    extracted: dict[str, _Extracted] = {}
+    runs: list[dict[str, _Extracted]] = [{} for _ in range(k)]
     try:
-        for item in present:
-            try:
-                extracted[str(item["id"])] = await _extract(
-                    sessions=sessions, llm=client, model=model, pdf=syllabi / item["pdf"], now=now
-                )
-            except Exception as exc:  # one broken syllabus must not end the run
-                extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
+        for extracted in runs:
+            for item in present:
+                try:
+                    extracted[str(item["id"])] = await _extract(
+                        sessions=sessions,
+                        llm=client,
+                        model=model,
+                        pdf=syllabi / item["pdf"],
+                        now=now,
+                    )
+                except Exception as exc:  # one broken syllabus must not end the run
+                    extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
     finally:
         await client.close()
         await engine.dispose()
 
     deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
     weight_labels = {str(item["id"]): _labelled_weights(item) for item in present}
-    deadline_predictions = {
-        course: e.deadlines for course, e in extracted.items() if e.deadlines is not None
-    }
-    weight_predictions = {
-        course: e.grading for course, e in extracted.items() if e.grading is not None
-    }
-    result = ExtractionResult(
-        deadlines=score_deadlines(deadline_labels, deadline_predictions),
-        grading=score_grading(weight_labels, weight_predictions),
-        skipped=skipped,
-    )
+    scored = [
+        ExtractionRun(
+            deadlines=score_deadlines(
+                deadline_labels,
+                {c: e.deadlines for c, e in extracted.items() if e.deadlines is not None},
+            ),
+            grading=score_grading(
+                weight_labels,
+                {c: e.grading for c, e in extracted.items() if e.grading is not None},
+            ),
+        )
+        for extracted in runs
+    ]
+    result = ExtractionResult(runs=scored, skipped=skipped)
     details = [
         {
             "id": course,
+            "repeat": repeat,
             "detected_course": e.course,
             "error": e.error,
             "deadlines": {
                 "labels": [asdict(x) for x in deadline_labels[course]],
                 "extracted": None if e.deadlines is None else [asdict(x) for x in e.deadlines],
-                **_counts(result.deadlines.per_course[course]),
+                **_counts(run.deadlines.per_course[course]),
             },
             "grading": {
                 "labels": [asdict(x) for x in weight_labels[course]],
                 "extracted": None if e.grading is None else [asdict(x) for x in e.grading],
-                "all_correct": result.grading.per_course[course],
+                "all_correct": run.grading.per_course[course],
             },
             "reply": e.reply,
         }
+        for repeat, (extracted, run) in enumerate(zip(runs, scored, strict=True))
         for course, e in extracted.items()
     ]
     _write_results(

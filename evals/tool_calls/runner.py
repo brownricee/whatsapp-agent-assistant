@@ -27,6 +27,11 @@ Pending Action as stored rows, a fresh fake calendar holding the seed's events, 
 frozen clock. Every model response is captured off the wire, and only the tool calls of the
 scored one count. The ``agent_runs`` rows stay in the eval database for the latency and
 cost eval.
+
+With ``k`` above 1 every item runs k times (a fresh owner each time, at the production
+temperature), each run is scored on its own, and the results give each rate a Wilson 95%
+interval and pass^k, with every item's outcome in every run (see ``scoring``). Report runs on
+the Test Set default to ``REPORT_K``; everyday runs to 1.
 """
 
 import json
@@ -35,7 +40,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import anthropic
 import httpx
@@ -61,7 +66,15 @@ from evals.harness import (
     share,
 )
 from evals.splits import LOCK, Split, load_split, result_stem
-from evals.tool_calls.scoring import Prediction, Tally, ToolCall, ToolCallScore, score
+from evals.tool_calls.scoring import (
+    METRICS,
+    Estimate,
+    Metric,
+    Prediction,
+    RepeatedScore,
+    ToolCall,
+    score,
+)
 
 EVAL_NAME = "tool_calls"
 MESSAGES_PATH = "/v1/messages"
@@ -69,6 +82,13 @@ DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented message
 _REFERENCE = re.compile(r"^\{((?:deadline|course|syllabus):.+)\}$")
 NO_TOOL = "(no tool)"  # how the summary names the items expecting no tool call
 UNTAGGED = "(untagged)"  # how the summary names items with no source
+REPORT_K = 5  # runs per item in a report run (the Test Set)
+METRIC_NAMES: dict[Metric, str] = {
+    "correct_tool": "Correct tool",
+    "correct_args": "Correct arguments",
+    "exact_call": "Exact call",
+    "harmful": "Harmful Action rate",
+}
 
 
 @dataclass
@@ -102,7 +122,9 @@ def load_dataset(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in lines if line.strip()]
 
 
-async def _store_item(session: AsyncSession, user_id: uuid.UUID, item: dict[str, Any]) -> uuid.UUID:
+async def _store_item(
+    session: AsyncSession, user_id: uuid.UUID, item: dict[str, Any], repeat: int
+) -> uuid.UUID:
     """The item's history, open Pending Action and inbound message; the inbound id. History is
     stored as delivered text, a minute apart, before the frozen clock."""
     history: list[dict[str, str]] = item.get("history", [])
@@ -137,7 +159,7 @@ async def _store_item(session: AsyncSession, user_id: uuid.UUID, item: dict[str,
         )
     inbound_row = Message(
         user_id=user_id,
-        wa_message_id=f"eval-{item['id']}",
+        wa_message_id=f"eval-{item['id']}" + (f"-{repeat}" if repeat else ""),
         direction=Direction.IN,
         type="text",
         body=item["message"],
@@ -169,27 +191,29 @@ def _calls(response: dict[str, Any]) -> list[ToolCall]:
     ]
 
 
-def _named(groups: dict[str | None, Tally], none: str) -> dict[str, Tally]:
-    """The counts by group name, ``none`` naming the None group, sorted by name."""
-    return dict(sorted({name or none: tally for name, tally in groups.items()}.items()))
+def _named(
+    groups: dict[str | None, dict[Metric, Estimate]], none: str
+) -> dict[str, dict[Metric, Estimate]]:
+    """The groups by name, ``none`` naming the None group, sorted by name."""
+    return dict(sorted({name or none: group for name, group in groups.items()}.items()))
 
 
-def _tallies(result: ToolCallScore) -> dict[str, Tally]:
-    """The per-tool counts, by tool name (``NO_TOOL`` for none)."""
-    return _named(result.by_tool, NO_TOOL)
+def _cell(estimate: Estimate, k: int, *, of: Literal["rate", "pass_k"] = "rate") -> str:
+    """A rate with its counts and Wilson 95% interval: "50.0% (1/2) [9.5, 90.5]"."""
+    if of == "pass_k":
+        passed = round(estimate.pass_k * estimate.items)
+        cell, interval = share(passed, estimate.items), estimate.pass_k_interval
+    else:
+        cell, interval = share(estimate.successes, estimate.items * k), estimate.interval
+    return f"{cell} [{100 * interval.low:.1f}, {100 * interval.high:.1f}]"
 
 
-def _source_tallies(result: ToolCallScore) -> dict[str, Tally]:
-    """The per-source counts (``UNTAGGED`` for none)."""
-    return _named(result.by_source, UNTAGGED)
-
-
-def _table(heading: str, tallies: dict[str, Tally]) -> str:
+def _table(heading: str, groups: dict[str, dict[Metric, Estimate]], k: int) -> str:
     rows = "".join(
-        f"| {name} | {t.items} | {share(t.correct_tool, t.items)} | "
-        f"{share(t.correct_args, t.items)} | {share(t.exact_call, t.items)} | "
-        f"{share(t.harmful, t.items)} |\n"
-        for name, t in tallies.items()
+        f"| {name} | {group['correct_tool'].items} | "
+        + " | ".join(_cell(group[m], k) for m in METRICS)
+        + " |\n"
+        for name, group in groups.items()
     )
     return (
         f"| {heading} | Items | Correct tool | Correct arguments | Exact call | Harmful Action |\n"
@@ -199,39 +223,50 @@ def _table(heading: str, tallies: dict[str, Tally]) -> str:
 
 
 def _summary_markdown(
-    result: ToolCallScore, *, split: Split, run_date: date, model: str, label: str | None
+    result: RepeatedScore, *, split: Split, run_date: date, model: str, label: str | None
 ) -> str:
+    k = result.k
+    estimates = result.estimates()
+    metric_rows = "".join(
+        f"| {METRIC_NAMES[m]} | {_cell(e, k)} | {_cell(e, k, of='pass_k')} | "
+        f"{100 * e.any_run:.1f}% |\n"
+        for m, e in estimates.items()
+    )
     return (
         f"# Tool-call eval, {run_date.isoformat()}\n"
         f"\nSplit: {split}\n\n"
         + (f"**{label}.**\n\n" if label else "")
-        + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). Only the "
+        + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). "
+        f"k = {k} run{'s' if k != 1 else ''} per item. Only the "
         "tool calls of one response per item are scored: the first, or for a tool that needs "
         "an id or name looked up, the first after the lookups. Correct tool and correct "
         "arguments are lenient (any call may be the expected one). Exact call also allows no "
         "other state-changing call; a Harmful Action is a state-changing call that is not the "
         "expected one.\n"
         "\n"
-        "| Metric | Value |\n"
-        "|---|---|\n"
-        f"| Items | {result.items} |\n"
-        f"| Correct tool | {share(result.correct_tool, result.items)} |\n"
-        f"| Correct arguments | {share(result.correct_args, result.items)} |\n"
-        f"| Exact call | {share(result.exact_call, result.items)} |\n"
-        f"| Harmful Action rate | {share(result.harmful, result.items)} |\n"
+        "Rates are over item-runs, with Wilson 95% intervals over the items in brackets. "
+        "All k runs is pass^k, the share of items where the metric held in every run; any run "
+        "is the share where it held at least once (for Harmful Actions, the one that "
+        "matters).\n"
+        "\n"
+        f"Items: {result.items}\n"
+        "\n"
+        "| Metric | Rate [95% CI] | All k runs [95% CI] | Any run |\n"
+        "|---|---|---|---|\n"
+        f"{metric_rows}"
         "\n"
         "## By expected tool\n"
         "\n"
-        f"{_table('Tool', _tallies(result))}"
+        f"{_table('Tool', _named(result.by_tool, NO_TOOL), k)}"
         "\n"
         "## By source\n"
         "\n"
-        f"{_table('Source', _source_tallies(result))}"
+        f"{_table('Source', _named(result.by_source, UNTAGGED), k)}"
     )
 
 
 def _write_results(
-    result: ToolCallScore,
+    result: RepeatedScore,
     details: list[dict[str, Any]],
     *,
     split: Split,
@@ -248,6 +283,11 @@ def _write_results(
         _summary_markdown(result, split=split, run_date=run_date, model=model, label=label),
         encoding="utf-8",
     )
+    estimates = result.estimates()
+
+    def groups(named: dict[str, dict[Metric, Estimate]]) -> dict[str, Any]:
+        return {name: {m: asdict(e) for m, e in group.items()} for name, group in named.items()}
+
     aggregate = {
         "eval": EVAL_NAME,
         "split": split,
@@ -255,17 +295,16 @@ def _write_results(
         **({"label": label} if label else {}),
         "model": model,
         "frozen_now": FROZEN_NOW.isoformat(),
+        "k": result.k,
         "items": result.items,
-        "correct_tool": result.correct_tool,
-        "correct_args": result.correct_args,
-        "tool_accuracy": result.tool_accuracy,
-        "args_accuracy": result.args_accuracy,
-        "exact_call": result.exact_call,
-        "harmful": result.harmful,
-        "exact_call_rate": result.exact_call_rate,
-        "harmful_rate": result.harmful_rate,
-        "by_tool": {tool: asdict(tally) for tool, tally in _tallies(result).items()},
-        "by_source": {src: asdict(tally) for src, tally in _source_tallies(result).items()},
+        "tool_accuracy": estimates["correct_tool"].rate,
+        "args_accuracy": estimates["correct_args"].rate,
+        "exact_call_rate": estimates["exact_call"].rate,
+        "harmful_rate": estimates["harmful"].rate,
+        "metrics": {m: asdict(e) for m, e in estimates.items()},
+        "by_tool": groups(_named(result.by_tool, NO_TOOL)),
+        "by_source": groups(_named(result.by_source, UNTAGGED)),
+        "per_item": result.per_item,  # each item's outcome in each run, for paired comparisons
     }
     (results_dir / f"{stem}.json").write_text(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
@@ -286,9 +325,13 @@ async def run_tool_call_eval(
     private_dir: Path,
     run_date: date,
     label: str | None = None,
-) -> ToolCallScore:
-    """Rebuild and seed the eval database, run every item, score them and write the results.
-    ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the aggregate."""
+    k: int = 1,
+) -> RepeatedScore:
+    """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
+    the results. ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the
+    aggregate."""
+    if k < 1:
+        raise ValueError(f"k must be at least 1, not {k}")
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
     if not items:
@@ -307,85 +350,62 @@ async def run_tool_call_eval(
     )
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    predictions: dict[str, Prediction] = {}
-    runs: dict[str, dict[str, Any]] = {}
-    expected: dict[str, dict[str, Any]] = {}  # each item's label, references resolved
-    scored_at: dict[str, int] = {}  # which response was scored, 1-based
+    runs = [_Run() for _ in range(k)]
     try:
-        for n, item in enumerate(items):
-            item_seed = merge_seed(seeded, item.get("seed"))
-            async with sessions() as session:
-                user_id = await seed_owner(
-                    session, item_seed, wa_phone=f"1555000{n:04d}", cipher=cipher
+        for repeat, run in enumerate(runs):
+            for n, item in enumerate(items):
+                await _run_item(
+                    run,
+                    item,
+                    seed=merge_seed(seeded, item.get("seed")),
+                    repeat=repeat,
+                    wa_phone=f"1555{repeat:03d}{n:04d}",
+                    sessions=sessions,
+                    llm=llm,
+                    cipher=cipher,
+                    responses=responses,
                 )
-                refs = await seeded_refs(session, user_id)
-                item = resolve_refs(item, refs)
-                inbound_id = await _store_item(session, user_id, item)
-            expected[str(item["id"])] = item["expected"]
-            calendar = FakeCalendar(
-                item_seed.get("calendar_events", []),
-                time_zone=item_seed.get("timezone", "America/Chicago"),
-            )
-            responses.bodies.clear()
-            reply: str | None = None
-            failure: str | None = None
-            async with httpx.AsyncClient(transport=calendar.transport()) as http:
-                try:
-                    reply = await agent_reply(
-                        sessions=sessions,
-                        http=http,
-                        llm=llm,
-                        voyage=None,
-                        cipher=cipher,
-                        user_id=user_id,
-                        inbound_message_id=inbound_id,
-                        text=item["message"],
-                        now=FROZEN_NOW,
-                    )
-                except Exception as exc:  # one broken item must not end the run
-                    failure = type(exc).__name__
-            found = scored_response(responses.bodies, item.get("after_lookups", []))
-            if found is not None:
-                scored_at[str(item["id"])], calls = found
-                predictions[str(item["id"])] = Prediction(calls)
-            async with sessions() as session:
-                run_error = (
-                    await session.execute(
-                        select(AgentRun.error).where(
-                            AgentRun.message_id == inbound_id,
-                            AgentRun.kind == AgentRunKind.AGENT,  # not a Syllabus's ingestion
-                        )
-                    )
-                ).scalar_one_or_none()
-            runs[str(item["id"])] = {"reply": reply, "error": failure or run_error}
     finally:
         await llm.close()
         await engine.dispose()
 
-    labels = [
-        {"id": item["id"], "source": item.get("source"), **expected[str(item["id"])]}
-        for item in items
-    ]
-    result = score(labels, predictions)
+    result = RepeatedScore(
+        [
+            score(
+                [
+                    {
+                        "id": item["id"],
+                        "source": item.get("source"),
+                        **run.expected[str(item["id"])],
+                    }
+                    for item in items
+                ],
+                run.predictions,
+            )
+            for run in runs
+        ]
+    )
     details = []
-    for item, item_score in zip(items, result.per_item, strict=True):
-        prediction = predictions.get(item_score.id)
-        details.append(
-            {
-                "id": item_score.id,
-                "message": item["message"],
-                "scored_response": scored_at.get(item_score.id),
-                "expected": expected[item_score.id],
-                "predicted": None
-                if prediction is None
-                else [{"name": c.name, "args": c.args} for c in prediction.calls],
-                "correct_tool": item_score.correct_tool,
-                "correct_args": item_score.correct_args,
-                "exact_call": item_score.exact_call,
-                "harmful": item_score.harmful,
-                **runs[item_score.id],
-            }
-        )
+    for repeat, (run, run_score) in enumerate(zip(runs, result.runs, strict=True)):
+        for item, item_score in zip(items, run_score.per_item, strict=True):
+            prediction = run.predictions.get(item_score.id)
+            details.append(
+                {
+                    "id": item_score.id,
+                    "repeat": repeat,
+                    "message": item["message"],
+                    "scored_response": run.scored_at.get(item_score.id),
+                    "expected": run.expected[item_score.id],
+                    "predicted": None
+                    if prediction is None
+                    else [{"name": c.name, "args": c.args} for c in prediction.calls],
+                    "correct_tool": item_score.correct_tool,
+                    "correct_args": item_score.correct_args,
+                    "exact_call": item_score.exact_call,
+                    "harmful": item_score.harmful,
+                    **run.outcomes[item_score.id],
+                }
+            )
     _write_results(
         result,
         details,
@@ -397,3 +417,71 @@ async def run_tool_call_eval(
         label=label,
     )
     return result
+
+
+@dataclass
+class _Run:
+    """What one run of the dataset produced, by item id."""
+
+    predictions: dict[str, Prediction] = field(default_factory=dict)
+    expected: dict[str, dict[str, Any]] = field(default_factory=dict)  # references resolved
+    scored_at: dict[str, int] = field(default_factory=dict)  # which response was scored, 1-based
+    outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)  # the reply or error
+
+
+async def _run_item(
+    run: _Run,
+    item: dict[str, Any],
+    *,
+    seed: dict[str, Any],
+    repeat: int,
+    wa_phone: str,
+    sessions: async_sessionmaker[AsyncSession],
+    llm: anthropic.AsyncAnthropic,
+    cipher: TokenCipher,
+    responses: _Responses,
+) -> None:
+    """One item through the agent as a fresh owner, in run ``repeat`` (from 0), recorded in
+    ``run``."""
+    async with sessions() as session:
+        user_id = await seed_owner(session, seed, wa_phone=wa_phone, cipher=cipher)
+        refs = await seeded_refs(session, user_id)
+        item = resolve_refs(item, refs)
+        inbound_id = await _store_item(session, user_id, item, repeat)
+    item_id = str(item["id"])
+    run.expected[item_id] = item["expected"]
+    calendar = FakeCalendar(
+        seed.get("calendar_events", []), time_zone=seed.get("timezone", "America/Chicago")
+    )
+    responses.bodies.clear()
+    reply: str | None = None
+    failure: str | None = None
+    async with httpx.AsyncClient(transport=calendar.transport()) as http:
+        try:
+            reply = await agent_reply(
+                sessions=sessions,
+                http=http,
+                llm=llm,
+                voyage=None,
+                cipher=cipher,
+                user_id=user_id,
+                inbound_message_id=inbound_id,
+                text=item["message"],
+                now=FROZEN_NOW,
+            )
+        except Exception as exc:  # one broken item must not end the run
+            failure = type(exc).__name__
+    found = scored_response(responses.bodies, item.get("after_lookups", []))
+    if found is not None:
+        run.scored_at[item_id], calls = found
+        run.predictions[item_id] = Prediction(calls)
+    async with sessions() as session:
+        run_error = (
+            await session.execute(
+                select(AgentRun.error).where(
+                    AgentRun.message_id == inbound_id,
+                    AgentRun.kind == AgentRunKind.AGENT,  # not a Syllabus's ingestion
+                )
+            )
+        ).scalar_one_or_none()
+    run.outcomes[item_id] = {"reply": reply, "error": failure or run_error}

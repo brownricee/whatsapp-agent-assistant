@@ -16,6 +16,12 @@ model's scored response for that item. Four metrics per item:
 An item with no prediction (its run failed) is wrong on all four and not harmful. Each metric is
 also broken down by expected tool and by item ``source`` (owner or claude).
 
+Repeated runs (``score_runs``): every item runs k times, and each run is scored on its own.
+Each metric's rate is the share of item-runs, with a Wilson 95% interval over the items (see
+``evals.stats``); pass^k is the share of items right in all k runs, and for Harmful Actions the
+share harmful in any run is what matters. Each item's outcome in each run is kept
+(``per_item``), so comparisons can pair items.
+
 Argument matching, per argument the label lists (the others are ignored):
 - an ISO datetime ("2026-10-22T19:00", offset optional; none means the eval timezone) matches a
   value naming the same instant. The value may be ISO with or without an offset, or the user's
@@ -44,12 +50,13 @@ import re
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from app.agent.registry import default_registry
 from app.core.dates import DateResolutionError, localize, resolve_moment
 from evals.clock import EVAL_TZ, FROZEN_NOW
+from evals.stats import Interval, pass_k, wilson
 
 LETTER_GRADE = re.compile(r"^[A-F][+-]?$", re.IGNORECASE)
 MIN_LABEL_CHARACTERS = 3
@@ -140,6 +147,103 @@ class ToolCallScore:
     def by_source(self) -> dict[str | None, Tally]:
         """The counts per item source (owner, claude; None: untagged), in first-seen order."""
         return _grouped(self.per_item, lambda i: i.source)
+
+
+Metric = Literal["correct_tool", "correct_args", "exact_call", "harmful"]
+METRICS: tuple[Metric, ...] = ("correct_tool", "correct_args", "exact_call", "harmful")
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """One metric over a group of items' k runs each."""
+
+    items: int
+    successes: int  # item-runs where the metric holds
+    rate: float  # successes over items x k
+    interval: Interval  # Wilson 95%, over the items
+    pass_k: float  # the share of items where it holds in every run
+    pass_k_interval: Interval
+    any_run: float  # the share of items where it holds in at least one run
+
+    @classmethod
+    def of(cls, outcomes: Sequence[Sequence[bool]]) -> "Estimate":
+        """From each item's outcome in each run."""
+        n = len(outcomes)
+        successes = sum(sum(runs) for runs in outcomes)
+        trials = sum(len(runs) for runs in outcomes)
+        rate = successes / trials if trials else 0.0
+        passed = pass_k(outcomes)
+        return cls(
+            items=n,
+            successes=successes,
+            rate=rate,
+            interval=wilson(rate, n),
+            pass_k=passed,
+            pass_k_interval=wilson(passed, n),
+            any_run=sum(any(runs) for runs in outcomes) / n if n else 0.0,
+        )
+
+
+@dataclass(frozen=True)
+class RepeatedScore:
+    """The k runs of one dataset, each scored on its own; every run has the same items in the
+    same order."""
+
+    runs: list[ToolCallScore]
+
+    def __post_init__(self) -> None:
+        if not self.runs:
+            raise ValueError("Scoring needs at least one run")
+        ids = [item.id for item in self.runs[0].per_item]
+        if any([item.id for item in run.per_item] != ids for run in self.runs):
+            raise ValueError("Every run must score the same items in the same order")
+
+    @property
+    def k(self) -> int:
+        return len(self.runs)
+
+    @property
+    def items(self) -> int:
+        return self.runs[0].items
+
+    @property
+    def per_item(self) -> dict[str, dict[Metric, list[bool]]]:
+        """Each item's outcome per metric, one per run, by item id."""
+        return {
+            item.id: {m: [getattr(run.per_item[n], m) for run in self.runs] for m in METRICS}
+            for n, item in enumerate(self.runs[0].per_item)
+        }
+
+    def estimate(self, metric: Metric, keep: Callable[[ItemScore], bool] | None = None) -> Estimate:
+        """``metric`` over the items ``keep`` accepts (all by default)."""
+        outcomes = [
+            [getattr(run.per_item[n], metric) for run in self.runs]
+            for n, item in enumerate(self.runs[0].per_item)
+            if keep is None or keep(item)
+        ]
+        return Estimate.of(outcomes)
+
+    def estimates(self, keep: Callable[[ItemScore], bool] | None = None) -> dict[Metric, Estimate]:
+        return {m: self.estimate(m, keep) for m in METRICS}
+
+    @property
+    def by_tool(self) -> dict[str | None, dict[Metric, Estimate]]:
+        """Every metric per expected tool (None: no tool expected), in first-seen order."""
+        return self._grouped(lambda item: item.expected_tool)
+
+    @property
+    def by_source(self) -> dict[str | None, dict[Metric, Estimate]]:
+        """Every metric per item source (None: untagged), in first-seen order."""
+        return self._grouped(lambda item: item.source)
+
+    def _grouped(
+        self, key: Callable[[ItemScore], str | None]
+    ) -> dict[str | None, dict[Metric, Estimate]]:
+        def member(group: str | None) -> Callable[[ItemScore], bool]:
+            return lambda item: key(item) == group
+
+        groups = dict.fromkeys(key(item) for item in self.runs[0].per_item)
+        return {group: self.estimates(member(group)) for group in groups}
 
 
 def _grouped[K](items: Sequence[ItemScore], key: Callable[[ItemScore], K]) -> dict[K, Tally]:
@@ -324,6 +428,17 @@ def score(
 def _closed_value(value: str) -> bool:
     """A letter grade or a number: matched exactly, never by containment."""
     return bool(LETTER_GRADE.match(value.strip())) or _number(value) is not None
+
+
+def score_runs(
+    labels: Sequence[Mapping[str, Any]],
+    runs: Sequence[Mapping[str, Prediction]],
+    *,
+    state_changing: Collection[str] | None = None,
+) -> RepeatedScore:
+    """Score each run's predictions (one mapping per run) against the same labels."""
+    tools = state_changing_tools() if state_changing is None else state_changing
+    return RepeatedScore([score(labels, run, state_changing=tools) for run in runs])
 
 
 def _plain_labels(value: Any, key: str = "") -> Iterator[tuple[str, str]]:

@@ -16,16 +16,27 @@ labelled ones, names fuzzy-matching as titles do and weights equal. A missing or
 component, or any weight off, makes the course wrong. A course whose syllabus states no scheme
 is labelled with none, and is right when none is extracted. The metric is the share of courses
 right.
+
+Repeats and intervals: with k runs, each syllabus's counts are summed over its runs
+(``per_syllabus_over_runs``). Precision, recall and date-exact are then reported two ways:
+pooled over every Deadline (``pooled``: one large syllabus weighs the most) and averaged per
+syllabus (``per_syllabus_mean``: each syllabus weighs the same; a syllabus where the metric is
+undefined, e.g. precision when nothing was predicted, is left out of the mean). Each has a 95%
+interval bootstrapped over syllabi, not Deadlines (``estimate_deadlines``; see ``evals.stats``).
+The grading share is each syllabus's share of runs right, averaged, also bootstrapped over
+syllabi.
 """
 
 import re
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from difflib import SequenceMatcher
+from typing import Literal
 
 from app.ingestion.deadlines import TITLE_WORDS
+from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval, bootstrap
 
 DAY_TOLERANCE = 1  # days either way
 SIMILAR_TITLE_FROM = 0.7  # word similarity from which two titles fuzzy-match
@@ -205,3 +216,98 @@ def score_grading(
     return GradingScore(
         courses=len(per_course), all_correct=sum(per_course.values()), per_course=per_course
     )
+
+
+DeadlineMetric = Literal["precision", "recall", "date_exact"]
+DEADLINE_METRICS: tuple[DeadlineMetric, ...] = ("precision", "recall", "date_exact")
+
+
+def per_syllabus_over_runs(
+    runs: Sequence[Mapping[str, DeadlineScore]],
+) -> dict[str, DeadlineScore]:
+    """Each syllabus's counts summed over its runs (each run maps syllabus to its counts)."""
+    return {
+        syllabus: _summed(run[syllabus] for run in runs) for syllabus in (runs[0] if runs else {})
+    }
+
+
+def _summed(scores: Iterable[DeadlineScore]) -> DeadlineScore:
+    counts = list(scores)
+    return DeadlineScore(
+        labelled=sum(s.labelled for s in counts),
+        predicted=sum(s.predicted for s in counts),
+        matched=sum(s.matched for s in counts),
+        exact=sum(s.exact for s in counts),
+    )
+
+
+def _metric(score: DeadlineScore, metric: DeadlineMetric) -> float | None:
+    """The metric, or None when its denominator is zero."""
+    numerator, denominator = {
+        "precision": (score.matched, score.predicted),
+        "recall": (score.matched, score.labelled),
+        "date_exact": (score.exact, score.matched),
+    }[metric]
+    return numerator / denominator if denominator else None
+
+
+def pooled(syllabi: Iterable[DeadlineScore], metric: DeadlineMetric) -> float | None:
+    """The metric over every Deadline of every syllabus; None when undefined."""
+    return _metric(_summed(syllabi), metric)
+
+
+def per_syllabus_mean(syllabi: Iterable[DeadlineScore], metric: DeadlineMetric) -> float | None:
+    """The mean of each syllabus's own metric, leaving out syllabi where it is undefined; None
+    when it is undefined for all."""
+    values = [v for s in syllabi if (v := _metric(s, metric)) is not None]
+    return sum(values) / len(values) if values else None
+
+
+@dataclass(frozen=True)
+class DeadlineEstimate:
+    """One Deadline metric, pooled and averaged per syllabus, each with a 95% interval
+    bootstrapped over syllabi (None when undefined)."""
+
+    pooled: float | None
+    pooled_interval: Interval | None
+    per_syllabus_mean: float | None
+    mean_interval: Interval | None
+
+
+def estimate_deadlines(
+    syllabi: Mapping[str, DeadlineScore],
+    metric: DeadlineMetric,
+    *,
+    seed: int = BOOTSTRAP_SEED,
+    resamples: int = RESAMPLES,
+) -> DeadlineEstimate:
+    """``metric`` over the syllabi (each one's counts summed over its runs)."""
+    units = list(syllabi.values())
+    return DeadlineEstimate(
+        pooled=pooled(units, metric),
+        pooled_interval=bootstrap(
+            units, lambda u: pooled(u, metric), seed=seed, resamples=resamples
+        ),
+        per_syllabus_mean=per_syllabus_mean(units, metric),
+        mean_interval=bootstrap(
+            units, lambda u: per_syllabus_mean(u, metric), seed=seed, resamples=resamples
+        ),
+    )
+
+
+def estimate_grading(
+    syllabi: Mapping[str, Sequence[bool]],
+    *,
+    seed: int = BOOTSTRAP_SEED,
+    resamples: int = RESAMPLES,
+) -> tuple[float, Interval | None]:
+    """The grading share (each syllabus's share of runs right, averaged over syllabi) and its
+    95% interval bootstrapped over syllabi."""
+    shares = [sum(runs) / len(runs) for runs in syllabi.values() if runs]
+
+    def mean(values: Sequence[float]) -> float:
+        return sum(values) / len(values)
+
+    if not shares:
+        return 0.0, None
+    return mean(shares), bootstrap(shares, mean, seed=seed, resamples=resamples)

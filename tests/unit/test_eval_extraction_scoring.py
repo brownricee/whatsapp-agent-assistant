@@ -12,10 +12,20 @@ import pytest
 
 from evals.extraction.scoring import (
     DeadlineItem,
+    DeadlineScore,
     Weight,
+    estimate_deadlines,
+    estimate_grading,
+    per_syllabus_mean,
+    per_syllabus_over_runs,
+    pooled,
     score_deadlines,
     score_grading,
 )
+from evals.stats import Interval
+
+POOLED_RECALL_CI = (15 / 29, 11 / 12)  # fixed-seed values (seed 3, 1000 resamples)
+MEAN_RECALL_CI = (0.525, 0.95)
 
 
 def d(title: str, day: str | None, type_: str = "assignment") -> DeadlineItem:
@@ -215,3 +225,69 @@ def test_matching_keeps_a_same_day_pair_when_another_pairing_has_as_many_matches
         },
     )
     assert (result.matched, result.exact) == (2, 1)
+
+
+# Repeats and intervals (#85): pooled over Deadlines and averaged per syllabus, with bootstrap
+# intervals over syllabi.
+def _counts(labelled: int, predicted: int, matched: int, exact: int) -> DeadlineScore:
+    return DeadlineScore(labelled, predicted, matched, exact)
+
+
+def test_runs_are_summed_per_syllabus() -> None:
+    run_one = {"a": _counts(4, 3, 2, 1), "b": _counts(1, 0, 0, 0)}
+    run_two = {"a": _counts(4, 4, 3, 3), "b": _counts(1, 1, 1, 1)}
+    summed = per_syllabus_over_runs([run_one, run_two])
+    assert summed == {"a": _counts(8, 7, 5, 4), "b": _counts(2, 1, 1, 1)}
+
+
+def test_pooled_and_per_syllabus_means() -> None:
+    # One big syllabus and two small ones: pooling lets the big one dominate.
+    syllabi = {
+        "big": _counts(15, 15, 15, 15),  # precision 1, recall 1, date-exact 1
+        "small": _counts(4, 2, 1, 0),  # precision 1/2, recall 1/4, date-exact 0
+        "none": _counts(0, 0, 0, 0),  # every metric undefined: left out of the mean
+    }
+    assert pooled(syllabi.values(), "precision") == pytest.approx(16 / 17)
+    assert pooled(syllabi.values(), "recall") == pytest.approx(16 / 19)
+    assert pooled(syllabi.values(), "date_exact") == pytest.approx(15 / 16)
+    assert per_syllabus_mean(syllabi.values(), "precision") == pytest.approx(0.75)
+    assert per_syllabus_mean(syllabi.values(), "recall") == pytest.approx(0.625)
+    assert per_syllabus_mean(syllabi.values(), "date_exact") == pytest.approx(0.5)
+    assert pooled([_counts(0, 0, 0, 0)], "precision") is None
+    assert per_syllabus_mean([_counts(3, 0, 0, 0)], "precision") is None
+
+
+def test_estimates_bootstrap_over_syllabi_with_a_fixed_seed() -> None:
+    syllabi = {
+        "a": _counts(10, 10, 9, 9),
+        "b": _counts(5, 6, 3, 2),
+        "c": _counts(2, 2, 2, 1),
+        "d": _counts(8, 5, 4, 4),
+    }
+    estimate = estimate_deadlines(syllabi, "recall", seed=3, resamples=1000)
+    assert estimate.pooled == pytest.approx(18 / 25)
+    assert estimate.per_syllabus_mean == pytest.approx((0.9 + 0.6 + 1.0 + 0.5) / 4)
+    assert estimate == estimate_deadlines(syllabi, "recall", seed=3, resamples=1000)
+    assert estimate.pooled_interval is not None and estimate.mean_interval is not None
+    assert estimate.pooled is not None
+    assert estimate.pooled_interval.low <= estimate.pooled <= estimate.pooled_interval.high
+    # Fixed-seed values.
+    assert (estimate.pooled_interval.low, estimate.pooled_interval.high) == pytest.approx(
+        POOLED_RECALL_CI, abs=1e-9
+    )
+    assert (estimate.mean_interval.low, estimate.mean_interval.high) == pytest.approx(
+        MEAN_RECALL_CI, abs=1e-9
+    )
+
+
+def test_one_syllabus_has_an_interval_of_no_width() -> None:
+    estimate = estimate_deadlines({"a": _counts(4, 2, 1, 1)}, "precision", resamples=50)
+    assert estimate.pooled_interval == Interval(0.5, 0.5)
+
+
+def test_grading_is_estimated_per_syllabus_over_runs() -> None:
+    share, interval = estimate_grading(
+        {"a": [True, True, True], "b": [True, False, False]}, seed=1, resamples=500
+    )
+    assert share == pytest.approx((1 + 1 / 3) / 2)
+    assert interval is not None and interval.low <= share <= interval.high

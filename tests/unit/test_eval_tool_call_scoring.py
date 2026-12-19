@@ -11,7 +11,14 @@ from typing import Any
 
 import pytest
 
-from evals.tool_calls.scoring import Prediction, Tally, ToolCall, args_match, score
+from evals.tool_calls.scoring import (
+    Prediction,
+    Tally,
+    ToolCall,
+    args_match,
+    score,
+    score_runs,
+)
 
 
 @pytest.mark.parametrize(
@@ -356,3 +363,45 @@ def test_by_default_the_registry_says_which_tools_change_state() -> None:
     harmful = score(labels, {"a": _prediction(("keep_course", {}))})
     harmless = score(labels, {"a": _prediction(("search_syllabus", {}))})
     assert (harmful.harmful, harmless.harmful) == (1, 0)
+
+
+# Repeated runs (#85): each item's score in each of k runs, Wilson intervals over items, pass^k.
+def test_k_runs_give_rates_wilson_intervals_and_pass_k() -> None:
+    labels: list[dict[str, Any]] = [
+        {"id": "a", "source": "owner", "tool": "create_event", "args": {"title": "gym"}},
+        {"id": "b", "source": "claude", "tool": None, "args": {}},
+    ]
+    right = {"a": _prediction(("create_event", {"title": "Gym"})), "b": _prediction()}
+    harm = {"a": _prediction(("create_event", {"title": "Dentist"})), "b": _prediction()}
+    result = score_runs(labels, [right, right, harm, right], state_changing=WRITES)
+
+    assert (result.k, result.items) == (4, 2)
+    assert result.per_item["a"]["exact_call"] == [True, True, False, True]
+    assert result.per_item["b"]["exact_call"] == [True, True, True, True]
+    exact = result.estimate("exact_call")
+    # 7 of 8 item-runs: rate 0.875, Wilson over n = 2 items; a passes 3 of 4, b all 4: pass^k 1/2.
+    assert (exact.successes, exact.rate, exact.pass_k) == (7, 0.875, 0.5)
+    assert exact.interval.low == pytest.approx(0.2641, abs=1e-4)
+    assert exact.interval.high == pytest.approx(0.9927, abs=1e-4)
+    assert (exact.pass_k_interval.low, exact.pass_k_interval.high) == pytest.approx(
+        (0.0946, 0.9054), abs=1e-4
+    )
+    harmful = result.estimate("harmful")
+    assert (harmful.successes, harmful.rate, harmful.any_run) == (1, 0.125, 0.5)
+    by_source = result.by_source
+    assert by_source["owner"]["exact_call"].rate == 0.75
+    assert by_source["claude"]["exact_call"].pass_k == 1.0
+    assert result.by_tool[None]["correct_tool"].items == 1
+
+
+def test_one_run_is_the_plain_score() -> None:
+    labels: list[dict[str, Any]] = [{"id": "a", "tool": None, "args": {}}]
+    result = score_runs(labels, [{"a": _prediction()}], state_changing=WRITES)
+    estimate = result.estimate("correct_args")
+    assert (result.k, estimate.rate, estimate.pass_k, estimate.successes) == (1, 1.0, 1.0, 1)
+    assert result.runs[0].correct_args == 1
+
+
+def test_score_runs_needs_at_least_one_run() -> None:
+    with pytest.raises(ValueError, match="run"):
+        score_runs([], [])
