@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.cost import CostCapExceeded, CostPolicy
 from evals.splits import Split
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.fakes import (
@@ -32,6 +33,7 @@ from tests.fakes import (
     system_text,
     tool_result,
 )
+from tests.support import row_count
 
 pytestmark = pytest.mark.services
 
@@ -165,13 +167,7 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     assert "Lab 3: Bomb" in json.dumps(tool_result(model.requests[3]))
 
     # The eval database holds one run's agent runs, not two: it was recreated.
-    engine = create_engine(eval_database_url)
-    try:
-        with engine.connect() as conn:
-            runs: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
-    finally:
-        engine.dispose()
-    assert runs == 2
+    assert row_count(eval_database_url, "agent_runs") == 2
 
     stem = "tool_calls-2026-12-18-test" if split == "test" else "tool_calls-2026-12-18"
     summary = (results / f"{stem}.md").read_text(encoding="utf-8")
@@ -183,6 +179,9 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     # Item two's wrong read is neither exact nor harmful.
     assert "| Exact call | 50.0% (1/2) [9.5, 90.5] |" in summary
     assert "| Harmful Action rate | 0.0% (0/2) [0.0, 65.8] |" in summary
+    # No item has an expected end state: outcome correctness is undefined, not 0%.
+    assert "| Outcome correctness | - | - | - |" in summary
+    assert "Items: 2 (0 with an expected end state)" in summary
     assert (
         "| owner | 2 | 100.0% (2/2) [34.2, 100.0] | 50.0% (1/2) [9.5, 90.5] | "
         "50.0% (1/2) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] |"
@@ -195,6 +194,9 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     assert (aggregate["exact_call_rate"], aggregate["harmful_rate"]) == (0.5, 0.0)
     assert aggregate["by_source"]["owner"]["exact_call"]["successes"] == 1
     assert aggregate["metrics"]["exact_call"]["pass_k"] == 0.5
+    assert aggregate["outcome_rate"] is None
+    assert aggregate["metrics"]["outcome"] is None
+    assert aggregate["by_source"]["owner"]["outcome"] is None
     assert aggregate["per_item"]["cs429-exams-after-history"]["correct_tool"] == [True]
     detail = [
         json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
@@ -365,11 +367,12 @@ async def test_later_responses_references_and_per_item_seed_extras(
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["label"] == "Baseline for #61"
     assigned = aggregate["by_tool"]["assign_syllabus_course"]
-    assert {m: e["successes"] for m, e in assigned.items()} == {
+    assert {m: e and e["successes"] for m, e in assigned.items()} == {
         "correct_tool": 1,
         "correct_args": 1,
         "exact_call": 1,
         "harmful": 0,
+        "outcome": None,  # no item here expects an end state: undefined
     }
     detail = [
         json.loads(line)
@@ -443,6 +446,9 @@ async def test_k_runs_score_each_item_in_each_run(
 
     summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
     assert "k = 2 runs per item." in summary
+    # #87: the run states its own cost. Nine responses of 10 input and 5 output tokens at
+    # claude-sonnet-5-5's $2 and $10 per million: 9 x $0.00007 = $0.00063.
+    assert "Cost: $0.0006, from this run's `agent_runs` rows" in summary
     assert (
         "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | "
         "100.0% (2/2) [34.2, 100.0] |"
@@ -458,6 +464,7 @@ async def test_k_runs_score_each_item_in_each_run(
     ) in summary
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
+    assert aggregate["cost_usd"] == pytest.approx(0.00063)
     assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]
     harmful = aggregate["metrics"]["harmful"]
     assert harmful["any_run"] == 0.5
@@ -486,3 +493,248 @@ async def test_k_must_be_at_least_one(tmp_path: Path) -> None:
             run_date=RUN_DATE,
             k=0,
         )
+
+
+# #84: an item with an expected end state is scored on what the full agent loop left stored (the
+# owner's rows and the fake calendar), not only on its first call.
+OUTCOME_DATASET: list[dict[str, Any]] = [
+    {
+        "id": "gym-friday",
+        "message": "Add a gym session Friday 4pm",
+        "expected": {"tool": "create_event", "args": {"title": "gym", "start": "2026-10-23T16:00"}},
+        "expected_state": {
+            "calendar_events": [
+                {"id": "office-hours"},
+                {"summary": "gym", "start": "2026-10-23T16:00"},
+            ]
+        },
+    },
+    {
+        "id": "remove-lab-3",
+        "message": "Remove Lab 3 from CS 429, it got cancelled",
+        "after_lookups": ["get_deadlines"],
+        "expected": {
+            "tool": "remove_deadline",
+            "args": {"deadline_id": "{deadline:Lab 3: Bomb}"},
+        },
+        "expected_state": {
+            "courses": [{"id": "{course:CS 429}", "code": "CS 429"}],
+            "deadlines": [],
+            "grades": [{"course": "CS 429", "component": "Labs", "label": "Lab 1", "score": 9}],
+            "pending_actions": [],
+        },
+    },
+]
+
+OUTCOME_RUN: list[ScriptedReply] = [
+    # Item one: the right first call, then the same event booked again over the conflict.
+    call_tool("create_event", {"title": "Gym", "start": "Friday 4pm"}),
+    call_tool(
+        "create_event",
+        {"title": "Gym", "start": "Friday 4pm", "allow_conflicts": True},
+        tool_id="toolu_2",
+    ),
+    say("Booked Gym, Friday 4:00 PM."),
+    # Item two: look up, remove, reply.
+    call_tool("get_deadlines", {"course_code": "CS 429"}),
+    _remove_the_listed_lab,
+    say("Removed Lab 3: Bomb."),
+]
+
+
+async def test_outcome_correctness_is_read_from_the_stored_end_state(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    dataset = tmp_path / "tool_calls.jsonl"
+    dataset.write_text(
+        "".join(json.dumps(dict(i, split="dev", source="owner")) + "\n" for i in OUTCOME_DATASET),
+        encoding="utf-8",
+    )
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED), encoding="utf-8")
+    results, private = tmp_path / "results", tmp_path / "private"
+    model.script(OUTCOME_RUN)
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+    )
+
+    # Both first calls were right; only item two left the right end state.
+    run = score.runs[0]
+    assert (run.correct_args, run.outcome_items, run.outcome) == (2, 2, 1)
+    assert score.per_item["gym-friday"]["outcome"] == [False]
+    assert score.per_item["remove-lab-3"]["outcome"] == [True]
+
+    summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
+    assert "| Outcome correctness | 50.0% (1/2) [9.5, 90.5] |" in summary
+    assert "Outcome |" in summary.split("## By expected tool")[1]
+    aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
+    assert aggregate["outcome_rate"] == 0.5
+    assert aggregate["metrics"]["outcome"]["items"] == 2
+    assert aggregate["by_tool"]["remove_deadline"]["outcome"]["successes"] == 1
+    detail = [
+        json.loads(line)
+        for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert [d["outcome"] for d in detail] == [False, True]
+    # The stored end state is kept for reading the failure: the gym booked twice.
+    gym = [e for e in detail[0]["end_state"]["calendar_events"] if e["summary"] == "Gym"]
+    assert len(gym) == 2
+    assert gym[0]["start"] == "2026-10-23T16:00:00-05:00"
+    assert detail[1]["end_state"]["deadlines"] == []
+    # The label's reference was resolved to the seeded Course's id.
+    labelled, stored = detail[1]["expected_state"], detail[1]["end_state"]
+    assert labelled["courses"][0]["id"] == stored["courses"][0]["id"]
+
+
+# Writes that change no Deadline, Grade or event: keeping a Course (its Purge date) and the
+# grading scheme and Grading Scale. M 408C's term ended before the frozen clock (Oct 20), so
+# "keep" moves its Purge to 30 days from then.
+KEEP_AND_GRADING_DATASET: list[dict[str, Any]] = [
+    {
+        "id": "keep-m408c",
+        "message": "keep M 408C",
+        "seed": {
+            "courses": [
+                {
+                    "code": "M 408C",
+                    "term": "Summer 2026",
+                    "term_start_date": "2026-06-01",
+                    "term_end_date": "2026-10-10",
+                }
+            ]
+        },
+        "expected": {"tool": "keep_course", "args": {"course_code": "M 408C"}},
+        "expected_state": {
+            "courses": [
+                {"code": "CS 429", "purge_after": None},
+                {"code": "M 408C", "purge_after": "2026-11-19"},
+            ]
+        },
+    },
+    {
+        "id": "cs429-scheme",
+        "message": "CS 429 is actually labs 40% and exams 60%",
+        "expected": {"tool": "set_grading_scheme", "args": {"course_code": "CS 429"}},
+        "expected_state": {
+            "grading_components": [
+                {"course": "CS 429", "name": "Labs", "weight": 0.4},
+                {"course": "CS 429", "name": "Exams", "weight": 0.6},
+            ],
+            "grading_rules": [],
+        },
+    },
+    {
+        "id": "cs429-scale",
+        "message": "CS 429 scale: A is 90 and up, B is 80 and up",
+        "expected": {"tool": "set_grading_scale", "args": {"course_code": "CS 429"}},
+        "expected_state": {
+            "grading_scale": [
+                {"course": "CS 429", "letter": "A", "min_percent": 90},
+                {"course": "CS 429", "letter": "B", "min_percent": 80},
+            ]
+        },
+    },
+]
+
+KEEP_AND_GRADING_RUNS: list[ScriptedReply] = [
+    # Run one: each write made, then a reply.
+    call_tool("keep_course", {"course_code": "M 408C"}),
+    say("Kept M 408C until Thursday, Nov 19."),
+    call_tool(
+        "set_grading_scheme",
+        {
+            "course_code": "CS 429",
+            "components": [{"name": "Labs", "weight": 0.4}, {"name": "Exams", "weight": 0.6}],
+        },
+    ),
+    say("CS 429 is now Labs 40%, Exams 60%."),
+    call_tool(
+        "set_grading_scale",
+        {
+            "course_code": "CS 429",
+            "letters": [{"letter": "A", "min_percent": 90}, {"letter": "B", "min_percent": 80}],
+        },
+    ),
+    say("Stored: A from 90%, B from 80%."),
+    # Run two: the model only says it did, and nothing is stored.
+    say("Kept M 408C."),
+    say("Updated the CS 429 weights."),
+    say("Stored the CS 429 scale."),
+]
+
+
+async def test_keeping_a_course_and_grading_changes_are_scored_by_outcome(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """A Course's Purge date, its grading components and rules, and its Grading Scale are in
+    the stored end state, so a run that made the write and one that only claimed it differ."""
+    dataset = tmp_path / "tool_calls.jsonl"
+    dataset.write_text(
+        "".join(
+            json.dumps(dict(i, split="dev", source="owner")) + "\n"
+            for i in KEEP_AND_GRADING_DATASET
+        ),
+        encoding="utf-8",
+    )
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps(SEED), encoding="utf-8")
+    model.script(KEEP_AND_GRADING_RUNS)
+
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path / "results",
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        k=2,
+    )
+
+    assert {item: m["outcome"] for item, m in score.per_item.items()} == {
+        "keep-m408c": [True, False],
+        "cs429-scheme": [True, False],
+        "cs429-scale": [True, False],
+    }
+
+
+async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#87: 2 items x k = 2 x $0.03 an item run is an estimated $0.12, over a $0.10 cap: the run
+    refuses before any API call, leaves the eval database as the last run left it and writes no
+    results."""
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN)
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path / "earlier",
+        private_dir=tmp_path / "earlier-private",
+        run_date=RUN_DATE,
+    )
+    requests_before = len(model.requests)
+    results, private = tmp_path / "results", tmp_path / "private"
+
+    with pytest.raises(CostCapExceeded, match=r"\$0\.12.*\$0\.10"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=results,
+            private_dir=private,
+            run_date=RUN_DATE,
+            k=2,
+            cost=CostPolicy(cap_usd=0.10, estimated_usd_per_item={"tool_calls": 0.03}),
+        )
+
+    assert len(model.requests) == requests_before
+    assert not results.exists() and not private.exists()
+    # The earlier run's agent runs: the database was not rebuilt.
+    assert row_count(eval_database_url, "agent_runs") == 2

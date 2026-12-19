@@ -18,7 +18,13 @@ from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
 from evals.qa.runner import QUESTIONS, load_questions
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
-from evals.tool_calls.runner import DATASET, load_dataset
+from evals.tool_calls.end_state import FIELDS as END_STATE_FIELDS
+from evals.tool_calls.runner import (
+    DATASET,
+    check_expected_states,
+    load_dataset,
+    missing_expected_states,
+)
 from evals.tool_calls.scoring import underspecific_labels
 
 REFERENCE = re.compile(r"^\{(deadline|course|syllabus):(.+)\}$")
@@ -73,8 +79,10 @@ def test_every_item_expects_a_real_tool_and_its_real_arguments(
         assert set(item.get("after_lookups", [])) <= read_only, item["id"]
         expected = item["expected"]
         assert expected["tool"] not in item.get("after_lookups", []), item["id"]
+        assert set(expected.get("later_tools", [])) <= set(schemas), item["id"]
         if expected["tool"] is None:
             assert not expected.get("args"), item["id"]
+            assert not expected.get("later_tools"), item["id"]
             continue
         assert expected["tool"] in schemas, item["id"]
         properties = schemas[expected["tool"]].get("properties", {})
@@ -90,9 +98,75 @@ def test_every_reference_names_exactly_one_seeded_row(items: list[dict[str, Any]
     seed = load_seed(SEED)
     for item in items:
         names = _seeded_names(merge_seed(seed, item.get("seed")))
-        used = _references(item["expected"]) + _references(item.get("pending_action", {}))
+        used = (
+            _references(item["expected"])
+            + _references(item.get("pending_action", {}))
+            + _references(item.get("expected_state", {}))
+        )
         for ref in used:
             assert names[ref] == 1, (item["id"], ref)
+
+
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_expected_end_states_name_real_kinds_and_fields(items: list[dict[str, Any]]) -> None:
+    """#84: an expected end state lists only the kinds and fields the runner reads back."""
+    for item in items:
+        state = item.get("expected_state")
+        if state is None:
+            continue
+        assert state and set(state) <= set(END_STATE_FIELDS), item["id"]
+        for kind, rows in state.items():
+            assert isinstance(rows, list), (item["id"], kind)
+            for row in rows:
+                assert row and set(row) <= END_STATE_FIELDS[kind], (item["id"], kind, row)
+
+
+def test_every_state_changing_test_set_item_has_an_expected_end_state() -> None:
+    """#84: outcome correctness must cover every Test Set item that changes state."""
+    assert missing_expected_states(locked_items(TEST_TOOLS)) == []
+
+
+def test_a_write_anywhere_in_an_item_needs_a_non_empty_expected_end_state() -> None:
+    """A read then a change ("what's my Lab 2 grade, and record 9/10 for Lab 3") changes state
+    though its first expected step is a read; an empty end state checks nothing."""
+    items: list[dict[str, Any]] = [
+        {"id": "read-only", "expected": {"tool": "get_grades"}},
+        {"id": "no-tool", "expected": {"tool": None}},
+        {"id": "write", "expected": {"tool": "record_grade"}},
+        {
+            "id": "read-then-write",
+            "expected": {"tool": "get_grades", "later_tools": ["record_grade"]},
+        },
+        {
+            "id": "read-then-read",
+            "expected": {"tool": "get_grades", "later_tools": ["get_deadlines"]},
+        },
+        {"id": "empty", "expected": {"tool": "record_grade"}, "expected_state": {}},
+        {
+            "id": "covered",
+            "expected": {"tool": "get_grades", "later_tools": ["record_grade"]},
+            "expected_state": {"grades": []},
+        },
+    ]
+    assert missing_expected_states(items) == ["write", "read-then-write", "empty"]
+
+
+def test_a_null_expected_end_state_is_refused_when_loading(tmp_path: Path) -> None:
+    """``"expected_state": null`` would drop the item out of outcome correctness unnoticed."""
+    dataset = tmp_path / "tool_calls.jsonl"
+    item = {"id": "a", "split": "dev", "message": "hi", "expected": {"tool": None}}
+    dataset.write_text(json.dumps(dict(item, expected_state=None)) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="a: expected_state"):
+        load_dataset(dataset)
+    with pytest.raises(ValueError, match="a: expected_state"):
+        check_expected_states([dict(item, expected_state=[])])
+    check_expected_states([item, dict(item, expected_state={"grades": []})])
+
+
+def test_some_dev_set_items_have_an_expected_end_state() -> None:
+    """Outcome correctness is optional on the Dev Set; a few items show it."""
+    items = load_dataset(DATASET)
+    assert sum("expected_state" in item for item in items) >= 3
 
 
 @pytest.mark.parametrize("items", _tool_call_sets())

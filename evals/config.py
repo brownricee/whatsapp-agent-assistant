@@ -1,4 +1,5 @@
-"""Eval configuration: the per-model price table the latency and cost eval prices runs with.
+"""Eval configuration: the per-model price table runs are priced with, the cost cap and each
+eval's estimated dollars per item run (applied by ``evals.cost``).
 
 USD per million tokens, Anthropic first-party API rates (claude-api skill's model table, cached
 2026-11-03). Cache write is the 5-minute cache's (1.25x input), the only one the app uses.
@@ -14,4 +15,18 @@ PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(input=4.00, cache_read=0.20, cache_write=5.00, output=20.00),
     "claude-haiku-5-5": Price(input=0.10, cache_read=0.01, cache_write=0.125, output=0.50),
     "claude-fable-5-2": Price(input=8.00, cache_read=0.20, cache_write=10.00, output=40.00),
+}
+
+# The cost cap: a run whose estimated cost (items x k x variants x the eval's dollars per item
+# run, below) is over it refuses to start, touching neither the database nor the API. It applies
+# to each runner's own run and to the whole ``make evals-report`` together. A full report run is
+# about $10 (some 150 tool-call items x k=5, ten syllabi x k=3).
+COST_CAP_USD = 20.00
+
+# Dollars per item run, by eval (each runner's ``EVAL_NAME``), rounded up from the 2026-12-19
+# latency and cost table's p95 per message (agent $0.0114, ingestion $0.0485) so an estimate
+# errs high.
+ESTIMATED_USD_PER_ITEM: dict[str, float] = {
+    "tool_calls": 0.012,  # one agent message
+    "extraction": 0.05,  # one syllabus's ingestion: detection, then extraction
 }

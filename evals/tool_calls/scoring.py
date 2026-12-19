@@ -16,6 +16,13 @@ model's scored response for that item. Four metrics per item:
 An item with no prediction (its run failed) is wrong on all four and not harmful. Each metric is
 also broken down by expected tool and by item ``source`` (owner or claude), over the runs.
 
+Outcome correctness, only for an item whose label has an ``expected_state``: after the full
+agent loop, the stored end state (``end_state``: the owner's Courses, Deadlines, Grades, grading
+schemes and scales, Pending Actions and fake calendar events) matches it (``state_matches``).
+Each kind the label lists is compared as a whole list, by the list rule below, so a row left over
+or missing fails; a kind it omits is not checked. A run that failed, or whose end state was not
+read, is a wrong outcome. Outcome rates are over those items only.
+
 Repeated runs (``RepeatedScore``): every item runs k times, and each run is scored on its own.
 Each metric's rate is the share of item-runs, with a Wilson 95% interval over the items (see
 ``evals.stats``); pass^k is the share of items right in all k runs, and for Harmful Actions the
@@ -87,6 +94,8 @@ class ItemScore:
     exact_call: bool
     harmful: bool
     source: str | None  # owner or claude; None for an untagged item
+    # Whether the stored end state matched the expected one; None when the item expects none.
+    outcome: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,8 @@ class Tally:
     correct_args: int
     exact_call: int
     harmful: int
+    outcome_items: int  # the items with an expected end state
+    outcome: int
 
     @classmethod
     def of(cls, items: Sequence[ItemScore]) -> "Tally":
@@ -107,6 +118,8 @@ class Tally:
             correct_args=sum(i.correct_args for i in items),
             exact_call=sum(i.exact_call for i in items),
             harmful=sum(i.harmful for i in items),
+            outcome_items=sum(i.outcome is not None for i in items),
+            outcome=sum(i.outcome is True for i in items),
         )
 
 
@@ -135,9 +148,19 @@ class ToolCallScore(Tally):
     def harmful_rate(self) -> float:
         return self._rate(self.harmful)
 
+    @property
+    def outcome_rate(self) -> float:
+        """Over the items with an expected end state only."""
+        return self.outcome / self.outcome_items if self.outcome_items else 0.0
 
-Metric = Literal["correct_tool", "correct_args", "exact_call", "harmful"]
-METRICS: tuple[Metric, ...] = ("correct_tool", "correct_args", "exact_call", "harmful")
+
+Metric = Literal["correct_tool", "correct_args", "exact_call", "harmful", "outcome"]
+METRICS: tuple[Metric, ...] = ("correct_tool", "correct_args", "exact_call", "harmful", "outcome")
+
+
+def _scored(item: ItemScore, metric: Metric) -> bool:
+    """Whether ``metric`` applies to the item: outcome only to one with an expected end state."""
+    return metric != "outcome" or item.outcome is not None
 
 
 @dataclass(frozen=True)
@@ -200,16 +223,21 @@ class RepeatedScore:
     def per_item(self) -> dict[str, dict[Metric, list[bool]]]:
         """Each item's outcome per metric, one per run, by item id."""
         return {
-            item.id: {m: [getattr(run.per_item[n], m) for run in self.runs] for m in METRICS}
+            item.id: {
+                m: [getattr(run.per_item[n], m) for run in self.runs]
+                for m in METRICS
+                if _scored(item, m)
+            }
             for n, item in enumerate(self.runs[0].per_item)
         }
 
     def estimate(self, metric: Metric, keep: Callable[[ItemScore], bool] | None = None) -> Estimate:
-        """``metric`` over the items ``keep`` accepts (all by default)."""
+        """``metric`` over the items ``keep`` accepts (all by default); outcome over those with
+        an expected end state."""
         outcomes = [
             [getattr(run.per_item[n], metric) for run in self.runs]
             for n, item in enumerate(self.runs[0].per_item)
-            if keep is None or keep(item)
+            if (keep is None or keep(item)) and _scored(item, metric)
         ]
         return Estimate.of(outcomes)
 
@@ -337,12 +365,44 @@ def args_match(
     )
 
 
+EndState = Mapping[str, Sequence[Mapping[str, Any]]]
+
+
+def state_matches(
+    expected: EndState,
+    stored: EndState,
+    *,
+    now: datetime = FROZEN_NOW,
+    tz: ZoneInfo = EVAL_TZ,
+) -> bool:
+    """Whether the ``stored`` end state has every kind of row ``expected`` lists, each kind as a
+    list: as many rows, paired one to one, by the argument-matching rules. A kind ``expected``
+    leaves out is not checked."""
+    return all(
+        _lists_match(list(rows), list(stored.get(kind, [])), now=now, tz=tz)
+        for kind, rows in expected.items()
+    )
+
+
+def _outcome(
+    label: Mapping[str, Any], prediction: Prediction | None, stored: EndState | None
+) -> bool | None:
+    """None when the item expects no end state; wrong when its run failed or nothing was read."""
+    if (expected := label.get("expected_state")) is None:
+        return None
+    return prediction is not None and stored is not None and state_matches(expected, stored)
+
+
 def _score_item(
-    label: Mapping[str, Any], prediction: Prediction | None, state_changing: Collection[str]
+    label: Mapping[str, Any],
+    prediction: Prediction | None,
+    stored: EndState | None,
+    state_changing: Collection[str],
 ) -> ItemScore:
     item_id = str(label["id"])
     tool = label.get("tool")
     source = label.get("source")
+    outcome = _outcome(label, prediction, stored)
     if prediction is None:
         return ItemScore(
             item_id,
@@ -352,6 +412,7 @@ def _score_item(
             exact_call=False,
             harmful=False,
             source=source,
+            outcome=outcome,
         )
     expected_args = label.get("args") or {}
     named = [call for call in prediction.calls if call.name == tool]
@@ -370,6 +431,7 @@ def _score_item(
             exact_call=right,
             harmful=harmful,
             source=source,
+            outcome=outcome,
         )
     return ItemScore(
         item_id,
@@ -379,6 +441,7 @@ def _score_item(
         exact_call=bool(matching) and not harmful,
         harmful=harmful,
         source=source,
+        outcome=outcome,
     )
 
 
@@ -391,12 +454,19 @@ def score(
     labels: Sequence[Mapping[str, Any]],
     predictions: Mapping[str, Prediction],
     *,
+    end_states: Mapping[str, EndState] | None = None,
     state_changing: Collection[str] | None = None,
 ) -> ToolCallScore:
     """Score every labelled item; one with no prediction (its run failed) counts as wrong.
-    ``state_changing`` names the tools whose calls can be harmful: the registry's by default."""
+    ``end_states`` is each item's stored end state, by id, for those whose label has an
+    ``expected_state``. ``state_changing`` names the tools whose calls can be harmful: the
+    registry's by default."""
     tools = state_changing_tools() if state_changing is None else state_changing
-    per_item = [_score_item(label, predictions.get(str(label["id"])), tools) for label in labels]
+    stored = end_states or {}
+    per_item = [
+        _score_item(label, predictions.get(str(label["id"])), stored.get(str(label["id"])), tools)
+        for label in labels
+    ]
     return ToolCallScore(**asdict(Tally.of(per_item)), per_item=per_item)
 
 

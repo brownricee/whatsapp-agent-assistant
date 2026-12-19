@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from arq.worker import Worker
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, func, select, table, text
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TEST_APP_SECRET = "test-app-secret"  # matches WHATSAPP_APP_SECRET in tests/conftest.py
@@ -140,6 +140,20 @@ def db_scalar(db: Engine, sql: str, **params: Any) -> Any:
     """The one value ``sql`` returns, in its own committed transaction."""
     with db.begin() as conn:
         return conn.execute(text(sql), params).scalar_one()
+
+
+def row_count(database_url: str, table_name: str) -> int:
+    """How many rows ``table_name`` holds in the database at ``database_url`` (an eval database,
+    which the test's own engine does not reach)."""
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as conn:
+            count: int = conn.execute(
+                select(func.count()).select_from(table(table_name))
+            ).scalar_one()
+            return count
+    finally:
+        engine.dispose()
 
 
 def add_course(

@@ -140,7 +140,7 @@ Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 ## Testing and evals
 
 - **Tests** run against the app's HTTP boundary with real Postgres and Redis and only external APIs mocked. CI runs lint, type checks and tests, and never calls paid APIs.
-- **Evals** (`make evals`, manual) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will be reported here once they exist.
+- **Evals** (`make evals` on the Dev Set, `make evals-report` on the Test Set at full k; manual, capped at an estimated cost in `evals/config.py`) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will be reported here once they exist.
 
 ## Docs
 

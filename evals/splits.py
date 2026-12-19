@@ -51,6 +51,10 @@ def load_split(
     return items
 
 
+class MissingPrivateData(FileNotFoundError):
+    """A Test Set run's private labels or syllabus PDFs are not all there."""
+
+
 def with_pdfs(
     path: Path,
     syllabi: Path,
@@ -59,11 +63,19 @@ def with_pdfs(
     lock: Path,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The items of ``path`` (its ``split``) whose ``pdf`` is in ``syllabi``, and the ids of those
-    whose PDF is not; nothing when ``path`` does not exist (the private files are absent)."""
+    whose PDF is not; nothing when ``path`` does not exist (the private files are absent).
+
+    The Test Set is all or nothing, since its numbers are published: ``MissingPrivateData``
+    when ``path`` or any of its PDFs is missing, rather than a skip or a subset."""
     if not path.is_file():
+        if split == "test":
+            raise MissingPrivateData(f"Test Set labels not found at {path}")
         return [], []
     items = load_split(path, split, loader, lock)
     present = [item for item in items if (syllabi / item["pdf"]).is_file()]
+    if split == "test" and len(present) < len(items):
+        missing = ", ".join(str(item["pdf"]) for item in items if item not in present)
+        raise MissingPrivateData(f"Test Set syllabus PDFs not found in {syllabi}: {missing}")
     return present, [str(item["id"]) for item in items if item not in present]
 
 

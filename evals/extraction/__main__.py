@@ -1,7 +1,8 @@
 """``python -m evals.extraction``: run the deadline and grading extraction evals (``make evals``
 runs them in the worker image, after the tool-call eval). Real Anthropic calls. ``DATABASE_URL``
-must name the eval database, which is kept (created if missing). Skipped, successfully, when the
-private labels or syllabi are absent."""
+must name the eval database, which is kept (created if missing). On the Dev Set, skipped,
+successfully, when the private labels or syllabi are absent; on the Test Set (``make
+evals-report``) a missing label file or PDF fails the run."""
 
 import argparse
 import asyncio

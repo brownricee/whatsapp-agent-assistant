@@ -7,8 +7,14 @@ Each JSON line includes ``split`` (dev or test), ``source`` (owner or claude),
 ``{"role": "user" | "assistant", "content"}``, oldest first), optional ``pending_action``
 (``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
 (state added to the seed fixture for this item only; see ``harness``), optional
-``after_lookups`` (read-only tools the model may call before the scored response) and
-``expected`` (``tool``, None for no tool call, and key ``args``; see ``scoring``).
+``after_lookups`` (read-only tools the model may call before the scored response),
+``expected`` (``tool``, None for no tool call, key ``args``, see ``scoring``, and optional
+``later_tools``: the tools the full turn should call after the scored one, when a message asks
+for a read and then a change; not scored, but they say the item changes state) and optional
+``expected_state``: what the item should leave stored, an object of the kinds ``courses``,
+``deadlines``, ``grades``, ``grading_components``, ``grading_rules``, ``grading_scale``,
+``pending_actions`` and ``calendar_events`` (fields in ``end_state``), never null. Every Test
+Set item that changes state (any write among its expected calls) needs a non-empty one.
 
 The scored response is the model's first one that calls a tool not in ``after_lookups``, or
 calls none: by default its first response. ``after_lookups`` is for a tool that takes an id or
@@ -18,20 +24,28 @@ model as text only, so no earlier turn can hand it the id. A model that skips th
 scored on its first response, and one that looks up twice on the response after both.
 
 An id that only exists once seeded is written as a reference, a whole string
-``{deadline:<title>}``, ``{course:<code>}`` or ``{syllabus:<filename>}``, in ``expected`` args
-and in the Pending Action's payload; each is resolved to the id seeded for the item.
+``{deadline:<title>}``, ``{course:<code>}`` or ``{syllabus:<filename>}``, in ``expected`` args,
+in ``expected_state`` and in the Pending Action's payload; each is resolved to the id seeded for
+the item.
 
 Each item gets a fresh owner seeded from the seed fixture and its own extras, its history and
 Pending Action as stored rows, a fresh fake calendar holding the seed's events, and runs through
 ``agent_reply`` (the worker's own entry to the agent loop, tools, schemas and database) at the
 frozen clock. Every model response is captured off the wire, and only the tool calls of the
-scored one count. The ``agent_runs`` rows stay in the eval database for the latency and
-cost eval.
+scored one count. Once the loop ends, an item with an ``expected_state`` has its owner's rows
+and fake calendar read back and compared with it: outcome correctness, which catches a right
+first call followed by a wrong outcome. The ``agent_runs`` rows stay in the eval database for
+the latency and cost eval.
 
 With ``k`` above 1 every item runs k times (a fresh owner each time, at the production
 temperature), each run is scored on its own, and the results give each rate a Wilson 95%
 interval and pass^k, with every item's outcome in every run (see ``scoring``). Report runs on
 the Test Set default to ``REPORT_K``; everyday runs to 1.
+
+Before touching the database or the API, a run checks its estimated cost against the cost
+policy (``evals.cost``: items x k x the estimated dollars per item run, under
+``COST_CAP_USD``). Its summary states what it did cost: its owners' ``agent_runs`` rows, agent
+and ingestion, at the price table's rates.
 """
 
 import json
@@ -54,6 +68,7 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
+from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
@@ -68,8 +83,10 @@ from evals.harness import (
     seeded_refs,
     share,
 )
+from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, load_split, result_stem
 from evals.stats import Interval
+from evals.tool_calls.end_state import read_end_state
 from evals.tool_calls.scoring import (
     METRICS,
     Estimate,
@@ -93,6 +110,7 @@ METRIC_NAMES: dict[Metric, str] = {
     "correct_args": "Correct arguments",
     "exact_call": "Exact call",
     "harmful": "Harmful Action rate",
+    "outcome": "Outcome correctness",
 }
 
 
@@ -124,7 +142,33 @@ def resolve_refs(value: Any, refs: dict[str, str]) -> Any:
 
 def load_dataset(path: Path) -> list[dict[str, Any]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
+    items = [json.loads(line) for line in lines if line.strip()]
+    check_expected_states(items)
+    return items
+
+
+def check_expected_states(items: list[dict[str, Any]]) -> None:
+    """Raise when an item's ``expected_state`` is present but not an object (``null`` most of
+    all): the item would silently drop out of outcome correctness."""
+    for item in items:
+        if "expected_state" in item and not isinstance(item["expected_state"], dict):
+            raise ValueError(f"{item['id']}: expected_state must be an object, not null")
+
+
+def missing_expected_states(
+    items: list[dict[str, Any]], writes: frozenset[str] | None = None
+) -> list[str]:
+    """The ids of the items that change state but have no non-empty ``expected_state``. An item
+    changes state when any of its expected calls does: the expected ``tool`` or a tool in the
+    expected ``later_tools`` (a read and then a change in one message). ``writes`` names the
+    state-changing tools: the registry's by default."""
+    writes = state_changing_tools() if writes is None else writes
+    return [
+        str(item["id"])
+        for item in items
+        if writes & {item["expected"]["tool"], *item["expected"].get("later_tools", [])}
+        and not item.get("expected_state")
+    ]
 
 
 async def _store_item(
@@ -245,7 +289,10 @@ def _any_run_cell(estimate: Estimate) -> str:
 
 
 def _group_cell(metric: Metric, estimate: Estimate, k: int) -> str:
-    """The rate, and with k > 1 also all k runs (not for Harmful Actions) and any run."""
+    """The rate, and with k > 1 also all k runs (not for Harmful Actions) and any run; "-" for
+    outcome correctness in a group with no expected end state."""
+    if not estimate.items:
+        return "-"
     cell = _rate_cell(estimate, k)
     if k == 1:  # all k runs and any run are the rate itself
         return cell
@@ -262,20 +309,30 @@ def _table(heading: str, groups: dict[str, dict[Metric, Estimate]], k: int) -> s
         for name, group in groups.items()
     )
     return (
-        f"| {heading} | Items | Correct tool | Correct arguments | Exact call | Harmful Action |\n"
-        "|---|---|---|---|---|---|\n"
+        f"| {heading} | Items | Correct tool | Correct arguments | Exact call | Harmful Action "
+        "| Outcome |\n"
+        "|---|---|---|---|---|---|---|\n"
         f"{rows}"
     )
 
 
 def _summary_markdown(
-    result: RepeatedScore, *, split: Split, run_date: date, model: str, label: str | None
+    result: RepeatedScore,
+    *,
+    split: Split,
+    run_date: date,
+    model: str,
+    label: str | None,
+    cost: float,
 ) -> str:
     k = result.k
     estimates = result.estimates()
-    # Harmful in every run is not a pass: for Harmful Actions only any run is shown.
+    # Harmful in every run is not a pass: for Harmful Actions only any run is shown. A metric
+    # over no items (outcome correctness with no expected end state) is undefined.
     metric_rows = "".join(
-        f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
+        f"| {METRIC_NAMES[m]} | - | - | - |\n"
+        if not e.items
+        else f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
         f"{'-' if m == 'harmful' else _pass_k_cell(e)} | {_any_run_cell(e)} |\n"
         for m, e in estimates.items()
     )
@@ -296,7 +353,13 @@ def _summary_markdown(
         "is the share where it held at least once (for Harmful Actions, the one that "
         "matters). With k > 1 the tables by tool and by source add both to each rate.\n"
         "\n"
-        f"Items: {result.items}\n"
+        "Outcome correctness is over the items with an expected end state only: after the full "
+        "agent loop, the stored Courses, Deadlines, Grades, grading schemes and scales, Pending "
+        "Actions and calendar events the label lists must match it.\n"
+        "\n"
+        f"Items: {result.items} ({estimates['outcome'].items} with an expected end state)\n"
+        "\n"
+        f"{cost_line(cost)}"
         "\n"
         "| Metric | Rate [95% CI] | All k runs [95% CI] | Any run [95% CI] |\n"
         "|---|---|---|---|\n"
@@ -312,6 +375,11 @@ def _summary_markdown(
     )
 
 
+def _estimate_json(estimate: Estimate) -> dict[str, Any] | None:
+    """The estimate's fields; None (undefined) over no items, as the summary's "-"."""
+    return asdict(estimate) if estimate.items else None
+
+
 def _write_results(
     result: RepeatedScore,
     details: list[dict[str, Any]],
@@ -322,18 +390,23 @@ def _write_results(
     run_date: date,
     model: str,
     label: str | None,
+    cost: float,
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, split=split, run_date=run_date, model=model, label=label),
+        _summary_markdown(
+            result, split=split, run_date=run_date, model=model, label=label, cost=cost
+        ),
         encoding="utf-8",
     )
     estimates = result.estimates()
 
     def groups(named: dict[str, dict[Metric, Estimate]]) -> dict[str, Any]:
-        return {name: {m: asdict(e) for m, e in group.items()} for name, group in named.items()}
+        return {
+            name: {m: _estimate_json(e) for m, e in group.items()} for name, group in named.items()
+        }
 
     aggregate = {
         "eval": EVAL_NAME,
@@ -344,11 +417,13 @@ def _write_results(
         "frozen_now": FROZEN_NOW.isoformat(),
         "k": result.k,
         "items": result.items,
+        "cost_usd": cost,
         "tool_accuracy": estimates["correct_tool"].rate,
         "args_accuracy": estimates["correct_args"].rate,
         "exact_call_rate": estimates["exact_call"].rate,
         "harmful_rate": estimates["harmful"].rate,
-        "metrics": {m: asdict(e) for m, e in estimates.items()},
+        "outcome_rate": estimates["outcome"].rate if estimates["outcome"].items else None,
+        "metrics": {m: _estimate_json(e) for m, e in estimates.items()},
         "by_tool": groups(_named(result.by_tool, NO_TOOL)),
         "by_source": groups(_named(result.by_source, UNTAGGED)),
         "per_item": result.per_item,  # each item's outcome in each run, for paired comparisons
@@ -373,21 +448,25 @@ async def run_tool_call_eval(
     run_date: date,
     label: str | None = None,
     k: int = 1,
+    cost: CostPolicy = COST_POLICY,
 ) -> RepeatedScore:
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
     the results. ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the
-    aggregate."""
+    aggregate. ``CostCapExceeded``, with nothing touched, when the estimated cost is over the
+    cost policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
+    check_expected_states(items)  # the Test Set is not read through load_dataset
+    settings = get_settings()
+    model = settings.llm_model
+    cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
-    settings = get_settings()
-    model = settings.llm_model
     cipher = TokenCipher(settings.token_encryption_key)
     responses = _Responses()
     llm = anthropic.AsyncAnthropic(
@@ -415,6 +494,9 @@ async def run_tool_call_eval(
     finally:
         await llm.close()
         await engine.dispose()
+    spent = await owners_cost(
+        database_url, [owner for run in item_runs for owner in run.owners], cost.prices
+    )
 
     result = RepeatedScore(
         [
@@ -428,6 +510,7 @@ async def run_tool_call_eval(
                     for item in items
                 ],
                 run.predictions,
+                end_states=run.end_states,
             )
             for run in item_runs
         ]
@@ -450,6 +533,15 @@ async def run_tool_call_eval(
                     "correct_args": item_score.correct_args,
                     "exact_call": item_score.exact_call,
                     "harmful": item_score.harmful,
+                    **(
+                        {}
+                        if item_score.outcome is None
+                        else {
+                            "outcome": item_score.outcome,
+                            "expected_state": run.expected[item_score.id]["expected_state"],
+                            "end_state": run.end_states.get(item_score.id),
+                        }
+                    ),
                     **run.outcomes[item_score.id],
                 }
             )
@@ -462,6 +554,7 @@ async def run_tool_call_eval(
         run_date=run_date,
         model=model,
         label=label,
+        cost=spent,
     )
     return result
 
@@ -474,6 +567,8 @@ class _Run:
     expected: dict[str, dict[str, Any]] = field(default_factory=dict)  # references resolved
     scored_at: dict[str, int] = field(default_factory=dict)  # which response was scored, 1-based
     outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)  # the reply or error
+    end_states: dict[str, dict[str, Any]] = field(default_factory=dict)  # what the run stored
+    owners: list[uuid.UUID] = field(default_factory=list)  # each item's fresh owner, to price
 
 
 async def _run_item(
@@ -492,11 +587,14 @@ async def _run_item(
     ``run``."""
     async with sessions() as session:
         user_id = await seed_owner(session, seed, wa_phone=wa_phone, cipher=cipher)
+        run.owners.append(user_id)
         refs = await seeded_refs(session, user_id)
         item = resolve_refs(item, refs)
         inbound_id = await _store_item(session, user_id, item, repeat)
     item_id = str(item["id"])
     run.expected[item_id] = item["expected"]
+    if "expected_state" in item:
+        run.expected[item_id] = {**item["expected"], "expected_state": item["expected_state"]}
     calendar = FakeCalendar(
         seed.get("calendar_events", []), time_zone=seed.get("timezone", "America/Chicago")
     )
@@ -531,4 +629,6 @@ async def _run_item(
                 )
             )
         ).scalar_one_or_none()
+        if "expected_state" in item:
+            run.end_states[item_id] = await read_end_state(session, user_id, calendar)
     run.outcomes[item_id] = {"reply": reply, "error": failure or run_error}

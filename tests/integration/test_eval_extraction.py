@@ -17,10 +17,12 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.cost import CostCapExceeded, CostPolicy
 from evals.extraction.runner import run_extraction_eval
-from evals.splits import Split
+from evals.splits import MissingPrivateData, Split
 from tests.fakes import ScriptedAnthropic, call_tool
 from tests.pdfs import text_pdf
+from tests.support import row_count
 
 pytestmark = pytest.mark.services
 
@@ -94,10 +96,8 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
 ) -> None:
     labels, syllabi = _inputs(tmp_path)
     lock = tmp_path / "lock.json"
-    if split == "test":
-        labels.write_bytes(labels.read_bytes().replace(b'"dev"', b'"test"'))
-        digest = hashlib.sha256(labels.read_bytes()).hexdigest()
-        lock.write_text(json.dumps({labels.name: {"sha256": digest, "errata": []}}))
+    if split == "test":  # a report run needs every PDF: the Test Set has none missing
+        _lock_as_test_set(labels, lock, [item for item in LABELS if item["id"] != "gone"])
     results, private = tmp_path / "results", tmp_path / "private"
     model.script([DETECT, EXTRACT])
 
@@ -118,7 +118,7 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert (d.labelled, d.predicted, d.matched, d.exact) == (2, 2, 1, 0)
     assert result.k == 1
     assert result.grading_runs == {"cs429-fall2026": [True]}
-    assert result.skipped == ["gone"]
+    assert result.skipped == ([] if split == "test" else ["gone"])
     # The PDF's text reached the model, and the run's ingestion calls are in the eval database.
     assert "HW 1 due Sep 12." in json.dumps(model.requests[1]["messages"])
     engine = create_engine(eval_database_url)
@@ -149,7 +149,7 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert "| Grading weights all correct | 100.0% (1/1) | - | 100.0% [100.0, 100.0] |" in summary
     assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | 1/1 |" in summary
     assert "seed 80, 10000 resamples" in summary
-    assert "Skipped (PDF not found): gone." in summary
+    assert ("Skipped (PDF not found): gone." in summary) == (split == "dev")
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
     assert aggregate["deadlines"]["precision"] == 0.5
@@ -196,6 +196,44 @@ async def test_without_the_private_files_the_run_is_skipped(missing: str, tmp_pa
     assert not results.exists()
 
 
+@pytest.mark.parametrize("missing", ["labels", "pdfs"])
+async def test_a_report_run_fails_loudly_without_every_private_file(
+    missing: str, tmp_path: Path
+) -> None:
+    """The Test Set is for published numbers: a missing label file or PDF stops the run
+    (non-zero exit), never a skip or a score over the syllabi that happen to be present."""
+    labels, syllabi = _inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    _lock_as_test_set(labels, lock, LABELS[:1])
+    if missing == "labels":
+        labels.unlink()
+    else:
+        (syllabi / "cs429.pdf").unlink()
+    results = tmp_path / "results"
+
+    with pytest.raises(MissingPrivateData, match="cs429.pdf" if missing == "pdfs" else "labels"):
+        await run_extraction_eval(
+            database_url="postgresql+psycopg://course:course@nowhere.invalid:5432/course_eval",
+            labels=labels,
+            split="test",
+            lock=lock,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            now=NOW,
+        )
+
+    assert not results.exists()
+
+
+def _lock_as_test_set(labels: Path, lock: Path, items: list[dict[str, Any]]) -> None:
+    """Write ``items`` to ``labels`` as Test Set labels, locked in ``lock``."""
+    labels.write_text(json.dumps([dict(item, split="test") for item in items]), encoding="utf-8")
+    digest = hashlib.sha256(labels.read_bytes()).hexdigest()
+    lock.write_text(json.dumps({labels.name: {"sha256": digest, "errata": []}}))
+
+
 async def test_k_runs_ingest_each_syllabus_k_times(
     eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
@@ -236,10 +274,14 @@ async def test_k_runs_ingest_each_syllabus_k_times(
     assert result.grading_runs == {"cs429-fall2026": [True, False]}
     summary = (results / "extraction-2026-12-19.md").read_text(encoding="utf-8")
     assert "k = 2 runs each" in summary
+    # #87: the run states its own cost. Four ingestion calls of 10 input and 5 output tokens at
+    # claude-sonnet-5-5's $2 and $10 per million: 4 x $0.00007 = $0.00028.
+    assert "Cost: $0.0003, from this run's `agent_runs` rows" in summary
     assert "| Deadline recall | 75.0% (3/4) |" in summary
     assert "| cs429-fall2026 | 4 | 4 | 3 | 2 | 1/2 |" in summary
     aggregate = json.loads((results / "extraction-2026-12-19.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
+    assert aggregate["cost_usd"] == pytest.approx(0.00028)
     runs = aggregate["deadlines"]["per_syllabus"]["cs429-fall2026"]["runs"]
     assert [r["matched"] for r in runs] == [1, 2]
     assert aggregate["grading"]["share"] == 0.5
@@ -248,3 +290,42 @@ async def test_k_runs_ingest_each_syllabus_k_times(
         for line in (private / "extraction-2026-12-19.jsonl").read_text("utf-8").splitlines()
     ]
     assert [d["repeat"] for d in detail] == [0, 1]
+
+
+async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    """#87: the one syllabus found x k = 2 x $0.03 an item run is an estimated $0.06, over a $0.05
+    cap: the run refuses before any API call, adds nothing to the eval database and writes no
+    results."""
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, EXTRACT])
+    await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=tmp_path / "earlier",
+        private_dir=tmp_path / "earlier-private",
+        run_date=RUN_DATE,
+        now=NOW,
+    )
+    requests_before = len(model.requests)
+    runs_before = row_count(eval_database_url, "agent_runs")
+    results, private = tmp_path / "results", tmp_path / "private"
+
+    with pytest.raises(CostCapExceeded, match=r"\$0\.06.*\$0\.05"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=labels,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=private,
+            run_date=RUN_DATE,
+            now=NOW,
+            k=2,
+            cost=CostPolicy(cap_usd=0.05, estimated_usd_per_item={"extraction": 0.03}),
+        )
+
+    assert len(model.requests) == requests_before
+    assert row_count(eval_database_url, "agent_runs") == runs_before
+    assert not results.exists() and not private.exists()

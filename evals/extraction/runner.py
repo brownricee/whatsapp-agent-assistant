@@ -2,8 +2,9 @@
 
 Real API calls: never run in CI (the smoke test scripts the model instead). The data is private:
 the labels (``private/datasets/extraction.json``) and the PDFs (``private/fixtures/syllabi/``)
-are gitignored. Without the labels the run is skipped; a syllabus whose PDF is missing is
-skipped and listed.
+are gitignored. On the Dev Set, without the labels the run is skipped, and a syllabus whose PDF
+is missing is skipped and listed. On the Test Set (a report run) either stops the run with
+``MissingPrivateData``: published numbers never come from a subset.
 
 Labels are a JSON list, one object per syllabus: ``split``, ``id``, ``pdf`` (its file name in the
 syllabi folder), ``deadlines`` (each ``title``, ``type`` and ``date``, YYYY-MM-DD, the day it is
@@ -27,6 +28,11 @@ temperature) and each run is scored on its own. Precision, recall and date-exact
 pooled over Deadlines and averaged per syllabus, with 95% intervals bootstrapped over syllabi;
 the bootstrap's seed and resample count are recorded (see ``scoring``). Report runs on the Test
 Set default to ``REPORT_K``; everyday runs to 1.
+
+Before touching the database or the API, a run checks its estimated cost against the cost
+policy (``evals.cost``: syllabi found x k x the estimated dollars per item run, under
+``COST_CAP_USD``). Its summary states what it did cost: its owners' ingestion ``agent_runs``
+rows at the price table's rates.
 """
 
 import asyncio
@@ -59,6 +65,7 @@ from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
 from app.ingestion.pipeline import finish_ingestion, new_course
 from app.worker import LLM_TIMEOUT_SECONDS
+from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.extraction.scoring import (
     DEADLINE_METRICS,
     DeadlineEstimate,
@@ -86,6 +93,7 @@ from evals.harness import (
     runs_per_item,
     share,
 )
+from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
@@ -175,11 +183,11 @@ def _labelled_weights(item: dict[str, Any]) -> list[Weight]:
 
 
 async def _new_owner(
-    sessions: async_sessionmaker[AsyncSession], filename: str
+    sessions: async_sessionmaker[AsyncSession], filename: str, owners: list[uuid.UUID]
 ) -> tuple[uuid.UUID, uuid.UUID]:
     """A fresh owner (``DEFAULT_TIMEZONE``) and the inbound document message their syllabus
     arrived in; their ids. The phone number is random, so a run never collides with an earlier
-    one left in the database."""
+    one left in the database. The owner is added to ``owners``."""
     async with sessions() as session, session.begin():
         user = User(
             wa_phone=owner_phone(EXTRACTION_OWNER),
@@ -196,6 +204,7 @@ async def _new_owner(
         )
         session.add(message)
         await session.flush()
+        owners.append(user.id)
         return user.id, message.id
 
 
@@ -206,15 +215,16 @@ async def _extract(
     model: str,
     pdf: Path,
     now: datetime,
+    owners: list[uuid.UUID],
 ) -> _Extracted:
-    """Ingest one syllabus as a fresh owner; what was stored."""
+    """Ingest one syllabus as a fresh owner, added to ``owners``; what was stored."""
     data = await asyncio.to_thread(pdf.read_bytes)
     try:
         pages = await asyncio.to_thread(read_syllabus, data)
     except UnreadablePdf as exc:
         return _Extracted(error=f"unreadable: {exc.reason}")
     raw_text = "\f".join(page.text for page in pages)
-    user_id, message_id = await _new_owner(sessions, pdf.name)
+    user_id, message_id = await _new_owner(sessions, pdf.name, owners)
     ingestion = IngestionLLM(client=llm, model=model, sessions=sessions, message_id=message_id)
     try:
         detected = await detect_course(llm=ingestion, user_id=user_id, text=raw_text)
@@ -293,7 +303,9 @@ def _interval_json(interval: Interval | None) -> dict[str, float] | None:
     return None if interval is None else asdict(interval)
 
 
-def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date, model: str) -> str:
+def _summary_markdown(
+    result: ExtractionResult, *, split: Split, run_date: date, model: str, cost: float
+) -> str:
     d, k = result.deadlines, result.k
     metric_rows = "".join(
         f"| {METRIC_NAMES[m]} | {_count_cell(*fraction(d, m))} | "
@@ -326,6 +338,8 @@ def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date,
         f"intervals are bootstrapped over syllabi (seed {result.seed}, {result.resamples} "
         "resamples).\n"
         "\n"
+        f"{cost_line(cost)}"
+        "\n"
         "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n"
         "|---|---|---|---|\n"
         f"{metric_rows}"
@@ -350,12 +364,14 @@ def _write_results(
     private_dir: Path,
     run_date: date,
     model: str,
+    cost: float,
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, split=split, run_date=run_date, model=model), encoding="utf-8"
+        _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost),
+        encoding="utf-8",
     )
     d = result.deadlines
     estimates = result.estimates()
@@ -367,6 +383,7 @@ def _write_results(
         "date": run_date.isoformat(),
         "model": model,
         "k": result.k,
+        "cost_usd": cost,
         "bootstrap": {"unit": "syllabus", "seed": result.seed, "resamples": result.resamples},
         "syllabi": len(grading_runs),
         "skipped": result.skipped,
@@ -419,19 +436,24 @@ async def run_extraction_eval(
     run_date: date,
     now: datetime,
     k: int = 1,
+    cost: CostPolicy = COST_POLICY,
 ) -> ExtractionResult | None:
     """Ingest every labelled syllabus found ``k`` times, score the Deadline and grading
     extraction of each run and write the results; None (nothing written, no database touched)
-    when the labels or every PDF are missing. ``now`` is when the syllabi count as sent."""
+    when the Dev Set's labels or every PDF are missing (``MissingPrivateData`` on the Test Set,
+    when any is). ``now`` is when the syllabi count as sent.
+    ``CostCapExceeded``, with nothing touched, when the estimated cost is over the cost
+    policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
     if not present:
         return None
-    prepare_database(database_url)
-
     settings = get_settings()
     model = settings.llm_model
+    cost.check([PlannedRun(EVAL_NAME, len(present), k)], model=model)
+    prepare_database(database_url)
+
     client = anthropic.AsyncAnthropic(
         api_key=settings.anthropic_api_key.get_secret_value().strip(),
         timeout=LLM_TIMEOUT_SECONDS,
@@ -439,6 +461,7 @@ async def run_extraction_eval(
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     syllabus_runs: list[dict[str, _Extracted]] = [{} for _ in range(k)]
+    owners: list[uuid.UUID] = []
     try:
         for extracted in syllabus_runs:
             for item in present:
@@ -449,12 +472,14 @@ async def run_extraction_eval(
                         model=model,
                         pdf=syllabi / item["pdf"],
                         now=now,
+                        owners=owners,
                     )
                 except Exception as exc:  # one broken syllabus must not end the run
                     extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
     finally:
         await client.close()
         await engine.dispose()
+    spent = await owners_cost(database_url, owners, cost.prices)
 
     deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
     weight_labels = {str(item["id"]): _labelled_weights(item) for item in present}
@@ -501,5 +526,6 @@ async def run_extraction_eval(
         private_dir=private_dir,
         run_date=run_date,
         model=model,
+        cost=spent,
     )
     return result
