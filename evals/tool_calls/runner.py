@@ -57,6 +57,7 @@ from evals.harness import (
     rebuild_database,
     seed_owner,
     seeded_refs,
+    share,
 )
 from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, ToolTally, score
 
@@ -171,17 +172,12 @@ def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
     return dict(sorted(named.items()))
 
 
-def _share(n: int, of: int) -> str:
-    percent = 100 * n / of if of else 0.0
-    return f"{percent:.1f}% ({n}/{of})"
-
-
 def _summary_markdown(
     result: ToolCallScore, *, run_date: date, model: str, label: str | None
 ) -> str:
     rows = "".join(
-        f"| {tool} | {t.items} | {_share(t.correct_tool, t.items)} | "
-        f"{_share(t.correct_args, t.items)} |\n"
+        f"| {tool} | {t.items} | {share(t.correct_tool, t.items)} | "
+        f"{share(t.correct_args, t.items)} |\n"
         for tool, t in _tallies(result).items()
     )
     return (
@@ -195,8 +191,8 @@ def _summary_markdown(
         "| Metric | Value |\n"
         "|---|---|\n"
         f"| Items | {result.items} |\n"
-        f"| Correct tool | {_share(result.correct_tool, result.items)} |\n"
-        f"| Correct arguments | {_share(result.correct_args, result.items)} |\n"
+        f"| Correct tool | {share(result.correct_tool, result.items)} |\n"
+        f"| Correct arguments | {share(result.correct_args, result.items)} |\n"
         "\n"
         "## By expected tool\n"
         "\n"

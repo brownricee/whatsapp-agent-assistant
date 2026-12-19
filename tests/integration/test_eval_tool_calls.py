@@ -12,7 +12,6 @@ touched.
 """
 
 import json
-import os
 import re
 from datetime import date
 from pathlib import Path
@@ -20,11 +19,8 @@ from typing import Any
 
 import pytest
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import SQLAlchemyError
 
 from evals.tool_calls.runner import run_tool_call_eval
-from tests.conftest import TEST_ENV
 from tests.fakes import (
     Reply,
     ScriptedAnthropic,
@@ -34,7 +30,6 @@ from tests.fakes import (
     system_text,
     tool_result,
 )
-from tests.support import require_or_skip
 
 pytestmark = pytest.mark.services
 
@@ -105,29 +100,6 @@ ONE_RUN = [
     call_tool("get_deadlines", {"course_code": "CS 429", "type": "exam"}, tool_id="toolu_2"),
     say("No exams on file for CS 429."),
 ]
-
-
-def _eval_database_url() -> str:
-    """The eval database next to the test database: ``<name minus _test>_eval_test``."""
-    url = make_url(os.environ.get("DATABASE_URL", TEST_ENV["DATABASE_URL"]))
-    name = (url.database or "").removesuffix("_test")
-    return url.set(database=f"{name}_eval_test").render_as_string(hide_password=False)
-
-
-@pytest.fixture
-def eval_database_url() -> str:
-    url = _eval_database_url()
-    server = create_engine(
-        make_url(url).set(database="postgres"), connect_args={"connect_timeout": 3}
-    )
-    try:
-        with server.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except (OSError, SQLAlchemyError) as exc:
-        require_or_skip(f"Postgres unreachable: {type(exc).__name__}")
-    finally:
-        server.dispose()
-    return url
 
 
 def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:

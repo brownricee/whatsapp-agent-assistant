@@ -1,0 +1,172 @@
+"""The extraction eval runner end to end (#74), on its own eval database, with the scripted
+Anthropic fake standing in for the model and a built PDF standing in for a private syllabus.
+
+It checks what a run promises: each labelled syllabus goes through ingestion (course detection,
+then the Deadlines and grading extraction) as a fresh owner, what ingestion stored is scored
+against the labels, the summary, aggregate and per-syllabus detail are written, and the
+ingestion runs stay in the eval database. Without the private labels or PDFs the run is skipped
+and nothing is written.
+"""
+
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine, text
+
+from evals.extraction.runner import run_extraction_eval
+from tests.fakes import ScriptedAnthropic, call_tool
+from tests.pdfs import text_pdf
+
+pytestmark = pytest.mark.services
+
+RUN_DATE = date(2026, 12, 19)
+NOW = datetime(2026, 12, 19, 16, 0, tzinfo=UTC)
+
+LABELS: list[dict[str, Any]] = [
+    {
+        "id": "cs429-fall2026",
+        "pdf": "cs429.pdf",
+        "deadlines": [
+            {"title": "Homework 1", "type": "assignment", "date": "2026-09-11"},
+            {"title": "Midterm 1", "type": "exam", "date": "2026-10-08"},
+        ],
+        "grading": [{"name": "Homework", "weight": 0.4}, {"name": "Exams", "weight": 0.6}],
+    },
+    {"id": "gone", "pdf": "not-here.pdf", "deadlines": [], "grading": []},
+]
+
+
+def _deadline(title: str, kind: str, day: str, time: str | None = None) -> dict[str, Any]:
+    return {
+        "title": title,
+        "type": kind,
+        "date_text": day,
+        "resolved_date": day,
+        "time": time,
+        "confidence": 0.95,
+        "source_text": f"{title}: {day}",
+    }
+
+
+DETECT = call_tool("report_course", {"code": "CS 429", "term": "Fall 2026"})
+# Homework 1 as "HW 1" a day late (a match, not same-day); the midterm missed; a quiz not labelled.
+# The weights are right.
+EXTRACT = call_tool(
+    "report_syllabus",
+    {
+        "deadlines": [
+            _deadline("HW 1", "assignment", "2026-09-12", time="23:00"),
+            _deadline("Quiz 1", "quiz", "2026-09-18"),
+        ],
+        "grading_components": [
+            {"name": "Exams", "weight": 0.6},
+            {"name": "Homework", "weight": 0.4},
+        ],
+    },
+)
+
+
+def _inputs(tmp_path: Path) -> tuple[Path, Path]:
+    labels = tmp_path / "extraction.json"
+    labels.write_text(json.dumps(LABELS), encoding="utf-8")
+    syllabi = tmp_path / "syllabi"
+    syllabi.mkdir()
+    (syllabi / "cs429.pdf").write_bytes(
+        text_pdf(
+            [
+                "CS 429 Computer Organization and Architecture, Fall 2026\n"
+                "Grading: Homework 40%, Exams 60%.\n"
+                "HW 1 due Sep 12.\nQuiz 1 Sep 18."
+            ]
+        )
+    )
+    return labels, syllabi
+
+
+async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    results, private = tmp_path / "results", tmp_path / "private"
+    model.script([DETECT, EXTRACT])
+
+    result = await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=results,
+        private_dir=private,
+        run_date=RUN_DATE,
+        now=NOW,
+    )
+
+    assert result is not None
+    d = result.deadlines
+    assert (d.labelled, d.predicted, d.matched, d.exact) == (2, 2, 1, 0)
+    assert (result.grading.courses, result.grading.all_correct) == (1, 1)
+    assert result.skipped == ["gone"]
+    # The PDF's text reached the model, and the run's ingestion calls are in the eval database.
+    assert "HW 1 due Sep 12." in json.dumps(model.requests[1]["messages"])
+    engine = create_engine(eval_database_url)
+    try:
+        with engine.connect() as conn:
+            kinds = [
+                row.kind
+                for row in conn.execute(
+                    text(
+                        "SELECT kind FROM agent_runs WHERE message_id = (SELECT id FROM messages "
+                        "WHERE filename = 'cs429.pdf' ORDER BY created_at DESC LIMIT 1)"
+                    )
+                )
+            ]
+            assert kinds == ["ingestion", "ingestion"]  # detection, then extraction
+    finally:
+        engine.dispose()
+
+    summary = (results / "extraction-2026-12-19.md").read_text(encoding="utf-8")
+    assert "| Deadline precision | 50.0% (1/2) |" in summary
+    assert "| Deadline recall | 50.0% (1/2) |" in summary
+    assert "| Date-exact match | 0.0% (0/1) |" in summary
+    assert "| Grading weights all correct | 100.0% (1/1) |" in summary
+    assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | yes |" in summary
+    assert "Skipped (PDF not found): gone." in summary
+    aggregate = json.loads((results / "extraction-2026-12-19.json").read_text(encoding="utf-8"))
+    assert aggregate["deadlines"]["precision"] == 0.5
+    assert aggregate["grading"]["share"] == 1.0
+    (detail,) = [
+        json.loads(line)
+        for line in (private / "extraction-2026-12-19.jsonl").read_text("utf-8").splitlines()
+    ]
+    assert detail["detected_course"] == "CS 429 (Fall 2026)"
+    assert detail["error"] is None
+    assert detail["deadlines"]["matched"] == 1
+    assert {(x["title"], x["day"]) for x in detail["deadlines"]["extracted"]} == {
+        ("HW 1", "2026-09-12"),
+        ("Quiz 1", "2026-09-18"),
+    }
+
+
+@pytest.mark.parametrize("missing", ["labels", "pdfs"])
+async def test_without_the_private_files_the_run_is_skipped(missing: str, tmp_path: Path) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    if missing == "labels":
+        labels.unlink()
+    else:
+        (syllabi / "cs429.pdf").unlink()
+    results = tmp_path / "results"
+
+    result = await run_extraction_eval(
+        database_url="postgresql+psycopg://course:course@nowhere.invalid:5432/course_eval",
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=results,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        now=NOW,
+    )
+
+    assert result is None
+    assert not results.exists()

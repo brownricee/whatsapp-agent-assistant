@@ -311,7 +311,7 @@ course-assistant/
     db/             # models.py, session.py, crud.py
     core/           # config.py (pydantic-settings), security.py, logging.py, dates.py
   migrations/       # Alembic
-  evals/            # datasets/, tool_calls/ (python -m evals.tool_calls; make evals), run_extraction_evals.py, run_rag_evals.py
+  evals/            # datasets/, tool_calls/ (python -m evals.tool_calls), extraction/ (python -m evals.extraction; labels in private/datasets/), run_rag_evals.py; make evals runs them all
   tests/            # unit/ and integration/
   docker-compose.yml
   Dockerfile
@@ -411,7 +411,7 @@ Tests prove the code works; evals measure how well the AI parts work and produce
 | Syllabus Q&A | About 50 questions with reference answers and source sections | Retrieval hit rate at 5; answer correctness (LLM judge plus spot checks); compare hybrid vs vector-only vs keyword-only |
 | Latency and cost | All eval runs | Median and p95 latency per message; tokens per message |
 
-Each eval script reads from `evals/datasets/`, writes a dated JSON and Markdown table to `evals/results/`, and can be run with `make evals`.
+Each eval script reads its dataset from `evals/datasets/` (invented data) or `private/datasets/` (syllabus-derived, gitignored), writes a dated JSON and Markdown table to `evals/results/`, and can be run with `make evals`.
 
 ## Constraints, risks, and non-goals
 

@@ -1,0 +1,49 @@
+"""``python -m evals.extraction``: run the deadline and grading extraction evals (``make evals``
+runs them in the worker image, after the tool-call eval). Real Anthropic calls. ``DATABASE_URL``
+must name the eval database, which is kept (created if missing). Skipped, successfully, when the
+private labels or syllabi are absent."""
+
+import argparse
+import asyncio
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+from evals.extraction.runner import EVAL_NAME, LABELS, run_extraction_eval
+from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--labels", type=Path, default=LABELS)
+    parser.add_argument("--syllabi", type=Path, default=PRIVATE_SYLLABI)
+    parser.add_argument("--results-dir", type=Path, default=RESULTS)
+    parser.add_argument("--private-dir", type=Path, default=PRIVATE_RESULTS)
+    args = parser.parse_args()
+    configure_logging("WARNING")
+    now = datetime.now(UTC)
+    day = run_date(now)
+    result = asyncio.run(
+        run_extraction_eval(
+            database_url=get_settings().database_url,
+            labels=args.labels,
+            syllabi=args.syllabi,
+            results_dir=args.results_dir,
+            private_dir=args.private_dir,
+            run_date=day,
+            now=now,
+        )
+    )
+    if result is None:
+        print(
+            f"Extraction evals skipped: no labels at {args.labels} or none of their PDFs in "
+            f"{args.syllabi} (private data, not in git)."
+        )
+        return
+    summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"
+    print(summary.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    main()

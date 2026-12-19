@@ -1,4 +1,4 @@
-"""The tool-call eval stamps its results with the day in ``DEFAULT_TIMEZONE``, not the
+"""The evals stamp their results with the day in ``DEFAULT_TIMEZONE``, not the
 container's UTC day (#69)."""
 
 from datetime import UTC, date, datetime
@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from app.core.config import get_settings
-from evals.tool_calls.__main__ import run_date
+from evals.harness import run_date
 
 
 def test_a_chicago_evening_run_is_stamped_with_the_chicago_day() -> None:

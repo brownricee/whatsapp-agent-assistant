@@ -3,20 +3,13 @@ image). Real Anthropic calls. ``DATABASE_URL`` must name the eval database, whic
 
 import argparse
 import asyncio
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from evals.harness import PRIVATE_RESULTS, RESULTS, SEED
+from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date
 from evals.tool_calls.runner import DATASET, EVAL_NAME, run_tool_call_eval
-
-
-def run_date(now: datetime) -> date:
-    """The day results are stamped with: ``now``'s date in ``DEFAULT_TIMEZONE`` (the container
-    runs on UTC, so a Chicago-evening run would otherwise be stamped tomorrow)."""
-    return now.astimezone(ZoneInfo(get_settings().default_timezone)).date()
 
 
 def main() -> None:

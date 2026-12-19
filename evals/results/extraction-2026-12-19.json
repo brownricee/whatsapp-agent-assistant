@@ -1,0 +1,46 @@
+{
+  "eval": "extraction",
+  "date": "2026-12-19",
+  "model": "claude-sonnet-5-5",
+  "syllabi": 3,
+  "skipped": [],
+  "deadlines": {
+    "labelled": 16,
+    "predicted": 16,
+    "matched": 16,
+    "exact": 16,
+    "precision": 1.0,
+    "recall": 1.0,
+    "date_exact": 1.0,
+    "per_syllabus": {
+      "cs303e-fall2018": {
+        "labelled": 1,
+        "predicted": 1,
+        "matched": 1,
+        "exact": 1
+      },
+      "cs324e-fall2021": {
+        "labelled": 0,
+        "predicted": 0,
+        "matched": 0,
+        "exact": 0
+      },
+      "ee306-fall2019": {
+        "labelled": 15,
+        "predicted": 15,
+        "matched": 15,
+        "exact": 15
+      }
+    }
+  },
+  "grading": {
+    "courses": 3,
+    "all_correct": 3,
+    "share": 1.0,
+    "per_syllabus": {
+      "cs303e-fall2018": true,
+      "cs324e-fall2021": true,
+      "ee306-fall2019": true
+    }
+  }
+}

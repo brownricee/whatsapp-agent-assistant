@@ -6,6 +6,7 @@ naming the fixture as an argument.
 """
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from itertools import count
@@ -18,12 +19,15 @@ from arq.connections import ArqRedis
 from arq.constants import default_queue_name, job_key_prefix
 from arq.worker import Worker
 from pydantic import SecretStr
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import SQLAlchemyError
 
 import app.worker as worker_module
 from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.worker import WorkerSettings, shutdown, startup
+from tests.conftest import TEST_ENV
 from tests.fakes import FakeCalendar, FakeVoyage, FakeWhatsAppMedia, ScriptedAnthropic
 from tests.support import (
     GOOGLE_ACCESS_TOKEN,
@@ -31,6 +35,7 @@ from tests.support import (
     SEND_URL,
     TEST_TOKEN_ENCRYPTION_KEY,
     Run,
+    require_or_skip,
     send_ok,
 )
 
@@ -205,3 +210,26 @@ def voyage(graph: Any, monkeypatch: pytest.MonkeyPatch) -> FakeVoyage:
     monkeypatch.setenv("VOYAGE_API_KEY", VOYAGE_TEST_KEY)
     get_settings.cache_clear()
     return FakeVoyage(graph, VOYAGE_TEST_KEY)
+
+
+def _eval_database_url() -> str:
+    """The eval database next to the test database: ``<name minus _test>_eval_test``."""
+    url = make_url(os.environ.get("DATABASE_URL", TEST_ENV["DATABASE_URL"]))
+    name = (url.database or "").removesuffix("_test")
+    return url.set(database=f"{name}_eval_test").render_as_string(hide_password=False)
+
+
+@pytest.fixture
+def eval_database_url() -> str:
+    url = _eval_database_url()
+    server = create_engine(
+        make_url(url).set(database="postgres"), connect_args={"connect_timeout": 3}
+    )
+    try:
+        with server.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except (OSError, SQLAlchemyError) as exc:
+        require_or_skip(f"Postgres unreachable: {type(exc).__name__}")
+    finally:
+        server.dispose()
+    return url

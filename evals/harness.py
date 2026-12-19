@@ -26,6 +26,7 @@ import uuid
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from alembic import command
 from alembic.config import Config
@@ -33,6 +34,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
 from app.db.models import (
     Course,
@@ -50,6 +52,8 @@ EVALS = Path(__file__).parent
 SEED = EVALS / "seed.json"
 RESULTS = EVALS / "results"  # committed: dated summaries and aggregate JSON
 PRIVATE_RESULTS = ROOT / "private" / "results"  # gitignored: per-item detail
+PRIVATE_DATASETS = ROOT / "private" / "datasets"  # gitignored: syllabus-derived labels
+PRIVATE_SYLLABI = ROOT / "private" / "fixtures" / "syllabi"  # gitignored: the syllabus PDFs
 
 # The seeded owner's Google tokens: never sent anywhere but the fake calendar.
 EVAL_ACCESS_TOKEN = "eval-access-token"  # noqa: S105
@@ -67,6 +71,18 @@ def check_eval_database(database_url: str) -> str:
 
 def rebuild_database(database_url: str) -> None:
     """Drop the eval database, create it again and migrate it to head."""
+    _create_database(database_url, drop=True)
+    _migrate(database_url)
+
+
+def prepare_database(database_url: str) -> None:
+    """Create the eval database if it is missing and migrate it to head, keeping its rows: the
+    tool-call eval's agent runs stay there for the latency and cost table."""
+    _create_database(database_url, drop=False)
+    _migrate(database_url)
+
+
+def _create_database(database_url: str, *, drop: bool) -> None:
     name = check_eval_database(database_url)
     server = create_engine(
         make_url(database_url).set(database="postgres"), isolation_level="AUTOCOMMIT"
@@ -74,14 +90,34 @@ def rebuild_database(database_url: str) -> None:
     try:
         with server.connect() as conn:
             quoted = conn.dialect.identifier_preparer.quote(name)
-            conn.execute(text(f"DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
-            conn.execute(text(f"CREATE DATABASE {quoted}"))
+            if drop:
+                conn.execute(text(f"DROP DATABASE IF EXISTS {quoted} WITH (FORCE)"))
+            exists = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
+            ).first()
+            if exists is None:
+                conn.execute(text(f"CREATE DATABASE {quoted}"))
     finally:
         server.dispose()
+
+
+def _migrate(database_url: str) -> None:
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     command.upgrade(config, "head")
+
+
+def share(n: int, of: int) -> str:
+    """``n`` of ``of`` as a summary cell: "50.0% (1/2)"."""
+    percent = 100 * n / of if of else 0.0
+    return f"{percent:.1f}% ({n}/{of})"
+
+
+def run_date(now: datetime) -> date:
+    """The day results are stamped with: ``now``'s date in ``DEFAULT_TIMEZONE`` (the container
+    runs on UTC, so a Chicago-evening run would otherwise be stamped tomorrow)."""
+    return now.astimezone(ZoneInfo(get_settings().default_timezone)).date()
 
 
 def load_seed(path: Path) -> dict[str, Any]:
