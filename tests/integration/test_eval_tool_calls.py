@@ -434,6 +434,7 @@ async def test_k_runs_score_each_item_in_each_run(
     assert "| Correct arguments | 50.0% (2/4) [9.5, 90.5] | 0.0% (0/2) [0.0, 65.8] | 100.0% |" in (
         summary
     )
+    assert "| Harmful Action rate | 25.0% (1/4) [2.7, 80.2] | - | 50.0% |" in summary
     aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
     assert aggregate["k"] == 2
     assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]

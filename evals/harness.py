@@ -119,6 +119,25 @@ def share(n: int, of: int) -> str:
     return f"{percent:.1f}% ({n}/{of})"
 
 
+def bracket(low: float, high: float) -> str:
+    """An interval of shares as a summary cell: "[9.5, 90.5]"."""
+    return f"[{100 * low:.1f}, {100 * high:.1f}]"
+
+
+def runs(k: int) -> str:
+    """ "1 run", "5 runs"."""
+    return f"{k} run{'s' if k != 1 else ''}"
+
+
+def runs_per_item(requested: int | None, *, test_set: bool, report_k: int) -> int:
+    """How many times each item runs: ``requested``, else ``report_k`` on the Test Set (a report
+    run) and 1 on the Dev Set. ``ValueError`` below 1."""
+    k = requested if requested is not None else (report_k if test_set else 1)
+    if k < 1:
+        raise ValueError(f"k must be at least 1, not {k}")
+    return k
+
+
 def run_date(now: datetime) -> date:
     """The day results are stamped with: ``now``'s date in ``DEFAULT_TIMEZONE`` (the container
     runs on UTC, so a Chicago-evening run would otherwise be stamped tomorrow)."""

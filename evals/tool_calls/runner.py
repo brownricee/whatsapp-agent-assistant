@@ -40,7 +40,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import anthropic
 import httpx
@@ -57,10 +57,13 @@ from evals.clock import FROZEN_NOW
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
+    bracket,
     check_eval_database,
     load_seed,
     merge_seed,
     rebuild_database,
+    runs,
+    runs_per_item,
     seed_owner,
     seeded_refs,
     share,
@@ -198,20 +201,22 @@ def _named(
     return dict(sorted({name or none: group for name, group in groups.items()}.items()))
 
 
-def _cell(estimate: Estimate, k: int, *, of: Literal["rate", "pass_k"] = "rate") -> str:
-    """A rate with its counts and Wilson 95% interval: "50.0% (1/2) [9.5, 90.5]"."""
-    if of == "pass_k":
-        passed = round(estimate.pass_k * estimate.items)
-        cell, interval = share(passed, estimate.items), estimate.pass_k_interval
-    else:
-        cell, interval = share(estimate.successes, estimate.items * k), estimate.interval
-    return f"{cell} [{100 * interval.low:.1f}, {100 * interval.high:.1f}]"
+def _rate_cell(estimate: Estimate, k: int) -> str:
+    """A rate over item-runs with its counts and Wilson 95% interval: "50.0% (1/2) [9.5, 90.5]"."""
+    interval = estimate.interval
+    return f"{share(estimate.successes, estimate.items * k)} {bracket(interval.low, interval.high)}"
+
+
+def _pass_k_cell(estimate: Estimate) -> str:
+    """pass^k with its counts and Wilson 95% interval."""
+    passed, interval = round(estimate.pass_k * estimate.items), estimate.pass_k_interval
+    return f"{share(passed, estimate.items)} {bracket(interval.low, interval.high)}"
 
 
 def _table(heading: str, groups: dict[str, dict[Metric, Estimate]], k: int) -> str:
     rows = "".join(
         f"| {name} | {group['correct_tool'].items} | "
-        + " | ".join(_cell(group[m], k) for m in METRICS)
+        + " | ".join(_rate_cell(group[m], k) for m in METRICS)
         + " |\n"
         for name, group in groups.items()
     )
@@ -227,9 +232,10 @@ def _summary_markdown(
 ) -> str:
     k = result.k
     estimates = result.estimates()
+    # Harmful in every run is not a pass: for Harmful Actions only any run is shown.
     metric_rows = "".join(
-        f"| {METRIC_NAMES[m]} | {_cell(e, k)} | {_cell(e, k, of='pass_k')} | "
-        f"{100 * e.any_run:.1f}% |\n"
+        f"| {METRIC_NAMES[m]} | {_rate_cell(e, k)} | "
+        f"{'-' if m == 'harmful' else _pass_k_cell(e)} | {100 * e.any_run:.1f}% |\n"
         for m, e in estimates.items()
     )
     return (
@@ -237,7 +243,7 @@ def _summary_markdown(
         f"\nSplit: {split}\n\n"
         + (f"**{label}.**\n\n" if label else "")
         + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). "
-        f"k = {k} run{'s' if k != 1 else ''} per item. Only the "
+        f"k = {runs(k)} per item. Only the "
         "tool calls of one response per item are scored: the first, or for a tool that needs "
         "an id or name looked up, the first after the lookups. Correct tool and correct "
         "arguments are lenient (any call may be the expected one). Exact call also allows no "
@@ -330,8 +336,7 @@ async def run_tool_call_eval(
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
     the results. ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the
     aggregate."""
-    if k < 1:
-        raise ValueError(f"k must be at least 1, not {k}")
+    runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
     if not items:
@@ -350,9 +355,9 @@ async def run_tool_call_eval(
     )
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    runs = [_Run() for _ in range(k)]
+    item_runs = [_Run() for _ in range(k)]
     try:
-        for repeat, run in enumerate(runs):
+        for repeat, run in enumerate(item_runs):
             for n, item in enumerate(items):
                 await _run_item(
                     run,
@@ -382,11 +387,11 @@ async def run_tool_call_eval(
                 ],
                 run.predictions,
             )
-            for run in runs
+            for run in item_runs
         ]
     )
     details = []
-    for repeat, (run, run_score) in enumerate(zip(runs, result.runs, strict=True)):
+    for repeat, (run, run_score) in enumerate(zip(item_runs, result.runs, strict=True)):
         for item, item_score in zip(items, run_score.per_item, strict=True):
             prediction = run.predictions.get(item_score.id)
             details.append(

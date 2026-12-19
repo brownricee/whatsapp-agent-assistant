@@ -11,7 +11,7 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.extraction.runner import EVAL_NAME, LABELS, REPORT_K, run_extraction_eval
-from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date
+from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date, runs_per_item
 from evals.splits import TEST_LABELS, dataset_path, result_stem
 
 
@@ -43,7 +43,7 @@ def main() -> None:
             private_dir=args.private_dir,
             run_date=day,
             now=now,
-            k=args.k if args.k is not None else (REPORT_K if args.split == "test" else 1),
+            k=runs_per_item(args.k, test_set=args.split == "test", report_k=REPORT_K),
         )
     )
     if result is None:

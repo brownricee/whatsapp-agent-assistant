@@ -146,7 +146,7 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     )
     assert "| Deadline recall | 50.0% (1/2) |" in summary
     assert "| Date-exact match | 0.0% (0/1) | 0.0% [0.0, 0.0] |" in summary
-    assert "| Grading weights all correct | 100.0% (1/1) | 100.0% [100.0, 100.0] |" in summary
+    assert "| Grading weights all correct | 100.0% (1/1) | - | 100.0% [100.0, 100.0] |" in summary
     assert "| cs429-fall2026 | 2 | 2 | 1 | 0 | 1/1 |" in summary
     assert "seed 80, 10000 resamples" in summary
     assert "Skipped (PDF not found): gone." in summary

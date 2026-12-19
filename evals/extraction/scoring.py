@@ -227,11 +227,12 @@ def per_syllabus_over_runs(
 ) -> dict[str, DeadlineScore]:
     """Each syllabus's counts summed over its runs (each run maps syllabus to its counts)."""
     return {
-        syllabus: _summed(run[syllabus] for run in runs) for syllabus in (runs[0] if runs else {})
+        syllabus: summed(run[syllabus] for run in runs) for syllabus in (runs[0] if runs else {})
     }
 
 
-def _summed(scores: Iterable[DeadlineScore]) -> DeadlineScore:
+def summed(scores: Iterable[DeadlineScore]) -> DeadlineScore:
+    """The counts added up (with no per-course breakdown)."""
     counts = list(scores)
     return DeadlineScore(
         labelled=sum(s.labelled for s in counts),
@@ -241,19 +242,24 @@ def _summed(scores: Iterable[DeadlineScore]) -> DeadlineScore:
     )
 
 
-def _metric(score: DeadlineScore, metric: DeadlineMetric) -> float | None:
-    """The metric, or None when its denominator is zero."""
-    numerator, denominator = {
+def fraction(score: DeadlineScore, metric: DeadlineMetric) -> tuple[int, int]:
+    """The metric's numerator and denominator."""
+    return {
         "precision": (score.matched, score.predicted),
         "recall": (score.matched, score.labelled),
         "date_exact": (score.exact, score.matched),
     }[metric]
+
+
+def _metric(score: DeadlineScore, metric: DeadlineMetric) -> float | None:
+    """The metric, or None when its denominator is zero."""
+    numerator, denominator = fraction(score, metric)
     return numerator / denominator if denominator else None
 
 
 def pooled(syllabi: Iterable[DeadlineScore], metric: DeadlineMetric) -> float | None:
     """The metric over every Deadline of every syllabus; None when undefined."""
-    return _metric(_summed(syllabi), metric)
+    return _metric(summed(syllabi), metric)
 
 
 def per_syllabus_mean(syllabi: Iterable[DeadlineScore], metric: DeadlineMetric) -> float | None:

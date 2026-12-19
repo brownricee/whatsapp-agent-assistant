@@ -8,7 +8,7 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date
+from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date, runs_per_item
 from evals.splits import TEST_TOOLS, dataset_path, result_stem
 from evals.tool_calls.runner import DATASET, EVAL_NAME, REPORT_K, run_tool_call_eval
 
@@ -42,7 +42,7 @@ def main() -> None:
             private_dir=args.private_dir,
             run_date=day,
             label=args.label,
-            k=args.k if args.k is not None else (REPORT_K if args.split == "test" else 1),
+            k=runs_per_item(args.k, test_set=args.split == "test", report_k=REPORT_K),
         )
     )
     summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split)}.md"

@@ -12,12 +12,13 @@ from typing import Any
 import pytest
 
 from evals.tool_calls.scoring import (
+    Estimate,
+    Metric,
     Prediction,
-    Tally,
+    RepeatedScore,
     ToolCall,
     args_match,
     score,
-    score_runs,
 )
 
 
@@ -213,8 +214,11 @@ def test_score_breaks_the_counts_down_by_expected_tool() -> None:
         "c": _prediction(("cancel_action", {})),
         "d": _prediction(),
     }
-    by_tool = score(labels, predictions).by_tool
-    assert {tool: (t.items, t.correct_tool, t.correct_args) for tool, t in by_tool.items()} == {
+    by_tool = RepeatedScore([score(labels, predictions)]).by_tool
+    assert {
+        tool: (t["correct_tool"].items, t["correct_tool"].successes, t["correct_args"].successes)
+        for tool, t in by_tool.items()
+    } == {
         "get_deadlines": (2, 2, 1),
         "confirm_action": (1, 0, 0),
         None: (1, 1, 1),
@@ -321,8 +325,14 @@ def test_an_item_without_a_prediction_is_not_exact_and_not_harmful() -> None:
     assert (result.exact_call, result.harmful) == (0, 0)
 
 
-def _tally(t: Tally) -> tuple[int, int, int, int, int]:
-    return (t.items, t.correct_tool, t.correct_args, t.exact_call, t.harmful)
+def _tally(t: dict[Metric, Estimate]) -> tuple[int, int, int, int, int]:
+    return (
+        t["correct_tool"].items,
+        t["correct_tool"].successes,
+        t["correct_args"].successes,
+        t["exact_call"].successes,
+        t["harmful"].successes,
+    )
 
 
 def test_rates_and_breakdowns_by_tool_and_by_source() -> None:
@@ -347,12 +357,13 @@ def test_rates_and_breakdowns_by_tool_and_by_source() -> None:
         2,
     )
     assert (result.exact_call_rate, result.harmful_rate) == (0.5, 0.5)
-    assert {k: _tally(t) for k, t in result.by_tool.items()} == {
+    repeated = RepeatedScore([result])
+    assert {k: _tally(t) for k, t in repeated.by_tool.items()} == {
         "create_event": (2, 2, 2, 1, 1),
         "get_deadlines": (1, 1, 1, 1, 0),
         None: (1, 0, 0, 0, 1),
     }
-    assert {k: _tally(t) for k, t in result.by_source.items()} == {
+    assert {k: _tally(t) for k, t in repeated.by_source.items()} == {
         "owner": (2, 1, 1, 1, 1),
         "claude": (2, 2, 2, 1, 1),
     }
@@ -373,7 +384,9 @@ def test_k_runs_give_rates_wilson_intervals_and_pass_k() -> None:
     ]
     right = {"a": _prediction(("create_event", {"title": "Gym"})), "b": _prediction()}
     harm = {"a": _prediction(("create_event", {"title": "Dentist"})), "b": _prediction()}
-    result = score_runs(labels, [right, right, harm, right], state_changing=WRITES)
+    result = RepeatedScore(
+        [score(labels, run, state_changing=WRITES) for run in [right, right, harm, right]]
+    )
 
     assert (result.k, result.items) == (4, 2)
     assert result.per_item["a"]["exact_call"] == [True, True, False, True]
@@ -396,12 +409,16 @@ def test_k_runs_give_rates_wilson_intervals_and_pass_k() -> None:
 
 def test_one_run_is_the_plain_score() -> None:
     labels: list[dict[str, Any]] = [{"id": "a", "tool": None, "args": {}}]
-    result = score_runs(labels, [{"a": _prediction()}], state_changing=WRITES)
+    result = RepeatedScore([score(labels, {"a": _prediction()}, state_changing=WRITES)])
     estimate = result.estimate("correct_args")
     assert (result.k, estimate.rate, estimate.pass_k, estimate.successes) == (1, 1.0, 1.0, 1)
     assert result.runs[0].correct_args == 1
 
 
-def test_score_runs_needs_at_least_one_run() -> None:
-    with pytest.raises(ValueError, match="run"):
-        score_runs([], [])
+def test_repeated_scores_need_runs_of_the_same_items() -> None:
+    with pytest.raises(ValueError, match="at least one run"):
+        RepeatedScore([])
+    a = score([{"id": "a", "tool": None, "args": {}}], {}, state_changing=WRITES)
+    b = score([{"id": "b", "tool": None, "args": {}}], {}, state_changing=WRITES)
+    with pytest.raises(ValueError, match="same items"):
+        RepeatedScore([a, b])
