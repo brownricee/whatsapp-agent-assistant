@@ -18,6 +18,6 @@ EVAL_LABEL ?=
 evals:
 	$(COMPOSE) build worker
 	$(COMPOSE) up -d --wait postgres
-	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.tool_calls "--label=$(EVAL_LABEL)"
-	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction
+	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.tool_calls --split dev "--label=$(EVAL_LABEL)"
+	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction --split dev
 	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.latency_cost

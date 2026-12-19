@@ -5,7 +5,7 @@ the labels (``private/datasets/extraction.json``) and the PDFs (``private/fixtur
 are gitignored. Without the labels the run is skipped; a syllabus whose PDF is missing is
 skipped and listed.
 
-The labels file is a JSON list, one object per syllabus: ``id``, ``pdf`` (its file name in the
+Labels are a JSON list, one object per syllabus: ``split``, ``id``, ``pdf`` (its file name in the
 syllabi folder), ``deadlines`` (each ``title``, ``type`` and ``date``, YYYY-MM-DD, the day it is
 due: only Deadlines the syllabus dates to a day, by calendar date or by week and weekday) and
 ``grading`` (each Grading Component's ``name`` and ``weight``, 0.3 for 30%; empty when no scheme
@@ -68,6 +68,7 @@ from evals.harness import (
     prepare_database,
     share,
 )
+from evals.splits import LOCK, Split, load_split, result_stem
 
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
@@ -96,12 +97,14 @@ def load_labels(path: Path) -> list[dict[str, Any]]:
     return labels
 
 
-def _present(labels: Path, syllabi: Path) -> tuple[list[dict[str, Any]], list[str]]:
+def _present(
+    labels: Path, syllabi: Path, split: Split, lock: Path
+) -> tuple[list[dict[str, Any]], list[str]]:
     """The labelled syllabi whose PDF is there, and the ids of those whose PDF is not; nothing
     when there are no labels."""
     if not labels.is_file():
         return [], []
-    items = load_labels(labels)
+    items = load_split(labels, split, load_labels, lock)
     present = [item for item in items if (syllabi / item["pdf"]).is_file()]
     return present, [str(item["id"]) for item in items if item not in present]
 
@@ -219,7 +222,7 @@ def _counts(score: DeadlineScore) -> dict[str, int]:
     }
 
 
-def _summary_markdown(result: ExtractionResult, *, run_date: date, model: str) -> str:
+def _summary_markdown(result: ExtractionResult, *, split: Split, run_date: date, model: str) -> str:
     d, g = result.deadlines, result.grading
     rows = "".join(
         f"| {course} | {s.labelled} | {s.predicted} | {s.matched} | {s.exact} | "
@@ -229,7 +232,7 @@ def _summary_markdown(result: ExtractionResult, *, run_date: date, model: str) -
     skipped = f"\nSkipped (PDF not found): {', '.join(result.skipped)}.\n" if result.skipped else ""
     return (
         f"# Extraction evals, {run_date.isoformat()}\n"
-        "\n"
+        f"\nSplit: {split}\n\n"
         f"Model `{model}`. {g.courses} private syllabi through ingestion. A predicted Deadline "
         "matches a labelled one with the same type, a date within a day and a fuzzy title "
         "match, one to one (the most matches, then the most on the same day). A course's "
@@ -256,6 +259,7 @@ def _write_results(
     result: ExtractionResult,
     details: list[dict[str, Any]],
     *,
+    split: Split,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -263,13 +267,14 @@ def _write_results(
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{EVAL_NAME}-{run_date.isoformat()}"
+    stem = result_stem(EVAL_NAME, run_date, split)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, run_date=run_date, model=model), encoding="utf-8"
+        _summary_markdown(result, split=split, run_date=run_date, model=model), encoding="utf-8"
     )
     d, g = result.deadlines, result.grading
     aggregate = {
         "eval": EVAL_NAME,
+        "split": split,
         "date": run_date.isoformat(),
         "model": model,
         "syllabi": g.courses,
@@ -292,7 +297,8 @@ def _write_results(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
     )
     (private_dir / f"{stem}.jsonl").write_text(
-        "".join(json.dumps(item, default=str) + "\n" for item in details), encoding="utf-8"
+        "".join(json.dumps(dict(item, split=split), default=str) + "\n" for item in details),
+        encoding="utf-8",
     )
 
 
@@ -300,6 +306,8 @@ async def run_extraction_eval(
     *,
     database_url: str,
     labels: Path,
+    split: Split = "dev",
+    lock: Path = LOCK,
     syllabi: Path,
     results_dir: Path,
     private_dir: Path,
@@ -310,7 +318,7 @@ async def run_extraction_eval(
     the results; None (nothing written, no database touched) when the labels or every PDF are
     missing. ``now`` is when the syllabi count as sent."""
     check_eval_database(database_url)
-    present, skipped = _present(labels, syllabi)
+    present, skipped = _present(labels, syllabi, split, lock)
     if not present:
         return None
     prepare_database(database_url)
@@ -371,6 +379,7 @@ async def run_extraction_eval(
     _write_results(
         result,
         details,
+        split=split,
         results_dir=results_dir,
         private_dir=private_dir,
         run_date=run_date,

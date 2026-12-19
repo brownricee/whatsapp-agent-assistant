@@ -2,7 +2,8 @@
 
 Real API calls: never run in CI (the smoke test scripts the model instead).
 
-A dataset item is one JSON line: ``id``, ``message``, optional ``history`` (earlier text turns,
+Each JSON line includes ``split`` (dev or test), ``source`` (owner or claude),
+``id``, ``message``, optional ``history`` (earlier text turns,
 ``{"role": "user" | "assistant", "content"}``, oldest first), optional ``pending_action``
 (``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
 (state added to the seed fixture for this item only; see ``harness``), optional
@@ -59,6 +60,7 @@ from evals.harness import (
     seeded_refs,
     share,
 )
+from evals.splits import LOCK, Split, load_split, result_stem
 from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, ToolTally, score
 
 EVAL_NAME = "tool_calls"
@@ -173,7 +175,7 @@ def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
 
 
 def _summary_markdown(
-    result: ToolCallScore, *, run_date: date, model: str, label: str | None
+    result: ToolCallScore, *, split: Split, run_date: date, model: str, label: str | None
 ) -> str:
     rows = "".join(
         f"| {tool} | {t.items} | {share(t.correct_tool, t.items)} | "
@@ -182,7 +184,7 @@ def _summary_markdown(
     )
     return (
         f"# Tool-call eval, {run_date.isoformat()}\n"
-        "\n"
+        f"\nSplit: {split}\n\n"
         + (f"**{label}.**\n\n" if label else "")
         + f"Model `{model}`. Frozen clock {FROZEN_NOW.isoformat()} ({FROZEN_NOW.tzinfo}). Only the "
         "tool calls of one response per item are scored: the first, or for a tool that needs "
@@ -206,6 +208,7 @@ def _write_results(
     result: ToolCallScore,
     details: list[dict[str, Any]],
     *,
+    split: Split,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -214,12 +217,14 @@ def _write_results(
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{EVAL_NAME}-{run_date.isoformat()}"
+    stem = result_stem(EVAL_NAME, run_date, split)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, run_date=run_date, model=model, label=label), encoding="utf-8"
+        _summary_markdown(result, split=split, run_date=run_date, model=model, label=label),
+        encoding="utf-8",
     )
     aggregate = {
         "eval": EVAL_NAME,
+        "split": split,
         "date": run_date.isoformat(),
         **({"label": label} if label else {}),
         "model": model,
@@ -235,7 +240,7 @@ def _write_results(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
     )
     (private_dir / f"{stem}.jsonl").write_text(
-        "".join(json.dumps(d) + "\n" for d in details), encoding="utf-8"
+        "".join(json.dumps(dict(d, split=split)) + "\n" for d in details), encoding="utf-8"
     )
 
 
@@ -243,6 +248,8 @@ async def run_tool_call_eval(
     *,
     database_url: str,
     dataset: Path,
+    split: Split = "dev",
+    lock: Path = LOCK,
     seed: Path,
     results_dir: Path,
     private_dir: Path,
@@ -252,7 +259,9 @@ async def run_tool_call_eval(
     """Rebuild and seed the eval database, run every item, score them and write the results.
     ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the aggregate."""
     check_eval_database(database_url)
-    items = load_dataset(dataset)
+    items = load_split(dataset, split, load_dataset, lock)
+    if not items:
+        raise ValueError(f"Empty {split} tool-call dataset")
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
@@ -344,6 +353,7 @@ async def run_tool_call_eval(
     _write_results(
         result,
         details,
+        split=split,
         results_dir=results_dir,
         private_dir=private_dir,
         run_date=run_date,

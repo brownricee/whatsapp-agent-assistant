@@ -11,6 +11,7 @@ The eval database is derived from the test database's name (``course_test`` ->
 touched.
 """
 
+import hashlib
 import json
 import re
 from datetime import date
@@ -20,6 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.splits import Split
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.fakes import (
     Reply,
@@ -104,16 +106,25 @@ ONE_RUN = [
 
 def _write_inputs(tmp_path: Path) -> tuple[Path, Path]:
     dataset = tmp_path / "tool_calls.jsonl"
-    dataset.write_text("".join(json.dumps(item) + "\n" for item in DATASET), encoding="utf-8")
+    dataset.write_text(
+        "".join(json.dumps(dict(item, split="dev", source="owner")) + "\n" for item in DATASET),
+        encoding="utf-8",
+    )
     seed = tmp_path / "seed.json"
     seed.write_text(json.dumps(SEED), encoding="utf-8")
     return dataset, seed
 
 
+@pytest.mark.parametrize("split", ["dev", "test"])
 async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_writes_results(
-    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, split: Split
 ) -> None:
     dataset, seed = _write_inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    if split == "test":
+        dataset.write_bytes(dataset.read_bytes().replace(b'"dev"', b'"test"'))
+        digest = hashlib.sha256(dataset.read_bytes()).hexdigest()
+        lock.write_text(json.dumps({dataset.name: {"sha256": digest, "errata": []}}))
     results, private = tmp_path / "results", tmp_path / "private"
     model.script(ONE_RUN * 2)
 
@@ -121,6 +132,8 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
         score = await run_tool_call_eval(
             database_url=eval_database_url,
             dataset=dataset,
+            split=split,
+            lock=lock,
             seed=seed,
             results_dir=results,
             private_dir=private,
@@ -158,17 +171,20 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
         engine.dispose()
     assert runs == 2
 
-    summary = (results / "tool_calls-2026-12-18.md").read_text(encoding="utf-8")
+    stem = "tool_calls-2026-12-18-test" if split == "test" else "tool_calls-2026-12-18"
+    summary = (results / f"{stem}.md").read_text(encoding="utf-8")
+    assert f"Split: {split}" in summary
     assert "| Correct tool | 100.0% (2/2) |" in summary
     assert "| Correct arguments | 50.0% (1/2) |" in summary
-    aggregate = json.loads((results / "tool_calls-2026-12-18.json").read_text(encoding="utf-8"))
+    aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
+    assert aggregate["split"] == split
     assert aggregate["items"] == 2
     assert aggregate["tool_accuracy"] == 1.0
     assert aggregate["args_accuracy"] == 0.5
     detail = [
-        json.loads(line)
-        for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
+        json.loads(line) for line in (private / f"{stem}.jsonl").read_text("utf-8").splitlines()
     ]
+    assert all(d["split"] == split for d in detail)
     assert [(d["id"], d["correct_tool"], d["correct_args"]) for d in detail] == [
         ("study-thursday", True, True),
         ("cs429-exams-after-history", True, False),
@@ -296,7 +312,10 @@ async def test_later_responses_references_and_per_item_seed_extras(
     eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
     dataset = tmp_path / "tool_calls.jsonl"
-    dataset.write_text("".join(json.dumps(i) + "\n" for i in LATER_DATASET), encoding="utf-8")
+    dataset.write_text(
+        "".join(json.dumps(dict(i, split="dev", source="owner")) + "\n" for i in LATER_DATASET),
+        encoding="utf-8",
+    )
     seed = tmp_path / "seed.json"
     seed.write_text(json.dumps(SEED), encoding="utf-8")
     results, private = tmp_path / "results", tmp_path / "private"
