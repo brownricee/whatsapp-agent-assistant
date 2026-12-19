@@ -80,6 +80,7 @@ from evals.harness import (
     PRIVATE_DATASETS,
     bracket,
     check_eval_database,
+    owner_phone,
     prepare_database,
     runs,
     runs_per_item,
@@ -193,7 +194,7 @@ async def _new_owner(
     one left in the database."""
     async with sessions() as session, session.begin():
         user = User(
-            wa_phone=f"{EXTRACTION_OWNER}{uuid.uuid4().hex[:12]}",
+            wa_phone=owner_phone(EXTRACTION_OWNER),
             timezone=get_settings().default_timezone,
         )
         session.add(user)

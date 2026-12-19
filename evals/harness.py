@@ -69,6 +69,12 @@ EXTRACTION_OWNER = "eval-extraction-"
 QA_OWNER = "eval-qa-"
 
 
+def owner_phone(prefix: str) -> str:
+    """A fresh eval owner's phone number: ``prefix`` and a random part, so a run never collides
+    with an earlier one left in the database."""
+    return f"{prefix}{uuid.uuid4().hex[:12]}"
+
+
 def check_eval_database(database_url: str) -> str:
     """The database's name; ``ValueError`` unless it is an eval database."""
     name = make_url(database_url).database or ""

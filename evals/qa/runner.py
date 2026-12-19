@@ -62,6 +62,7 @@ from evals.harness import (
     QA_OWNER,
     bracket,
     check_eval_database,
+    owner_phone,
     prepare_database,
     seed_owner,
     share,
@@ -128,7 +129,7 @@ def _cited(reference: Reference) -> str:
 async def _new_owner(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
     async with sessions() as session, session.begin():
         user = User(
-            wa_phone=f"{QA_OWNER}{uuid.uuid4().hex[:12]}",
+            wa_phone=owner_phone(QA_OWNER),
             timezone=get_settings().default_timezone,
         )
         session.add(user)
@@ -233,7 +234,7 @@ async def _answer(
         user_id = await seed_owner(
             session,
             {"timezone": get_settings().default_timezone},
-            wa_phone=f"{QA_OWNER}{uuid.uuid4().hex[:12]}",
+            wa_phone=owner_phone(QA_OWNER),
             cipher=cipher,
         )
     async with sessions() as session, session.begin():
@@ -287,7 +288,7 @@ def _summary_markdown(
         "is a hit at 5 when any of the top 5 results searched with its own words has the "
         "reference's section (or page, for text under no heading). Wilson 95% intervals over "
         "the questions in brackets. Answers come from the agent (hybrid search) and are judged "
-        "against the reference answer.\n"
+        "against the reference answer. A result's page is the page its chunk starts on.\n"
         "\n"
         "## Hit rate at 5\n"
         "\n"
@@ -382,6 +383,9 @@ async def run_qa_eval(
                     pdf=syllabi / pdf,
                 )
             stored = [s for s in ingested.values() if s is not None]
+            if any(all(c["embedding"] is None for c in s.chunks) for s in stored):
+                # Vector search would find nothing and every vector-mode question would miss.
+                raise RuntimeError("Voyage did not embed a syllabus; see the log")
             hits: dict[SearchMode, list[bool]] = {mode: [] for mode in MODES}
             grades: dict[str, Grade] = {}
             for item in present:
@@ -434,7 +438,7 @@ async def run_qa_eval(
                 )
         # Inside the client's lifetime: measuring the judge against the owner's grades calls it.
         result = QAResult(
-            hits={mode: hit_rate(found) for mode, found in hits.items()},
+            hits={mode: hit_rate(outcomes) for mode, outcomes in hits.items()},
             grades=grades,
             validation=None,
             skipped=skipped,

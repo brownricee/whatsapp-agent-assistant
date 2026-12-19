@@ -15,9 +15,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from app.agent.search_tools import TOP_K
 from evals.stats import Interval, wilson
-
-TOP = 5
 
 
 @dataclass(frozen=True)
@@ -41,8 +40,8 @@ def _section(name: str) -> str:
 
 
 def is_hit(reference: Reference, results: Sequence[Found]) -> bool:
-    """Whether any of the top ``TOP`` results matches the reference."""
-    for found in results[:TOP]:
+    """Whether any of the top ``TOP_K`` (5) results matches the reference."""
+    for found in results[:TOP_K]:
         if reference.section is None:
             if found.page == reference.page:
                 return True

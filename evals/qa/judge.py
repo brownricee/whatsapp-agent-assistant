@@ -165,11 +165,34 @@ class Judge:
         )
         return Validation(agreement(pairs), probes)
 
-    def _block(self) -> dict[str, object]:
-        return {
-            "model": self.model,
-            "prompt_sha256": hashlib.sha256(self.prompt.encode()).hexdigest(),
-        }
+    @property
+    def prompt_sha256(self) -> str:
+        return hashlib.sha256(self.prompt.encode()).hexdigest()
+
+    def _write(
+        self, base: Path, metrics: dict[str, object], judge: dict[str, object], lines: list[str]
+    ) -> None:
+        """``<base>.json`` (the metrics with the judge block) and ``<base>.md`` (the summary
+        lines under a judge validation heading)."""
+        data = json.dumps(
+            {
+                **metrics,
+                "judge": {"model": self.model, "prompt_sha256": self.prompt_sha256, **judge},
+            },
+            indent=2,
+            allow_nan=False,
+        )
+        heading = [
+            "",
+            "## Judge validation",
+            "",
+            f"Model `{self.model}`, prompt SHA-256 `{self.prompt_sha256}`.",
+        ]
+        base.parent.mkdir(parents=True, exist_ok=True)
+        base.with_suffix(".json").write_text(data + "\n", encoding="utf-8")
+        base.with_suffix(".md").write_text(
+            "\n".join([lines[0], *heading, *lines[1:]]) + "\n", encoding="utf-8"
+        )
 
     def write_unmeasured(
         self, *, base: Path, metrics: dict[str, object], summary: str, reason: str
@@ -178,21 +201,14 @@ class Judge:
         and why. Its grades are then not to be used for decisions."""
         if "judge" in metrics:
             raise ValueError("The judge key is reserved for validation results")
-        judge = {**self._block(), "kappa": None, "accepted": False, "measured": False}
+        judge: dict[str, object] = {"kappa": None, "accepted": False, "measured": False}
         judge["reason"] = reason
-        data = json.dumps({**metrics, "judge": judge}, indent=2, allow_nan=False)
         lines = [
             summary.rstrip(),
-            "",
-            "## Judge validation",
-            "",
-            f"Model `{self.model}`, prompt SHA-256 `{judge['prompt_sha256']}`.",
             f"κ not measured: {reason}. Judge accepted = False; do not use the judged grades for "
             "decisions.",
         ]
-        base.parent.mkdir(parents=True, exist_ok=True)
-        base.with_suffix(".json").write_text(data + "\n", encoding="utf-8")
-        base.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._write(base, metrics, judge, lines)
 
     async def write_results(
         self, *, panel: Path, base: Path, metrics: dict[str, object], summary: str
@@ -205,9 +221,7 @@ class Judge:
         )
         result = await self.validate(rows)
         score, probes = result.agreement, result.probes
-        digest = hashlib.sha256(self.prompt.encode()).hexdigest()
         judge = {
-            **self._block(),
             "measured": True,
             "n": 40,
             **asdict(score),
@@ -218,15 +232,11 @@ class Judge:
                 "wrong_section_passed": probes.wrong_section == Grade.WRONG,
             },
         }
-        data = json.dumps({**metrics, "judge": judge}, indent=2, allow_nan=False)
         kappa = f"{score.kappa:.3f}" if score.kappa is not None else "undefined"
         lines = [
             summary.rstrip(),
-            "",
-            "## Judge validation",
-            "",
-            f"Model `{self.model}`, prompt SHA-256 `{digest}`.",
-            f"Linear weighted κ = {kappa} (n = 40). Judge accepted = {result.accepted}.",
+            f"Linear weighted κ = {kappa} (n = 40). Judge accepted = {result.accepted}. Measured "
+            "afresh on the owner's 40 graded answers, not on this run's.",
             "",
             "| Owner / judge | wrong | partial | correct |",
             "|---|---:|---:|---:|",
@@ -240,7 +250,5 @@ class Judge:
             f"- Wrong section graded {probes.wrong_section}. "
             f"Passed = {probes.wrong_section == Grade.WRONG}.",
         ]
-        base.parent.mkdir(parents=True, exist_ok=True)
-        base.with_suffix(".json").write_text(data + "\n", encoding="utf-8")
-        base.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        self._write(base, metrics, judge, lines)
         return result
