@@ -17,11 +17,12 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
+from evals.cost import CostCapExceeded, CostPolicy
 from evals.extraction.runner import run_extraction_eval
-from evals.harness import CostCapExceeded
 from evals.splits import MissingPrivateData, Split
 from tests.fakes import ScriptedAnthropic, call_tool
 from tests.pdfs import text_pdf
+from tests.support import row_count
 
 pytestmark = pytest.mark.services
 
@@ -294,7 +295,7 @@ async def test_k_runs_ingest_each_syllabus_k_times(
 async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
     eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    """#87: the one syllabus found x k = 2 x $0.03 a call is an estimated $0.06, over a $0.05
+    """#87: the one syllabus found x k = 2 x $0.03 an item run is an estimated $0.06, over a $0.05
     cap: the run refuses before any API call, adds nothing to the eval database and writes no
     results."""
     labels, syllabi = _inputs(tmp_path)
@@ -309,7 +310,7 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
         now=NOW,
     )
     requests_before = len(model.requests)
-    runs_before = _agent_runs(eval_database_url)
+    runs_before = row_count(eval_database_url, "agent_runs")
     results, private = tmp_path / "results", tmp_path / "private"
 
     with pytest.raises(CostCapExceeded, match=r"\$0\.06.*\$0\.05"):
@@ -322,20 +323,9 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
             run_date=RUN_DATE,
             now=NOW,
             k=2,
-            call_estimate=0.03,
-            cost_cap=0.05,
+            cost=CostPolicy(cap_usd=0.05, estimated_usd_per_item={"extraction": 0.03}),
         )
 
     assert len(model.requests) == requests_before
-    assert _agent_runs(eval_database_url) == runs_before
+    assert row_count(eval_database_url, "agent_runs") == runs_before
     assert not results.exists() and not private.exists()
-
-
-def _agent_runs(database_url: str) -> int:
-    engine = create_engine(database_url)
-    try:
-        with engine.connect() as conn:
-            count: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
-            return count
-    finally:
-        engine.dispose()

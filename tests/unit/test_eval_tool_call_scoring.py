@@ -562,9 +562,15 @@ def test_an_expected_end_state_matches_the_stored_rows_with_references_and_neste
                 {"code": "M 408C", "purge_after": "2026-11-19"},
                 {"code": "CS 429", "purge_after": None},
             ],
-            "grading_components": [{"name": "exams", "weight": 0.6}, {"name": "labs", "weight": 0.4}],
+            "grading_components": [
+                {"name": "exams", "weight": 0.6},
+                {"name": "labs", "weight": 0.4},
+            ],
             "grading_rules": [{"kind": "drop_lowest"}],
-            "grading_scale": [{"letter": "A-", "min_percent": 87}, {"letter": "A", "min_percent": 90}],
+            "grading_scale": [
+                {"letter": "A-", "min_percent": 87},
+                {"letter": "A", "min_percent": 90},
+            ],
         },
         END_STATE,
     )

@@ -133,8 +133,14 @@ def test_a_write_anywhere_in_an_item_needs_a_non_empty_expected_end_state() -> N
         {"id": "read-only", "expected": {"tool": "get_grades"}},
         {"id": "no-tool", "expected": {"tool": None}},
         {"id": "write", "expected": {"tool": "record_grade"}},
-        {"id": "read-then-write", "expected": {"tool": "get_grades", "later_tools": ["record_grade"]}},
-        {"id": "read-then-read", "expected": {"tool": "get_grades", "later_tools": ["get_deadlines"]}},
+        {
+            "id": "read-then-write",
+            "expected": {"tool": "get_grades", "later_tools": ["record_grade"]},
+        },
+        {
+            "id": "read-then-read",
+            "expected": {"tool": "get_grades", "later_tools": ["get_deadlines"]},
+        },
         {"id": "empty", "expected": {"tool": "record_grade"}, "expected_state": {}},
         {
             "id": "covered",

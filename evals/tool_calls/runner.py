@@ -42,16 +42,15 @@ temperature), each run is scored on its own, and the results give each rate a Wi
 interval and pass^k, with every item's outcome in every run (see ``scoring``). Report runs on
 the Test Set default to ``REPORT_K``; everyday runs to 1.
 
-Before touching the database or the API, a run estimates its cost (items x k x
-``TOOL_CALL_ESTIMATE_USD``) and refuses to start above ``COST_CAP_USD`` (both in
-``evals/config``). Its summary states what it did cost: its owners' ``agent_runs`` rows, agent
+Before touching the database or the API, a run checks its estimated cost against the cost
+policy (``evals.cost``: items x k x the estimated dollars per item run, under
+``COST_CAP_USD``). Its summary states what it did cost: its owners' ``agent_runs`` rows, agent
 and ingestion, at the price table's rates.
 """
 
 import json
 import re
 import uuid
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -69,12 +68,11 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
-from evals.config import COST_CAP_USD, PRICES, TOOL_CALL_ESTIMATE_USD
+from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
     bracket,
-    check_cost_cap,
     check_eval_database,
     load_seed,
     merge_seed,
@@ -86,7 +84,6 @@ from evals.harness import (
     share,
 )
 from evals.latency_cost.runner import cost_line, owners_cost
-from evals.latency_cost.scoring import Price, check_priced
 from evals.splits import LOCK, Split, load_split, result_stem
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
@@ -451,13 +448,12 @@ async def run_tool_call_eval(
     run_date: date,
     label: str | None = None,
     k: int = 1,
-    call_estimate: float = TOOL_CALL_ESTIMATE_USD,
-    cost_cap: float = COST_CAP_USD,
-    prices: Mapping[str, Price] = PRICES,
+    cost: CostPolicy = COST_POLICY,
 ) -> RepeatedScore:
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
     the results. ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the
-    aggregate."""
+    aggregate. ``CostCapExceeded``, with nothing touched, when the estimated cost is over the
+    cost policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
@@ -465,10 +461,9 @@ async def run_tool_call_eval(
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
     check_expected_states(items)  # the Test Set is not read through load_dataset
-    check_cost_cap(items=len(items), k=k, call_estimate=call_estimate, cap=cost_cap)
     settings = get_settings()
     model = settings.llm_model
-    check_priced(model, prices)
+    cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
@@ -499,8 +494,8 @@ async def run_tool_call_eval(
     finally:
         await llm.close()
         await engine.dispose()
-    cost = await owners_cost(
-        database_url, [owner for run in item_runs for owner in run.owners], prices
+    spent = await owners_cost(
+        database_url, [owner for run in item_runs for owner in run.owners], cost.prices
     )
 
     result = RepeatedScore(
@@ -559,7 +554,7 @@ async def run_tool_call_eval(
         run_date=run_date,
         model=model,
         label=label,
-        cost=cost,
+        cost=spent,
     )
     return result
 

@@ -29,9 +29,9 @@ pooled over Deadlines and averaged per syllabus, with 95% intervals bootstrapped
 the bootstrap's seed and resample count are recorded (see ``scoring``). Report runs on the Test
 Set default to ``REPORT_K``; everyday runs to 1.
 
-Before touching the database or the API, a run estimates its cost (syllabi found x k x
-``EXTRACTION_ESTIMATE_USD``) and refuses to start above ``COST_CAP_USD`` (both in
-``evals/config``). Its summary states what it did cost: its owners' ingestion ``agent_runs``
+Before touching the database or the API, a run checks its estimated cost against the cost
+policy (``evals.cost``: syllabi found x k x the estimated dollars per item run, under
+``COST_CAP_USD``). Its summary states what it did cost: its owners' ingestion ``agent_runs``
 rows at the price table's rates.
 """
 
@@ -39,7 +39,6 @@ import asyncio
 import hashlib
 import json
 import uuid
-from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -66,7 +65,7 @@ from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
 from app.ingestion.pipeline import finish_ingestion, new_course
 from app.worker import LLM_TIMEOUT_SECONDS
-from evals.config import COST_CAP_USD, EXTRACTION_ESTIMATE_USD, PRICES
+from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.extraction.scoring import (
     DEADLINE_METRICS,
     DeadlineEstimate,
@@ -87,7 +86,6 @@ from evals.harness import (
     EXTRACTION_OWNER,
     PRIVATE_DATASETS,
     bracket,
-    check_cost_cap,
     check_eval_database,
     owner_phone,
     prepare_database,
@@ -96,7 +94,6 @@ from evals.harness import (
     share,
 )
 from evals.latency_cost.runner import cost_line, owners_cost
-from evals.latency_cost.scoring import Price, check_priced
 from evals.splits import LOCK, Split, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
@@ -439,24 +436,22 @@ async def run_extraction_eval(
     run_date: date,
     now: datetime,
     k: int = 1,
-    call_estimate: float = EXTRACTION_ESTIMATE_USD,
-    cost_cap: float = COST_CAP_USD,
-    prices: Mapping[str, Price] = PRICES,
+    cost: CostPolicy = COST_POLICY,
 ) -> ExtractionResult | None:
     """Ingest every labelled syllabus found ``k`` times, score the Deadline and grading
     extraction of each run and write the results; None (nothing written, no database touched)
     when the Dev Set's labels or every PDF are missing (``MissingPrivateData`` on the Test Set,
     when any is). ``now`` is when the syllabi count as sent.
-    ``CostCapExceeded``, with nothing touched, when the estimated cost is over ``cost_cap``."""
+    ``CostCapExceeded``, with nothing touched, when the estimated cost is over the cost
+    policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
     if not present:
         return None
-    check_cost_cap(items=len(present), k=k, call_estimate=call_estimate, cap=cost_cap)
     settings = get_settings()
     model = settings.llm_model
-    check_priced(model, prices)
+    cost.check([PlannedRun(EVAL_NAME, len(present), k)], model=model)
     prepare_database(database_url)
 
     client = anthropic.AsyncAnthropic(
@@ -484,7 +479,7 @@ async def run_extraction_eval(
     finally:
         await client.close()
         await engine.dispose()
-    cost = await owners_cost(database_url, owners, prices)
+    spent = await owners_cost(database_url, owners, cost.prices)
 
     deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
     weight_labels = {str(item["id"]): _labelled_weights(item) for item in present}
@@ -531,6 +526,6 @@ async def run_extraction_eval(
         private_dir=private_dir,
         run_date=run_date,
         model=model,
-        cost=cost,
+        cost=spent,
     )
     return result

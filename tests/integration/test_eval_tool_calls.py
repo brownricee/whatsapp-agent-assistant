@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import create_engine, text
 
-from evals.harness import CostCapExceeded
+from evals.cost import CostCapExceeded, CostPolicy
 from evals.splits import Split
 from evals.tool_calls.runner import run_tool_call_eval
 from tests.fakes import (
@@ -33,6 +33,7 @@ from tests.fakes import (
     system_text,
     tool_result,
 )
+from tests.support import row_count
 
 pytestmark = pytest.mark.services
 
@@ -166,13 +167,7 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     assert "Lab 3: Bomb" in json.dumps(tool_result(model.requests[3]))
 
     # The eval database holds one run's agent runs, not two: it was recreated.
-    engine = create_engine(eval_database_url)
-    try:
-        with engine.connect() as conn:
-            runs: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
-    finally:
-        engine.dispose()
-    assert runs == 2
+    assert row_count(eval_database_url, "agent_runs") == 2
 
     stem = "tool_calls-2026-12-18-test" if split == "test" else "tool_calls-2026-12-18"
     summary = (results / f"{stem}.md").read_text(encoding="utf-8")
@@ -711,7 +706,7 @@ async def test_keeping_a_course_and_grading_changes_are_scored_by_outcome(
 async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothing(
     eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    """#87: 2 items x k = 2 x $0.03 a call is an estimated $0.12, over a $0.10 cap: the run
+    """#87: 2 items x k = 2 x $0.03 an item run is an estimated $0.12, over a $0.10 cap: the run
     refuses before any API call, leaves the eval database as the last run left it and writes no
     results."""
     dataset, seed = _write_inputs(tmp_path)
@@ -736,16 +731,10 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
             private_dir=private,
             run_date=RUN_DATE,
             k=2,
-            call_estimate=0.03,
-            cost_cap=0.10,
+            cost=CostPolicy(cap_usd=0.10, estimated_usd_per_item={"tool_calls": 0.03}),
         )
 
     assert len(model.requests) == requests_before
     assert not results.exists() and not private.exists()
-    engine = create_engine(eval_database_url)
-    try:
-        with engine.connect() as conn:
-            runs: int = conn.execute(text("SELECT count(*) FROM agent_runs")).scalar_one()
-    finally:
-        engine.dispose()
-    assert runs == 2  # the earlier run's: the database was not rebuilt
+    # The earlier run's agent runs: the database was not rebuilt.
+    assert row_count(eval_database_url, "agent_runs") == 2
