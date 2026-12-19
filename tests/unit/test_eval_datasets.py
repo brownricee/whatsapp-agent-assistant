@@ -18,6 +18,7 @@ from evals.extraction.runner import LABELS, load_labels
 from evals.harness import RESULTS, SEED, load_seed, merge_seed
 from evals.qa.runner import QUESTIONS, load_questions
 from evals.splits import LOCK, TEST_FILES, TEST_TOOLS, load_split, locked_items
+from evals.tool_calls.end_state import FIELDS as END_STATE_FIELDS
 from evals.tool_calls.runner import DATASET, load_dataset
 from evals.tool_calls.scoring import underspecific_labels
 
@@ -90,9 +91,44 @@ def test_every_reference_names_exactly_one_seeded_row(items: list[dict[str, Any]
     seed = load_seed(SEED)
     for item in items:
         names = _seeded_names(merge_seed(seed, item.get("seed")))
-        used = _references(item["expected"]) + _references(item.get("pending_action", {}))
+        used = (
+            _references(item["expected"])
+            + _references(item.get("pending_action", {}))
+            + _references(item.get("expected_state", {}))
+        )
         for ref in used:
             assert names[ref] == 1, (item["id"], ref)
+
+
+@pytest.mark.parametrize("items", _tool_call_sets())
+def test_expected_end_states_name_real_kinds_and_fields(items: list[dict[str, Any]]) -> None:
+    """#84: an expected end state lists only the kinds and fields the runner reads back."""
+    for item in items:
+        state = item.get("expected_state")
+        if state is None:
+            continue
+        assert state and set(state) <= set(END_STATE_FIELDS), item["id"]
+        for kind, rows in state.items():
+            assert isinstance(rows, list), (item["id"], kind)
+            for row in rows:
+                assert row and set(row) <= END_STATE_FIELDS[kind], (item["id"], kind, row)
+
+
+def test_every_state_changing_test_set_item_has_an_expected_end_state() -> None:
+    """#84: outcome correctness must cover every Test Set item that changes state."""
+    writes = default_registry().state_changing
+    missing = [
+        item["id"]
+        for item in locked_items(TEST_TOOLS)
+        if item["expected"]["tool"] in writes and "expected_state" not in item
+    ]
+    assert missing == []
+
+
+def test_some_dev_set_items_have_an_expected_end_state() -> None:
+    """Outcome correctness is optional on the Dev Set; a few items show it."""
+    items = load_dataset(DATASET)
+    assert sum("expected_state" in item for item in items) >= 3
 
 
 @pytest.mark.parametrize("items", _tool_call_sets())
