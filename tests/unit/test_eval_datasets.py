@@ -92,7 +92,8 @@ def test_string_labels_are_specific_enough() -> None:
     [
         ({"course_code": "CS"}, ["course_code='CS'"]),  # too short
         ({"course_code": "CS 429"}, []),
-        ({"course_code": "429"}, []),  # three digits, one course
+        ({"course_code": "429"}, ["course_code='429'"]),  # a number is matched exactly
+        ({"course_code": "CS 4"}, []),  # contained in one seeded code
         ({"course_code": "M 408"}, []),
         ({"course_code": "PHY 303K"}, ["course_code='PHY 303K'"]),  # names no seeded Course
         ({"title": "go"}, ["title='go'"]),

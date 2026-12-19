@@ -61,7 +61,7 @@ from evals.harness import (
     share,
 )
 from evals.splits import LOCK, Split, load_split, result_stem
-from evals.tool_calls.scoring import Prediction, ToolCall, ToolCallScore, ToolTally, score
+from evals.tool_calls.scoring import Prediction, Tally, ToolCall, ToolCallScore, score
 
 EVAL_NAME = "tool_calls"
 MESSAGES_PATH = "/v1/messages"
@@ -169,19 +169,22 @@ def _calls(response: dict[str, Any]) -> list[ToolCall]:
     ]
 
 
-def _tallies(result: ToolCallScore) -> dict[str, ToolTally]:
-    """The per-tool counts, by tool name (``NO_TOOL`` for none), sorted by name."""
-    named = {tool or NO_TOOL: tally for tool, tally in result.by_tool.items()}
-    return dict(sorted(named.items()))
+def _named(groups: dict[str | None, Tally], none: str) -> dict[str, Tally]:
+    """The counts by group name, ``none`` naming the None group, sorted by name."""
+    return dict(sorted({name or none: tally for name, tally in groups.items()}.items()))
 
 
-def _source_tallies(result: ToolCallScore) -> dict[str, ToolTally]:
-    """The per-source counts (``UNTAGGED`` for none), sorted by source."""
-    named = {source or UNTAGGED: tally for source, tally in result.by_source.items()}
-    return dict(sorted(named.items()))
+def _tallies(result: ToolCallScore) -> dict[str, Tally]:
+    """The per-tool counts, by tool name (``NO_TOOL`` for none)."""
+    return _named(result.by_tool, NO_TOOL)
 
 
-def _table(heading: str, tallies: dict[str, ToolTally]) -> str:
+def _source_tallies(result: ToolCallScore) -> dict[str, Tally]:
+    """The per-source counts (``UNTAGGED`` for none)."""
+    return _named(result.by_source, UNTAGGED)
+
+
+def _table(heading: str, tallies: dict[str, Tally]) -> str:
     rows = "".join(
         f"| {name} | {t.items} | {share(t.correct_tool, t.items)} | "
         f"{share(t.correct_args, t.items)} | {share(t.exact_call, t.items)} | "

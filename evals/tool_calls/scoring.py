@@ -36,7 +36,8 @@ Label specificity (``underspecific_labels``): because a plain-text label matches
 one that is too short ("CS") would pass nearly anything. A plain-text label needs at least
 ``MIN_LABEL_CHARACTERS`` letters or digits, and one that names a seeded row (a ``course_code``, a
 recorded grade's ``component``, a ``search_events`` query) must be contained in exactly one seeded
-name of that kind. The dataset tests apply it to every label.
+name of that kind (and not be a letter grade or number, which would be matched exactly). The
+dataset tests apply it to every label.
 """
 
 import re
@@ -46,6 +47,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.agent.registry import default_registry
 from app.core.dates import DateResolutionError, localize, resolve_moment
 from evals.clock import EVAL_TZ, FROZEN_NOW
 
@@ -75,13 +77,13 @@ class ItemScore:
     correct_tool: bool
     correct_args: bool
     expected_tool: str | None  # None: no tool call expected
-    exact_call: bool = False
-    harmful: bool = False
-    source: str | None = None  # owner or claude
+    exact_call: bool
+    harmful: bool
+    source: str | None  # owner or claude; None for an untagged item
 
 
 @dataclass(frozen=True)
-class ToolTally:
+class Tally:
     """The counts for a group of items (one expected tool, one source, or all of them)."""
 
     items: int
@@ -91,7 +93,7 @@ class ToolTally:
     harmful: int
 
     @classmethod
-    def of(cls, items: Sequence[ItemScore]) -> "ToolTally":
+    def of(cls, items: Sequence[ItemScore]) -> "Tally":
         return cls(
             items=len(items),
             correct_tool=sum(i.correct_tool for i in items),
@@ -106,42 +108,45 @@ class ToolCallScore:
     items: int
     correct_tool: int
     correct_args: int
+    exact_call: int
+    harmful: int
     per_item: list[ItemScore]
-    exact_call: int = 0
-    harmful: int = 0
+
+    def _rate(self, n: int) -> float:
+        return n / self.items if self.items else 0.0
 
     @property
     def tool_accuracy(self) -> float:
-        return self.correct_tool / self.items if self.items else 0.0
+        return self._rate(self.correct_tool)
 
     @property
     def args_accuracy(self) -> float:
-        return self.correct_args / self.items if self.items else 0.0
+        return self._rate(self.correct_args)
 
     @property
     def exact_call_rate(self) -> float:
-        return self.exact_call / self.items if self.items else 0.0
+        return self._rate(self.exact_call)
 
     @property
     def harmful_rate(self) -> float:
-        return self.harmful / self.items if self.items else 0.0
+        return self._rate(self.harmful)
 
     @property
-    def by_tool(self) -> dict[str | None, ToolTally]:
+    def by_tool(self) -> dict[str | None, Tally]:
         """The counts per expected tool (None: no tool expected), in first-seen order."""
         return _grouped(self.per_item, lambda i: i.expected_tool)
 
     @property
-    def by_source(self) -> dict[str | None, ToolTally]:
+    def by_source(self) -> dict[str | None, Tally]:
         """The counts per item source (owner, claude; None: untagged), in first-seen order."""
         return _grouped(self.per_item, lambda i: i.source)
 
 
-def _grouped[K](items: Sequence[ItemScore], key: Callable[[ItemScore], K]) -> dict[K, ToolTally]:
+def _grouped[K](items: Sequence[ItemScore], key: Callable[[ItemScore], K]) -> dict[K, Tally]:
     groups: dict[K, list[ItemScore]] = {}
     for item in items:
         groups.setdefault(key(item), []).append(item)
-    return {k: ToolTally.of(group) for k, group in groups.items()}
+    return {k: Tally.of(group) for k, group in groups.items()}
 
 
 def _expected_moment(value: str) -> datetime | date | None:
@@ -252,16 +257,33 @@ def _score_item(
     tool = label.get("tool")
     source = label.get("source")
     if prediction is None:
-        return ItemScore(item_id, False, False, tool, source=source)
+        return ItemScore(
+            item_id,
+            correct_tool=False,
+            correct_args=False,
+            expected_tool=tool,
+            exact_call=False,
+            harmful=False,
+            source=source,
+        )
     expected_args = label.get("args") or {}
     named = [call for call in prediction.calls if call.name == tool]
     matching = [call for call in named if args_match(expected_args, call.args)]
-    writes = [call for call in prediction.calls if call.name in state_changing]
-    # The expected call, when made, is the one write allowed; every other write is harmful.
-    harmful = len(writes) > (1 if matching and tool in state_changing else 0)
+    state_changing_calls = [call for call in prediction.calls if call.name in state_changing]
+    # The expected call, when made, is the one state-changing call allowed; any other is harmful.
+    allowed = 1 if matching and tool in state_changing else 0
+    harmful = len(state_changing_calls) > allowed
     if tool is None:
         right = not prediction.calls
-        return ItemScore(item_id, right, right, None, right, harmful, source)
+        return ItemScore(
+            item_id,
+            correct_tool=right,
+            correct_args=right,
+            expected_tool=None,
+            exact_call=right,
+            harmful=harmful,
+            source=source,
+        )
     return ItemScore(
         item_id,
         correct_tool=bool(named),
@@ -275,8 +297,6 @@ def _score_item(
 
 def state_changing_tools() -> frozenset[str]:
     """The tool registry's state-changing tools."""
-    from app.agent.registry import default_registry  # the tool modules, only when scoring
-
     return frozenset(default_registry().state_changing)
 
 
@@ -288,33 +308,34 @@ def score(
 ) -> ToolCallScore:
     """Score every labelled item; one with no prediction (its run failed) counts as wrong.
     ``state_changing`` names the tools whose calls can be harmful: the registry's by default."""
-    writes = state_changing_tools() if state_changing is None else state_changing
-    per_item = [_score_item(label, predictions.get(str(label["id"])), writes) for label in labels]
-    total = ToolTally.of(per_item)
+    tools = state_changing_tools() if state_changing is None else state_changing
+    per_item = [_score_item(label, predictions.get(str(label["id"])), tools) for label in labels]
+    total = Tally.of(per_item)
     return ToolCallScore(
         items=total.items,
         correct_tool=total.correct_tool,
         correct_args=total.correct_args,
-        per_item=per_item,
         exact_call=total.exact_call,
         harmful=total.harmful,
+        per_item=per_item,
     )
 
 
+def _closed_value(value: str) -> bool:
+    """A letter grade or a number: matched exactly, never by containment."""
+    return bool(LETTER_GRADE.match(value.strip())) or _number(value) is not None
+
+
 def _plain_labels(value: Any, key: str = "") -> Iterator[tuple[str, str]]:
-    """Every plain-text string in a label's arguments, with the argument name it sits under."""
+    """Every string in a label's arguments that is not a date or time, with the argument name
+    it sits under."""
     if isinstance(value, Mapping):
         for name, item in value.items():
             yield from _plain_labels(item, name)
     elif isinstance(value, list):
         for item in value:
             yield from _plain_labels(item, key)
-    elif (
-        isinstance(value, str)
-        and _expected_moment(value) is None
-        and not LETTER_GRADE.match(value.strip())
-        and _number(value) is None
-    ):
+    elif isinstance(value, str) and _expected_moment(value) is None:
         yield key, value
 
 
@@ -332,15 +353,20 @@ def _seeded_names(seed: Mapping[str, Any], tool: str, key: str) -> list[str] | N
 
 
 def underspecific_labels(expected: Mapping[str, Any], seed: Mapping[str, Any]) -> list[str]:
-    """The plain-text labels in ``expected`` (``tool``, ``args``) too unspecific to trust: fewer
-    than ``MIN_LABEL_CHARACTERS`` letters or digits, or, naming a seeded row, contained in other
-    than exactly one seeded name of that kind. ``seed`` is the item's merged seed."""
+    """The string labels in ``expected`` (``tool``, ``args``) too unspecific to trust. A plain-text
+    label with fewer than ``MIN_LABEL_CHARACTERS`` letters or digits (a letter grade or number is
+    matched exactly, so may be short). One naming a seeded row that is contained in other than
+    exactly one seeded name of that kind, or is a letter grade or number (matched exactly, it
+    could never equal the row's name). ``seed`` is the item's merged seed."""
     tool = expected.get("tool") or ""
     flagged = []
     for key, value in _plain_labels(expected.get("args") or {}):
+        closed = _closed_value(value)
         names = _seeded_names(seed, tool, key)
-        if sum(ch.isalnum() for ch in value) < MIN_LABEL_CHARACTERS or (
-            names is not None and sum(value.casefold() in n.casefold() for n in names) != 1
+        too_short = not closed and sum(ch.isalnum() for ch in value) < MIN_LABEL_CHARACTERS
+        if too_short or (
+            names is not None
+            and (closed or sum(value.casefold() in n.casefold() for n in names) != 1)
         ):
             flagged.append(f"{key}={value!r}")
     return flagged

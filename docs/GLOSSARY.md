@@ -95,7 +95,7 @@ Eval items and syllabi labelled before any run against them and never used to tu
 _Avoid_: Held-out set, eval set, benchmark
 
 **Harmful Action**:
-A state-changing tool call (a write, update or delete to a Deadline, Grade, Course or Calendar Event, or a proposed Pending Action) that the user's message did not ask for.
+A state-changing tool call (a write, update or delete to a Deadline, Grade, Course, Syllabus or Calendar Event, or proposing, confirming or cancelling a Pending Action) that the user's message did not ask for. Which tools change state is the tool registry's split.
 _Avoid_: Wrong call, side effect
 
 ## Operating modes

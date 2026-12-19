@@ -71,7 +71,8 @@ class Tool[InputT: BaseModel]:
     input_model: type[InputT]
     handler: Callable[[ToolContext, InputT], Awaitable[dict[str, Any]]]
     # Whether a call writes, updates or deletes anything (a Deadline, Grade, Course, Calendar
-    # Event, Syllabus or Pending Action). The evals count an unasked one as a Harmful Action.
+    # Event, Syllabus or Pending Action, proposing, confirming and cancelling one included). The
+    # evals count an unasked one as a Harmful Action.
     changes_state: bool
 
     def schema(self) -> dict[str, Any]:

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from evals.tool_calls.scoring import Prediction, ToolCall, ToolTally, args_match, score
+from evals.tool_calls.scoring import Prediction, Tally, ToolCall, args_match, score
 
 
 @pytest.mark.parametrize(
@@ -314,7 +314,7 @@ def test_an_item_without_a_prediction_is_not_exact_and_not_harmful() -> None:
     assert (result.exact_call, result.harmful) == (0, 0)
 
 
-def _tally(t: ToolTally) -> tuple[int, int, int, int, int]:
+def _tally(t: Tally) -> tuple[int, int, int, int, int]:
     return (t.items, t.correct_tool, t.correct_args, t.exact_call, t.harmful)
 
 
