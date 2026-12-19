@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr, field_validator
+from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.token_cipher import TokenCipher
@@ -49,9 +49,21 @@ class Settings(BaseSettings):
     # key, chunks are stored with no embedding and search_syllabus searches by keyword only.
     anthropic_api_key: SecretStr = SecretStr("")
     llm_model: str = "claude-sonnet-5-5"
+    eval_judge_model: str = ""
     voyage_api_key: SecretStr = SecretStr("")
     embedding_model: str = "voyage-3.5-lite"
     embedding_dim: int = EMBEDDING_COLUMN_DIM
+
+    @field_validator("eval_judge_model")
+    @classmethod
+    def default_judge(cls, value: str, info: ValidationInfo) -> str:
+        if value.strip():
+            return value.strip()
+        return (
+            "claude-sonnet-5-5"
+            if info.data["llm_model"] == "claude-opus-5-5"
+            else "claude-opus-5-5"
+        )
 
     @field_validator(
         "database_url",

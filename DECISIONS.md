@@ -508,3 +508,10 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Proposed categories** are `wrong-tool`, `ask-vs-act`, `date-resolution`, `entity-resolution`, `harmful-extra-call`, `extraction-miss`, `extraction-spurious`, `scorer-error` and `label-error`. Check the list against Dev Set failures and freeze it before the first Test Set run. Assign exactly one category per failed item per repeat in private detail. Pre-fill mechanical cases and have the owner confirm proposed classifications. Include a count table in every summary. Fix scorer and label errors on the Dev Set. Report Test Set errors unless corrected by dated erratum.
 - **Baselines** appear beside the agent in every report. Run Haiku on both tasks. Compare tool calls with a keyword router and extraction with a regex for dates near assessment words plus a grading-heading heuristic. Neither heuristic calls a model. Have a second person independently label two Test Set syllabi and report agreement with the owner.
 - **Cost cap** lives beside #76's price table in `evals/config.py`. Sum item count × k × estimated cost per item across all requested variants. Refuse to start before database or API work if the estimate exceeds the cap. Include actual USD cost from #76's table in each report.
+
+### Syllabus Q&A judge validation (#96)
+
+- Default to Opus 5.5, switching to Sonnet 5.5 when Opus is the agent. Use the same model and rubric for hybrid answers, validation and probes.
+- Use **linear weights** for Cohen's κ. Wrong to correct costs twice an adjacent disagreement. Rows are owner grades and columns are judge grades. Measure only the 40 held-out answers. Require κ ≥ 0.7 and zero owner-wrong answers judged correct. Undefined κ fails.
+- Also require that adding words to a partial answer never raises its grade and that a confident citation of an unrelated section scores wrong. Report failed validation alongside the scores so readers can see why they cannot be trusted.
+- [The Q&A writer](evals/qa/README.md) measures afresh on every run and records the judge model and prompt SHA-256. Budget for 40 grades and three probe calls per report.
