@@ -15,18 +15,19 @@ results folder. There is no per-item detail: the rows hold no syllabus text wort
 """
 
 import json
-from collections.abc import Callable, Mapping
+import uuid
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db.models import AgentRun, AgentRunKind, User
 from evals.harness import EXTRACTION_OWNER, QA_OWNER, check_eval_database
-from evals.latency_cost.scoring import KindStats, LatencyCost, Price, Run, score
+from evals.latency_cost.scoring import KindStats, LatencyCost, Price, Run, run_cost, score
 
 EVAL_NAME = "latency_cost"
 NO_VALUE = "–"  # a cell with no number: no runs of that kind
@@ -34,6 +35,38 @@ NO_VALUE = "–"  # a cell with no number: no runs of that kind
 
 async def load_runs(database_url: str) -> list[Run]:
     """Every agent run, and the extraction evals' ingestion runs."""
+    return await _load_runs(
+        database_url,
+        or_(
+            and_(
+                AgentRun.kind == AgentRunKind.AGENT,
+                ~User.wa_phone.startswith(QA_OWNER, autoescape=True),
+            ),
+            User.wa_phone.startswith(EXTRACTION_OWNER, autoescape=True),
+        ),
+    )
+
+
+async def owners_cost(
+    database_url: str, owners: Collection[uuid.UUID], prices: Mapping[str, Price]
+) -> float:
+    """The dollars of every run, agent and ingestion, of ``owners``: what one eval run spent, as
+    each eval run seeds owners of its own. ``KeyError`` when a run's model has no price."""
+    if not owners:
+        return 0.0
+    rows = await _load_runs(database_url, AgentRun.user_id.in_(owners))
+    return sum(run_cost(r, prices) for r in rows)
+
+
+def cost_line(dollars: float) -> str:
+    """The summary's line stating what the run cost."""
+    return (
+        f"Cost: {_dollars(dollars)}, from this run's `agent_runs` rows at the prices in "
+        "`evals/config.py`.\n"
+    )
+
+
+async def _load_runs(database_url: str, where: ColumnElement[bool]) -> list[Run]:
     engine = create_async_engine(database_url)
     try:
         async with engine.connect() as conn:
@@ -49,15 +82,7 @@ async def load_runs(database_url: str) -> list[Run]:
                     AgentRun.latency_ms,
                 )
                 .join(User, User.id == AgentRun.user_id)
-                .where(
-                    or_(
-                        and_(
-                            AgentRun.kind == AgentRunKind.AGENT,
-                            ~User.wa_phone.startswith(QA_OWNER, autoescape=True),
-                        ),
-                        User.wa_phone.startswith(EXTRACTION_OWNER, autoescape=True),
-                    )
-                )
+                .where(where)
             )
             return [Run(*row) for row in rows.all()]
     finally:

@@ -93,10 +93,15 @@ def p95(values: Sequence[float]) -> float | None:
     return ordered[math.ceil(0.95 * len(ordered)) - 1]
 
 
+def check_priced(model: str, prices: Mapping[str, Price]) -> None:
+    """``KeyError`` when ``model`` has no price: a run with it could not be priced."""
+    if model not in prices:
+        raise KeyError(f"no price for model {model!r}: add it to evals/config.py")
+
+
 def run_cost(run: Run, prices: Mapping[str, Price]) -> float:
     """The row's dollars. ``KeyError`` when its model has no price."""
-    if run.model not in prices:
-        raise KeyError(f"no price for model {run.model!r}: add it to evals/config.py")
+    check_priced(run.model, prices)
     price = prices[run.model]
     uncached = run.input_tokens - run.cache_read_tokens - run.cache_write_tokens
     return (

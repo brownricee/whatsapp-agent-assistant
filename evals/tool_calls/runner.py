@@ -38,11 +38,17 @@ With ``k`` above 1 every item runs k times (a fresh owner each time, at the prod
 temperature), each run is scored on its own, and the results give each rate a Wilson 95%
 interval and pass^k, with every item's outcome in every run (see ``scoring``). Report runs on
 the Test Set default to ``REPORT_K``; everyday runs to 1.
+
+Before touching the database or the API, a run estimates its cost (items x k x
+``TOOL_CALL_ESTIMATE_USD``) and refuses to start above ``COST_CAP_USD`` (both in
+``evals/config``). Its summary states what it did cost: its owners' ``agent_runs`` rows, agent
+and ingestion, at the price table's rates.
 """
 
 import json
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -60,10 +66,12 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
+from evals.config import COST_CAP_USD, PRICES, TOOL_CALL_ESTIMATE_USD
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
     bracket,
+    check_cost_cap,
     check_eval_database,
     load_seed,
     merge_seed,
@@ -74,6 +82,8 @@ from evals.harness import (
     seeded_refs,
     share,
 )
+from evals.latency_cost.runner import cost_line, owners_cost
+from evals.latency_cost.scoring import Price, check_priced
 from evals.splits import LOCK, Split, load_split, result_stem
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
@@ -281,7 +291,13 @@ def _table(heading: str, groups: dict[str, dict[Metric, Estimate]], k: int) -> s
 
 
 def _summary_markdown(
-    result: RepeatedScore, *, split: Split, run_date: date, model: str, label: str | None
+    result: RepeatedScore,
+    *,
+    split: Split,
+    run_date: date,
+    model: str,
+    label: str | None,
+    cost: float,
 ) -> str:
     k = result.k
     estimates = result.estimates()
@@ -314,6 +330,8 @@ def _summary_markdown(
         "\n"
         f"Items: {result.items} ({estimates['outcome'].items} with an expected end state)\n"
         "\n"
+        f"{cost_line(cost)}"
+        "\n"
         "| Metric | Rate [95% CI] | All k runs [95% CI] | Any run [95% CI] |\n"
         "|---|---|---|---|\n"
         f"{metric_rows}"
@@ -338,12 +356,15 @@ def _write_results(
     run_date: date,
     model: str,
     label: str | None,
+    cost: float,
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, split=split, run_date=run_date, model=model, label=label),
+        _summary_markdown(
+            result, split=split, run_date=run_date, model=model, label=label, cost=cost
+        ),
         encoding="utf-8",
     )
     estimates = result.estimates()
@@ -360,6 +381,7 @@ def _write_results(
         "frozen_now": FROZEN_NOW.isoformat(),
         "k": result.k,
         "items": result.items,
+        "cost_usd": cost,
         "tool_accuracy": estimates["correct_tool"].rate,
         "args_accuracy": estimates["correct_args"].rate,
         "exact_call_rate": estimates["exact_call"].rate,
@@ -390,6 +412,9 @@ async def run_tool_call_eval(
     run_date: date,
     label: str | None = None,
     k: int = 1,
+    call_estimate: float = TOOL_CALL_ESTIMATE_USD,
+    cost_cap: float = COST_CAP_USD,
+    prices: Mapping[str, Price] = PRICES,
 ) -> RepeatedScore:
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
     the results. ``label`` (e.g. "Baseline for #61") heads the summary and is kept in the
@@ -400,11 +425,13 @@ async def run_tool_call_eval(
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
+    check_cost_cap(items=len(items), k=k, call_estimate=call_estimate, cap=cost_cap)
+    settings = get_settings()
+    model = settings.llm_model
+    check_priced(model, prices)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
-    settings = get_settings()
-    model = settings.llm_model
     cipher = TokenCipher(settings.token_encryption_key)
     responses = _Responses()
     llm = anthropic.AsyncAnthropic(
@@ -432,6 +459,9 @@ async def run_tool_call_eval(
     finally:
         await llm.close()
         await engine.dispose()
+    cost = await owners_cost(
+        database_url, [owner for run in item_runs for owner in run.owners], prices
+    )
 
     result = RepeatedScore(
         [
@@ -489,6 +519,7 @@ async def run_tool_call_eval(
         run_date=run_date,
         model=model,
         label=label,
+        cost=cost,
     )
     return result
 
@@ -502,6 +533,7 @@ class _Run:
     scored_at: dict[str, int] = field(default_factory=dict)  # which response was scored, 1-based
     outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)  # the reply or error
     end_states: dict[str, dict[str, Any]] = field(default_factory=dict)  # what the run stored
+    owners: list[uuid.UUID] = field(default_factory=list)  # each item's fresh owner, to price
 
 
 async def _run_item(
@@ -520,6 +552,7 @@ async def _run_item(
     ``run``."""
     async with sessions() as session:
         user_id = await seed_owner(session, seed, wa_phone=wa_phone, cipher=cipher)
+        run.owners.append(user_id)
         refs = await seeded_refs(session, user_id)
         item = resolve_refs(item, refs)
         inbound_id = await _store_item(session, user_id, item, repeat)

@@ -8,7 +8,7 @@ EVAL_DATABASE_URL = postgresql+psycopg://course:course@postgres:5432/course_assi
 # An optional note heading the tool-call summary: make evals EVAL_LABEL="Baseline for #61"
 EVAL_LABEL ?=
 
-.PHONY: evals
+.PHONY: evals evals-report
 
 # The evals, in the worker image. Real Anthropic calls (ANTHROPIC_API_KEY from .env): a few cents.
 # evals/ is mounted so results land in evals/results (committed) and private/results (gitignored).
@@ -23,3 +23,13 @@ evals:
 	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction --split dev
 	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.qa --split dev
 	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.latency_cost
+
+# Report runs: the Test Set at production temperature and full k (tool calls k=5, extraction k=3,
+# each runner's REPORT_K), for published numbers. Real Anthropic calls, a few dollars: each run
+# states its cost in its summary and refuses to start above the cost cap in evals/config.py.
+# Baselines and the decision rule join as their tickets land.
+evals-report:
+	$(COMPOSE) build worker
+	$(COMPOSE) up -d --wait postgres
+	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.tool_calls --split test "--label=$(EVAL_LABEL)"
+	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction --split test

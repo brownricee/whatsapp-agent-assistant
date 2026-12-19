@@ -147,6 +147,24 @@ def runs_per_item(requested: int | None, *, test_set: bool, report_k: int) -> in
     return k
 
 
+class CostCapExceeded(ValueError):
+    """A run's estimated cost is over the cap: it refused to start."""
+
+
+def check_cost_cap(
+    *, items: int, k: int, call_estimate: float, cap: float, variants: int = 1
+) -> float:
+    """A run's estimated dollars: ``items`` x ``k`` x ``variants`` x ``call_estimate`` (dollars per
+    item run). ``CostCapExceeded`` above ``cap``: check before touching the database or the API."""
+    estimate = items * k * variants * call_estimate
+    if estimate > cap:
+        raise CostCapExceeded(
+            f"estimated ${estimate:.2f} ({items} items x k={k} x {variants} variant(s) x "
+            f"${call_estimate:g} a call) is over the ${cap:.2f} cost cap in evals/config.py"
+        )
+    return estimate
+
+
 def run_date(now: datetime) -> date:
     """The day results are stamped with: ``now``'s date in ``DEFAULT_TIMEZONE`` (the container
     runs on UTC, so a Chicago-evening run would otherwise be stamped tomorrow)."""
