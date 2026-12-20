@@ -169,11 +169,11 @@ def main() -> None:
         return None
 
     result = draw(plan, listing, check)
-    write(result, kept, raw, fetch.requests)
+    write(result, kept, fetch.requests)
     print(f"Drew {len(result.picks)} syllabi in {len(result.attempts)} attempts")
 
 
-def write(result: Draw, kept: dict[Section, bytes], raw: dict[str, Any], requests: int) -> None:
+def write(result: Draw, kept: dict[Section, bytes], requests: int) -> None:
     PRIVATE_SYLLABI.mkdir(parents=True, exist_ok=True)
     for old in PRIVATE_SYLLABI.glob("test-*.pdf"):
         old.unlink()
