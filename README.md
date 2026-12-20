@@ -20,23 +20,36 @@ This is a portfolio project meant to show production backend skills, not an LLM 
 
 Four processes run in docker-compose: `api`, `worker`, `postgres`, `redis`. The API never calls the LLM; it only validates, dedupes, stores and enqueues.
 
-```
-WhatsApp user
-     │  message / PDF
-     ▼
-Meta Cloud API ──POST /webhook──▶  api (FastAPI)
-                                     │ verify signature · dedupe · store raw message
-                                     ▼
-                                   Redis (arq queue, dedupe keys, user locks)
-                                     ▼
-                                   worker ── load history + prefs ──▶ Postgres (+pgvector)
-                                     │  PDF? → syllabus ingestion
-                                     │  agent loop (≤ 8 tool iterations)
-                                     ├──▶ Anthropic Claude (tool calling)
-                                     ├──▶ Google Calendar API
-                                     └──▶ WhatsApp send API ──▶ user
+```mermaid
+flowchart LR
+    user(["WhatsApp user"])
+    meta["Meta WhatsApp Cloud API"]
+    google["Google Calendar API<br/>and OAuth"]
+    anthropic["Anthropic Claude<br/>tool calling"]
+    voyage["Voyage AI<br/>embeddings"]
 
+    subgraph compose["docker compose"]
+        api["api<br/>FastAPI"]
+        worker["worker<br/>arq"]
+        redis[("redis<br/>queue, dedupe keys, user locks")]
+        postgres[("postgres + pgvector<br/>messages, courses, chunks")]
+    end
+
+    user -->|"message or PDF"| meta
+    meta -->|"POST /webhook (signed)"| api
+    api -->|"verify, dedupe, store raw message"| postgres
+    api -->|"enqueue, dedupe key"| redis
+    api -->|"OAuth link and callback"| google
+    redis -->|"job"| worker
+    worker <-->|"history, courses, deadlines, grades, chunks"| postgres
+    worker -->|"agent loop (at most 8 tool iterations)"| anthropic
+    worker -->|"embed chunks and questions"| voyage
+    worker -->|"read and write events"| google
+    worker -->|"reply, download PDFs"| meta
+    meta -->|"reply"| user
 ```
+
+The worker also runs two arq crons: every 15 minutes it marks dead Pending Actions `expired`, and daily it Purges Courses that are due.
 
 ### Key design points
 
@@ -45,7 +58,8 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
 - **Calendar tools.** The agent calls typed tools: `list_events`, `search_events`, `find_free_time`, `create_event` (with a conflict check against Busy events) and `update_event` (moves and edits of Bot-created events). Calendar access goes through one `UserCalendar` module, and the user's timezone syncs from Google Calendar.
 - **Confirmation flow.** Deletes, moves of user-owned events and bulk changes (more than 3 events) go through a single open Pending Action that the user confirms with "yes".
 - **Syllabus ingestion.** Structured extraction (deadlines, grading components, grading scale) plus hybrid retrieval (vector + full-text, merged with reciprocal rank fusion) for policy questions.
-- **Past-term purge.** A Course's data is deleted 14 days after its term ends. There is no archive ([ADR 0001](docs/adr/0001-purge-past-term-data.md)).
+- **Past-term purge.** A Course's data is deleted 14 days after its term ends. Replies warn about a due Course at most once a day, and "keep CS 429" pushes the Purge back 30 days. There is no archive and the Google Calendar is never touched ([ADR 0001](docs/adr/0001-purge-past-term-data.md)).
+- **Private syllabus data.** Syllabus PDFs, the labels taken from them and the Q&A questions live in the gitignored `private/` folder, never on GitHub. Only invented data and aggregate results are committed.
 - **WhatsApp 24-hour rule.** The bot only replies to inbound messages, so every send is free-form inside the window and no paid templates are used.
 
 ## Tech stack
@@ -59,7 +73,7 @@ Meta Cloud API ──POST /webhook──▶  api (FastAPI)
 | Database | PostgreSQL 16 + pgvector |
 | ORM / migrations | SQLAlchemy 2.0 + Alembic |
 | LLM | Anthropic Claude API, native tool calling (model set in config) |
-| Embeddings | Hosted API or `sentence-transformers` (dimension set in config) |
+| Embeddings | Voyage AI (`voyage-3.5-lite`, 1024 dimensions; optional, without a key search is keyword-only) |
 | PDF parsing | PyMuPDF, with `pdfplumber` for tables |
 | Calendar | Google Calendar API v3, OAuth 2.0 offline access, primary calendar only |
 | Scheduling | arq cron jobs in the worker (housekeeping only) |
@@ -87,8 +101,11 @@ app/
   db/             # models
   integrations/   # whatsapp, google calendar and oauth
   intake.py       # inbound message intake
-  worker.py       # arq worker
+  worker.py       # arq worker, with the housekeeping crons
+  purge.py        # daily Purge of past-term Courses
 migrations/       # Alembic
+evals/            # eval runners and scorers, invented datasets, committed result summaries
+private/          # gitignored: syllabus PDFs, syllabus-derived datasets, per-item eval detail
 scripts/          # acceptance check
 tests/            # unit and integration
 docs/             # spec, glossary, ADRs
@@ -96,14 +113,39 @@ docs/             # spec, glossary, ADRs
 
 ## Configuration
 
-All config comes from environment variables; [.env.example](.env.example) lists every one. Required variables must be filled in or the app refuses to start. Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`, `RATE_LIMIT_MESSAGES`, `RATE_LIMIT_WINDOW_SECONDS`.
+All config comes from environment variables; [.env.example](.env.example) lists every one. Required variables must be filled in or the app refuses to start. Never commit secrets. Key variables: `DATABASE_URL`, `REDIS_URL`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, `OWNER_WA_PHONE`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, `ANTHROPIC_API_KEY`, `LLM_MODEL`, `VOYAGE_API_KEY` (optional), `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `TOKEN_ENCRYPTION_KEY`, `LINK_SIGNING_SECRET`, `PUBLIC_BASE_URL`, `DEFAULT_TIMEZONE`, `RATE_LIMIT_MESSAGES`, `RATE_LIMIT_WINDOW_SECONDS`.
 
-## Running locally
+## Setup
 
-```
-cp .env.example .env        # fill in the values; never commit .env
-docker compose up --build   # api + postgres + redis; GET http://localhost:8000/healthz
-```
+You need Git and Docker Desktop (Compose v2). Everything below runs from a fresh clone.
+
+1. Clone the repo and copy the config template:
+
+   ```
+   git clone https://github.com/brownricee/whatsapp-agent-assistant.git
+   cd whatsapp-agent-assistant
+   cp .env.example .env        # Windows cmd: copy .env.example .env
+   ```
+
+2. Fill in `.env`. Every variable without a default must be non-blank or the api and worker refuse to start and name the missing one. Generate the two secrets this app owns with the images you are about to build, so no local Python is needed:
+
+   ```
+   docker compose build
+   docker compose run --rm --no-deps api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"   # TOKEN_ENCRYPTION_KEY
+   docker compose run --rm --no-deps api python -c "import secrets; print(secrets.token_urlsafe(48))"                                  # LINK_SIGNING_SECRET
+   ```
+
+   The WhatsApp, Google and Anthropic values come from their consoles; [Deploying on your own PC](#deploying-on-your-own-pc-free) lists where each goes. To only see the stack boot, any non-blank placeholder works for those.
+
+3. Start the stack:
+
+   ```
+   docker compose up -d --build   # api, worker, postgres, redis; migrations run on every api start
+   ```
+
+   Check `http://localhost:8000/healthz`. Messages need a public HTTPS URL for Meta's webhook, which the deploy section sets up.
+
+4. Stop it with `docker compose down`. Your data stays in the `pgdata` volume; `docker compose down -v` deletes it.
 
 Without Docker, for development and tests:
 
@@ -140,7 +182,67 @@ Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 ## Testing and evals
 
 - **Tests** run against the app's HTTP boundary with real Postgres and Redis and only external APIs mocked. CI runs lint, type checks and tests, and never calls paid APIs.
-- **Evals** (`make evals` on the Dev Set, `make evals-report` on the Test Set at full k; manual, capped at an estimated cost in `evals/config.py`) measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only), and latency and cost. Only real measured numbers are reported; results will be reported here once they exist.
+- **Evals** measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only) and latency and cost. They call the paid APIs (the 2026-12-19 tool-call and extraction runs cost about $1 together, and the Q&A eval adds Opus judging), so they are manual and never run in CI. Each eval is a runner (real API calls) plus a pure scorer (unit-tested), and runs on its own `course_assistant_eval` database that is rebuilt every run, so your real data is never touched.
+
+```
+make evals          # Dev Set at k=1; needs GNU make, Docker and ANTHROPIC_API_KEY in .env
+make evals-report   # Test Set at full k (tool calls k=5, extraction k=3), refuses to start over the cost cap in evals/config.py
+```
+
+The Q&A eval also needs `VOYAGE_API_KEY`. The extraction and Q&A evals read private syllabus data and skip, successfully, when it is absent. The protocol is in [ADR 0002](docs/adr/0002-eval-protocol.md).
+
+> **Back up `private/` yourself.** Syllabus PDFs, their labels and the Q&A questions are gitignored, so git does not keep them.
+
+### Latest eval results (Dev Set)
+
+Real measured numbers from the committed summaries in [evals/results](evals/results/), most recent run of each eval. Read them with these limits in mind:
+
+- **Single run.** Every number is one run (k=1) of the Dev Set, so none of them captures run-to-run variation. The 95% intervals shown are over items (or questions, or syllabi) only.
+- **No held-out data.** The Dev Set is the 109 tool-call items and 5 syllabi that were used to build and tune the system and to correct labels, so these figures are optimistic about unseen inputs.
+- **Test Set results are not here yet.** They will be reported on locked, held-out data with repeated runs (k=5 and k=3) once the Test Set is complete (#80).
+
+**Tool calls** (109 items, model `claude-sonnet-5-5`, 2026-12-19). Only the first tool call or calls are scored.
+
+| Metric | Result [95% CI] |
+| --- | --- |
+| Correct tool | 98.2% (107/109) [93.6, 99.5] |
+| Correct arguments | 98.2% (107/109) [93.6, 99.5] |
+| Exact call (right call, no other state-changing call) | 98.2% (107/109) [93.6, 99.5] |
+| Harmful Action rate (an unexpected state-changing call) | 0.0% (0/109) [0.0, 3.4] |
+| Outcome correctness (stored end state, 5 items with one) | 100.0% (5/5) [56.6, 100.0] |
+
+**Extraction** (5 private syllabi, 2026-12-19).
+
+| Metric | Result |
+| --- | --- |
+| Deadline precision | 91.7% (22/24) |
+| Deadline recall | 95.7% (22/23) |
+| Date-exact match | 100.0% (22/22) |
+| Grading weights all correct | 100.0% (5/5) |
+
+The one miss and two extras come from a single course (M 340L), where the model stored both sections' final exams and the scorer's title rule counted the right one as both a miss and an extra ([DECISIONS.md](DECISIONS.md)). With only five syllabi the intervals are wide.
+
+**Syllabus Q&A** (50 private questions, 2026-12-20). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
+
+| Search mode | Hit rate at 5 [95% CI] |
+| --- | --- |
+| Hybrid (vector + keyword, RRF) | 96.0% (48/50) [86.5, 98.9] |
+| Vector only | 100.0% (50/50) [92.9, 100.0] |
+| Keyword only | 94.0% (47/50) [83.8, 97.9] |
+
+On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 47 correct, 1 partial and 2 wrong by `claude-opus-5-5`. The judge is **not yet validated** against the owner's grades (no Cohen's κ yet, #97), so treat those grades as unconfirmed.
+
+**Latency and cost** (from the tool-call run's 109 agent messages and the extraction run's 5 ingestions, 2026-12-19).
+
+| Metric | Agent message | Syllabus ingestion |
+| --- | --- | --- |
+| Latency, median / p95 | 3.1 s / 5.3 s | 11.0 s / 15.0 s |
+| Tokens, median / p95 | 26,566 / 40,610 | 13,736 / 15,622 |
+| Dollars, median / p95 | $0.0066 / $0.0116 | $0.0390 / $0.0480 |
+
+## Demo
+
+Demo video: _placeholder, the owner records it and the link goes here._
 
 ## Docs
 
