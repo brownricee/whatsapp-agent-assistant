@@ -188,6 +188,8 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     ) in summary
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
+    if split == "test":
+        assert aggregate["dataset_sha256"] == hashlib.sha256(dataset.read_bytes()).hexdigest()
     assert (aggregate["items"], aggregate["k"]) == (2, 1)
     assert aggregate["tool_accuracy"] == 1.0
     assert aggregate["args_accuracy"] == 0.5
@@ -466,6 +468,8 @@ async def test_k_runs_score_each_item_in_each_run(
     assert aggregate["k"] == 2
     assert aggregate["cost_usd"] == pytest.approx(0.00063)
     assert aggregate["per_item"]["study-thursday"]["harmful"] == [False, True]
+    assert aggregate["failure_categories"]["date-resolution"] == 1
+    assert "| entity-resolution | 1 |" in summary
     harmful = aggregate["metrics"]["harmful"]
     assert harmful["any_run"] == 0.5
     assert harmful["any_run_interval"] == pytest.approx({"low": 0.0945, "high": 0.9055}, abs=1e-4)
@@ -473,6 +477,7 @@ async def test_k_runs_score_each_item_in_each_run(
         json.loads(line)
         for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
     ]
+    assert [d["category"] for d in detail] == [None, "entity-resolution", "date-resolution", None]
     assert [(d["id"], d["repeat"]) for d in detail] == [
         ("study-thursday", 0),
         ("cs429-exams-after-history", 0),
@@ -582,6 +587,7 @@ async def test_outcome_correctness_is_read_from_the_stored_end_state(
         for line in (private / "tool_calls-2026-12-18.jsonl").read_text("utf-8").splitlines()
     ]
     assert [d["outcome"] for d in detail] == [False, True]
+    assert [d["category"] for d in detail] == ["entity-resolution", None]
     # The stored end state is kept for reading the failure: the gym booked twice.
     gym = [e for e in detail[0]["end_state"]["calendar_events"] if e["summary"] == "Gym"]
     assert len(gym) == 2

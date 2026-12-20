@@ -76,12 +76,14 @@ from evals.extraction.scoring import (
     Weight,
     estimate_deadlines,
     estimate_grading,
+    failure_category,
     fraction,
     per_syllabus_over_runs,
     score_deadlines,
     score_grading,
     summed,
 )
+from evals.failures import failure_counts, failure_table
 from evals.harness import (
     EXTRACTION_OWNER,
     PRIVATE_DATASETS,
@@ -94,7 +96,7 @@ from evals.harness import (
     share,
 )
 from evals.latency_cost.runner import cost_line, owners_cost
-from evals.splits import LOCK, Split, result_stem, with_pdfs
+from evals.splits import LOCK, Split, locked_digest, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
 EVAL_NAME = "extraction"
@@ -360,6 +362,7 @@ def _write_results(
     details: list[dict[str, Any]],
     *,
     split: Split,
+    dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -369,8 +372,10 @@ def _write_results(
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
+    counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost),
+        _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost)
+        + failure_table(counts),
         encoding="utf-8",
     )
     d = result.deadlines
@@ -379,7 +384,9 @@ def _write_results(
     grading_runs = result.grading_runs
     aggregate = {
         "eval": EVAL_NAME,
+        "failure_categories": counts,
         "split": split,
+        **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
         "date": run_date.isoformat(),
         "model": model,
         "k": result.k,
@@ -447,6 +454,7 @@ async def run_extraction_eval(
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
+    digest = locked_digest(labels, lock) if split == "test" else None
     if not present:
         return None
     settings = get_settings()
@@ -501,6 +509,9 @@ async def run_extraction_eval(
         {
             "id": course,
             "repeat": repeat,
+            "category": failure_category(
+                run.deadlines.per_course[course], run.grading.per_course[course]
+            ),
             "detected_course": e.course,
             "error": e.error,
             "deadlines": {
@@ -522,6 +533,7 @@ async def run_extraction_eval(
         result,
         details,
         split=split,
+        dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
         run_date=run_date,

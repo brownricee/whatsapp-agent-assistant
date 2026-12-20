@@ -30,9 +30,8 @@ evals:
 # evals/config.py and checks the Test Set is whole (locked, every private label and PDF there),
 # touching neither the database nor the API: over the cap or incomplete, make stops there. Each
 # run then states its cost in its summary. A missing label file or PDF fails the extraction run
-# too, never a skip. Baselines and the decision rule join as their tickets land.
+# too, never a skip. Set EVAL_COMPARE=YYYY-MM-DD to compare against an earlier Test Set report.
 evals-report:
-	$(COMPOSE) run --build --rm --no-deps -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report_preflight
+	$(COMPOSE) run --build --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report_preflight
 	$(COMPOSE) up -d --wait postgres
-	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.tool_calls --split test "--label=$(EVAL_LABEL)"
-	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction --split test
+	$(COMPOSE) run --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -e "EVAL_LABEL=$(EVAL_LABEL)" -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report

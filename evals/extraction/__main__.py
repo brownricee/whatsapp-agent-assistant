@@ -6,13 +6,14 @@ evals-report``) a missing label file or PDF fails the run."""
 
 import argparse
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.extraction.runner import EVAL_NAME, LABELS, REPORT_K, run_extraction_eval
 from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date, runs_per_item
+from evals.report_preflight import comparison_date, comparison_summary
 from evals.splits import TEST_LABELS, dataset_path, result_stem
 
 
@@ -29,11 +30,12 @@ def main() -> None:
         help=f"runs per syllabus (default: {REPORT_K} on the Test Set, a report run; 1 on the "
         "Dev Set)",
     )
+    parser.add_argument("--report-date", type=date.fromisoformat)
     args = parser.parse_args()
     labels = dataset_path(args.labels, args.split, LABELS, TEST_LABELS)
     configure_logging("WARNING")
     now = datetime.now(UTC)
-    day = run_date(now)
+    day = args.report_date or run_date(now)
     result = asyncio.run(
         run_extraction_eval(
             database_url=get_settings().database_url,
@@ -54,6 +56,10 @@ def main() -> None:
         )
         return
     summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split)}.md"
+    if args.split == "test" and (before := comparison_date(day)):
+        comparison = comparison_summary(args.results_dir, before, day)
+        with summary.open("a", encoding="utf-8") as output:
+            output.write(f"\n{comparison}")
     print(summary.read_text(encoding="utf-8"))
 
 

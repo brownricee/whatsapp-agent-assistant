@@ -2,7 +2,7 @@
 
 Real API calls: never run in CI (the smoke test scripts the model instead).
 
-Each JSON line includes ``split`` (dev or test), ``source`` (owner or claude),
+Each JSON line includes ``split`` (dev or test), ``source`` (owner, claude or codex),
 ``id``, ``message``, optional ``history`` (earlier text turns,
 ``{"role": "user" | "assistant", "content"}``, oldest first), optional ``pending_action``
 (``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
@@ -69,6 +69,7 @@ from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageSta
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
+from evals.failures import failure_counts, failure_table
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
@@ -84,7 +85,7 @@ from evals.harness import (
     share,
 )
 from evals.latency_cost.runner import cost_line, owners_cost
-from evals.splits import LOCK, Split, load_split, result_stem
+from evals.splits import LOCK, Split, load_split, locked_digest, result_stem
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
 from evals.tool_calls.scoring import (
@@ -94,6 +95,7 @@ from evals.tool_calls.scoring import (
     Prediction,
     RepeatedScore,
     ToolCall,
+    failure_category,
     score,
     state_changing_tools,
 )
@@ -385,6 +387,7 @@ def _write_results(
     details: list[dict[str, Any]],
     *,
     split: Split,
+    dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -395,10 +398,12 @@ def _write_results(
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
+    counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(
             result, split=split, run_date=run_date, model=model, label=label, cost=cost
-        ),
+        )
+        + failure_table(counts),
         encoding="utf-8",
     )
     estimates = result.estimates()
@@ -410,7 +415,9 @@ def _write_results(
 
     aggregate = {
         "eval": EVAL_NAME,
+        "failure_categories": counts,
         "split": split,
+        **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
         "date": run_date.isoformat(),
         **({"label": label} if label else {}),
         "model": model,
@@ -457,6 +464,7 @@ async def run_tool_call_eval(
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
+    digest = locked_digest(dataset, lock) if split == "test" else None
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
@@ -522,6 +530,9 @@ async def run_tool_call_eval(
             details.append(
                 {
                     "id": item_score.id,
+                    "category": failure_category(
+                        item_score, prediction, run.expected[item_score.id]
+                    ),
                     "repeat": repeat,
                     "message": item["message"],
                     "scored_response": run.scored_at.get(item_score.id),
@@ -549,6 +560,7 @@ async def run_tool_call_eval(
         result,
         details,
         split=split,
+        dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
         run_date=run_date,

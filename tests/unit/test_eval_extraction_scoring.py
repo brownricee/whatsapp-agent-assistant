@@ -17,6 +17,7 @@ from evals.extraction.scoring import (
     Weight,
     estimate_deadlines,
     estimate_grading,
+    failure_category,
     per_syllabus_mean,
     per_syllabus_over_runs,
     pooled,
@@ -298,3 +299,18 @@ def test_counts_with_nothing_counted_are_undefined_not_zero() -> None:
     """Precision with nothing predicted is undefined, as the pooled column shows it (n/a)."""
     assert _count_cell(0, 0) == "n/a (0/0)"
     assert _count_cell(1, 2) == "50.0% (1/2)"
+
+
+@pytest.mark.parametrize(
+    ("counts", "grading", "category"),
+    [
+        (DeadlineScore(1, 1, 1, 1), True, None),
+        (DeadlineScore(1, 2, 1, 1), True, "extraction-spurious"),
+        (DeadlineScore(1, 1, 1, 0), True, "date-resolution"),
+        (DeadlineScore(0, 0, 0, 0), False, "entity-resolution"),
+    ],
+)
+def test_primary_syllabus_failure(
+    counts: DeadlineScore, grading: bool, category: str | None
+) -> None:
+    assert failure_category(counts, grading) == category

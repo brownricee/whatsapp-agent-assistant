@@ -14,7 +14,7 @@ model's scored response for that item. Four metrics per item:
   For an item expecting no tool, any state-changing call is.
 
 An item with no prediction (its run failed) is wrong on all four and not harmful. Each metric is
-also broken down by expected tool and by item ``source`` (owner or claude), over the runs.
+also broken down by expected tool and by item ``source`` (owner, claude or codex), over the runs.
 
 Outcome correctness, only for an item whose label has an ``expected_state``: after the full
 agent loop, the stored end state (``end_state``: the owner's Courses, Deadlines, Grades, grading
@@ -93,9 +93,10 @@ class ItemScore:
     expected_tool: str | None  # None: no tool call expected
     exact_call: bool
     harmful: bool
-    source: str | None  # owner or claude; None for an untagged item
+    source: str | None  # owner, claude or codex; None for an untagged item
     # Whether the stored end state matched the expected one; None when the item expects none.
     outcome: bool | None = None
+    extra_write: bool = False
 
 
 @dataclass(frozen=True)
@@ -436,6 +437,7 @@ def _score_item(
     return ItemScore(
         item_id,
         correct_tool=bool(named),
+        extra_write=bool(named) and len(state_changing_calls) > int(tool in state_changing),
         correct_args=bool(matching),
         expected_tool=tool,
         exact_call=bool(matching) and not harmful,
@@ -443,6 +445,35 @@ def _score_item(
         source=source,
         outcome=outcome,
     )
+
+
+def failure_category(
+    item: ItemScore, prediction: Prediction | None, expected: Mapping[str, Any]
+) -> str | None:
+    """Propose one primary cause. A single misdated write is harmful but not an extra call."""
+    if item.exact_call and item.outcome is not False:
+        return None
+    if prediction is None:
+        return "wrong-tool"
+    if item.extra_write:
+        return "harmful-extra-call"
+    if not item.correct_tool:
+        if item.expected_tool is None or not prediction.calls:
+            return "ask-vs-act"
+        return "wrong-tool"
+    if not item.correct_args:
+        dates = {
+            key: value
+            for key, value in (expected.get("args") or {}).items()
+            if isinstance(value, str) and _expected_moment(value) is not None
+        }
+        if dates and not any(
+            args_match(dates, call.args)
+            for call in prediction.calls
+            if call.name == item.expected_tool
+        ):
+            return "date-resolution"
+    return "entity-resolution"
 
 
 def state_changing_tools() -> frozenset[str]:

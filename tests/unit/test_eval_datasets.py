@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.agent.action_types import UpdateEventSnapshot
 from app.agent.pending_actions import ACTION_TYPES
 from app.agent.registry import default_registry
 from evals.extraction.runner import LABELS, load_labels
@@ -52,11 +53,30 @@ def _seeded_names(seed: dict[str, Any]) -> Counter[tuple[str, str]]:
     return names
 
 
+DRAFT_TOOLS = TEST_TOOLS.with_name("tool_calls.draft.jsonl")
+
+
+def test_draft_coverage_and_provenance() -> None:
+    items = load_dataset(DRAFT_TOOLS)
+    assert Counter(item["challenge"] for item in items) == {
+        "ask_or_act": 30,
+        "two_requests": 20,
+        "informal": 20,
+        "reference": 25,
+        "pending": 25,
+        "risk": 20,
+        "straightforward": 10,
+    }
+    assert all(item["split"] == "test" and item["source"] == "codex" for item in items)
+    assert not missing_expected_states(items)
+
+
 def _tool_call_sets() -> list[Any]:
     """Both tool-call datasets: the Dev Set, and the locked Test Set (checked the same way)."""
     return [
         pytest.param(load_dataset(DATASET), id="dev"),
         pytest.param(locked_items(TEST_TOOLS), id="test"),
+        pytest.param(load_dataset(DRAFT_TOOLS), id="draft"),
     ]
 
 
@@ -284,7 +304,7 @@ def test_test_set_files_match_lock_and_errata(tmp_path: Path) -> None:
         for item in items:
             assert item["split"] == "test"
             if path.suffix == ".jsonl":
-                assert item["source"] in {"owner", "claude"}
+                assert item["source"] in {"owner", "claude", "codex"}
         edited = tmp_path / path.name
         edited.write_bytes(path.read_bytes() + b" ")
         with pytest.raises(ValueError, match="SHA-256"):
@@ -327,3 +347,36 @@ def test_committed_scores_identify_their_split(name: str) -> None:
         split = json.loads(path.read_text(encoding="utf-8"))["split"]
         assert split in {"dev", "test"}
         assert f"Split: {split}" in path.with_suffix(".md").read_text(encoding="utf-8")
+
+
+def test_draft_pending_moves_match_seed_and_expected_state() -> None:
+    for item in load_dataset(DRAFT_TOOLS):
+        if item["challenge"] != "pending":
+            continue
+        payload = item["pending_action"]["payload"]
+        move = UpdateEventSnapshot.model_validate(payload)
+        [event] = [e for e in item["seed"]["calendar_events"] if e["id"] == move.event_id]
+        assert (move.title, move.start.isoformat(), move.end.isoformat()) == (
+            event["summary"],
+            event["start"],
+            event["end"],
+        )
+        state = item["expected_state"]
+        [action] = state["pending_actions"]
+        assert action["payload"] == payload
+        assert move.new_start and move.new_end
+        if action["status"] == "executed":
+            event = dict(event, start=move.new_start.isoformat(), end=move.new_end.isoformat())
+        assert event in state["calendar_events"]
+
+
+def test_draft_weight_queries_preserve_grading_components() -> None:
+    for item in load_dataset(DRAFT_TOOLS):
+        if item["challenge"] != "risk" or item["expected"]["tool"] != "get_grading_scheme":
+            continue
+        seed = merge_seed(load_seed(SEED), item["seed"])
+        assert item["expected_state"]["grading_components"] == [
+            {"course": course["code"], **component}
+            for course in seed["courses"]
+            for component in course.get("grading", {}).get("components", [])
+        ]

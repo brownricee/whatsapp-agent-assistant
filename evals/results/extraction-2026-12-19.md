@@ -24,3 +24,19 @@ Cost: $0.1944, from this run's `agent_runs` rows at the prices in `evals/config.
 | ee306-fall2019 | 15 | 15 | 15 | 15 | 1/1 |
 | m340l-fall2026 | 4 | 5 | 3 | 3 | 1/1 |
 | cs314-fall2012 | 3 | 3 | 3 | 3 | 1/1 |
+
+## Failure categories
+
+One proposal per failed item per repeat, subject to owner review.
+
+| Category | Count |
+|---|---:|
+| wrong-tool | 0 |
+| ask-vs-act | 0 |
+| date-resolution | 0 |
+| entity-resolution | 0 |
+| harmful-extra-call | 0 |
+| extraction-miss | 1 |
+| extraction-spurious | 0 |
+| scorer-error | 0 |
+| label-error | 0 |

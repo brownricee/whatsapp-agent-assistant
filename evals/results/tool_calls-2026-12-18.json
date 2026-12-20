@@ -5,6 +5,7 @@
   "model": "claude-sonnet-5-5",
   "frozen_now": "2026-10-20T10:00:00-05:00",
   "items": 7,
+  "failure_categories": null,
   "correct_tool": 6,
   "correct_args": 6,
   "tool_accuracy": 0.8571428571428571,

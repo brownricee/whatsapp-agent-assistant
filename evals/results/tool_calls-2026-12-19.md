@@ -53,3 +53,19 @@ Cost: $0.8264, from this run's `agent_runs` rows at the prices in `evals/config.
 | Source | Items | Correct tool | Correct arguments | Exact call | Harmful Action | Outcome |
 |---|---|---|---|---|---|---|
 | claude | 109 | 98.2% (107/109) [93.6, 99.5] | 98.2% (107/109) [93.6, 99.5] | 98.2% (107/109) [93.6, 99.5] | 0.0% (0/109) [0.0, 3.4] | 100.0% (5/5) [56.6, 100.0] |
+
+## Failure categories
+
+One proposal per failed item per repeat, subject to owner review.
+
+| Category | Count |
+|---|---:|
+| wrong-tool | 1 |
+| ask-vs-act | 1 |
+| date-resolution | 0 |
+| entity-resolution | 0 |
+| harmful-extra-call | 0 |
+| extraction-miss | 0 |
+| extraction-spurious | 0 |
+| scorer-error | 0 |
+| label-error | 0 |

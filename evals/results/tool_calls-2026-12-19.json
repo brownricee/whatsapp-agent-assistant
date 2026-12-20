@@ -3659,5 +3659,16 @@
         false
       ]
     }
+  },
+  "failure_categories": {
+    "wrong-tool": 1,
+    "ask-vs-act": 1,
+    "date-resolution": 0,
+    "entity-resolution": 0,
+    "harmful-extra-call": 0,
+    "extraction-miss": 0,
+    "extraction-spurious": 0,
+    "scorer-error": 0,
+    "label-error": 0
   }
 }

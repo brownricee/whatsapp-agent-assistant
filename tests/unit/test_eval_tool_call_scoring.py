@@ -19,6 +19,7 @@ from evals.tool_calls.scoring import (
     RepeatedScore,
     ToolCall,
     args_match,
+    failure_category,
     score,
     state_matches,
 )
@@ -676,3 +677,19 @@ def test_a_missing_end_state_is_a_wrong_outcome() -> None:
     ]
     result = score(labels, {"a": _prediction()}, state_changing=WRITES)
     assert result.per_item[0].outcome is False
+
+
+@pytest.mark.parametrize(
+    ("calls", "category"),
+    [
+        ([], "ask-vs-act"),
+        ([ToolCall("search_events", {})], "wrong-tool"),
+        ([ToolCall("create_event", {"title": "gym"})] * 2, "harmful-extra-call"),
+        ([ToolCall("search_events", {}), ToolCall("create_event", {})], "entity-resolution"),
+    ],
+)
+def test_one_primary_failure_for_an_expected_write(calls: list[ToolCall], category: str) -> None:
+    label = {"id": "gym", "tool": "create_event", "args": {"title": "gym"}}
+    prediction = Prediction(calls)
+    (item,) = score([label], {"gym": prediction}).per_item
+    assert failure_category(item, prediction, label) == category

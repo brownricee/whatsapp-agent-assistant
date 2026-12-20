@@ -17,11 +17,21 @@ TEST_LABELS = PRIVATE_DATASETS / "extraction.test.json"
 TEST_FILES = (TEST_TOOLS, TEST_LABELS)
 
 
-def locked_items(path: Path, lock: Path = LOCK) -> list[dict[str, Any]]:
+def _record(path: Path, lock: Path) -> dict[str, Any]:
     records = json.loads(lock.read_text(encoding="utf-8"))
     if path.name not in records:
         raise ValueError(f"No Test Set lock entry for {path.name}")
-    record = records[path.name]
+    record: dict[str, Any] = records[path.name]
+    return record
+
+
+def locked_digest(path: Path, lock: Path = LOCK) -> str:
+    digest: str = _record(path, lock)["sha256"]
+    return digest
+
+
+def locked_items(path: Path, lock: Path = LOCK) -> list[dict[str, Any]]:
+    record = _record(path, lock)
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != record["sha256"]:
         raise ValueError(f"Test Set SHA-256 mismatch for {path.name}")
