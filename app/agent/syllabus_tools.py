@@ -213,7 +213,7 @@ async def _course_for_term_start(ctx: ToolContext, code: str, term: str | None) 
     rows = (
         await ctx.session.execute(
             select(Course, waiting)
-            .where(Course.user_id == ctx.user_id, Course.code_is(code))
+            .where(Course.user_id == ctx.user_id, Course.code_named(code))
             .order_by(Course.created_at)
         )
     ).all()

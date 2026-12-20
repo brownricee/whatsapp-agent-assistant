@@ -26,6 +26,7 @@ from sqlalchemy import (
     and_,
     false,
     func,
+    or_,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
@@ -275,7 +276,23 @@ class Course(_Common, Base):
         """The Courses whose code is ``code`` however it is spaced or cased: "CS429", "cs 429"
         and "CS 429" are one Course code."""
         spelled = "".join(code.split()).upper()
-        return func.upper(func.regexp_replace(cls.code, r"\s", "", "g")) == spelled
+        return cls._code_spelled() == spelled
+
+    @classmethod
+    def code_named(cls, code: str) -> ColumnElement[bool]:
+        """The Courses a person means by ``code``: ``code_is``, or the stored code without a
+        section suffix after its number, since nobody types one. "M 340L" finds "M340L-CS" (and
+        "M340L-ENG": the caller asks which when there are several); "CS" never finds "CS-429",
+        whose hyphen comes before any number. Ingestion matches with ``code_is``, so two
+        differently suffixed syllabi stay two Courses."""
+        spelled = "".join(code.split()).upper()
+        unsuffixed = func.regexp_replace(cls._code_spelled(), r"^(.*[0-9][A-Z]*)-[A-Z0-9]+$", r"\1")
+        return or_(cls._code_spelled() == spelled, unsuffixed == spelled)
+
+    @classmethod
+    def _code_spelled(cls) -> ColumnElement[str]:
+        """The stored code with no whitespace, in capitals."""
+        return func.upper(func.regexp_replace(cls.code, r"\s", "", "g"))
 
 
 class Document(_Common, Base):

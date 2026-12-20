@@ -87,7 +87,7 @@ async def get_deadlines(ctx: ToolContext, args: GetDeadlinesInput) -> dict[str, 
         .limit(MAX_LISTED + 1)  # one more than is listed, to tell whether there are more
     )
     if args.course_code:
-        query = query.where(Course.code_is(args.course_code))
+        query = query.where(Course.code_named(args.course_code))
     if args.type:
         query = query.where(Deadline.type == args.type)
     rows = (await ctx.session.execute(query)).all()
@@ -217,7 +217,7 @@ async def courses_with_code(ctx: ToolContext, code: str, term: str | None = None
         (
             await ctx.session.execute(
                 select(Course)
-                .where(Course.user_id == ctx.user_id, Course.code_is(code))
+                .where(Course.user_id == ctx.user_id, Course.code_named(code))
                 .order_by(Course.created_at)
             )
         ).scalars()
