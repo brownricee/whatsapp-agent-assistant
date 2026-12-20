@@ -1,0 +1,248 @@
+{
+  "issue": 88,
+  "drawn": "2026-12-20",
+  "plan": "syllabus_draw.json",
+  "plan_sha256": "38d89983c07f681df2efbfb2300aac5be92cb43f9ecf042a36ba956d2c42c9e6",
+  "requests": 22,
+  "picks": [
+    {
+      "order": 1,
+      "college": "Fine Arts",
+      "department": "ARH",
+      "course": "ARH 321",
+      "unique": "20885",
+      "semester": "2025-spring",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/14611290/",
+      "sha256": "671ad77461fbc2f019ae3b233012ad4ab9f1a249253b2bd5e3965fb5bfdf6fdf",
+      "pdf": "test-01-arh321-2025-spring.pdf",
+      "fallback": false
+    },
+    {
+      "order": 2,
+      "college": "Social Work",
+      "department": "S W",
+      "course": "S W 312",
+      "unique": "61600",
+      "semester": "2023-fall",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12946661/",
+      "sha256": "cdd8b0093e283c492fdfa4968c8b239ccd7e4739535646cbd57e328a23b1d9c7",
+      "pdf": "test-02-sw312-2023-fall.pdf",
+      "fallback": false
+    },
+    {
+      "order": 3,
+      "college": "Liberal Arts",
+      "department": "HDO",
+      "course": "HDO 330",
+      "unique": "30304",
+      "semester": "2023-spring",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12639180/",
+      "sha256": "3e27e406ac66b60aefb72e283293add28d958df7ce5b27d712ee000530ea8c44",
+      "pdf": "test-03-hdo330-2023-spring.pdf",
+      "fallback": false
+    },
+    {
+      "order": 4,
+      "college": "Education",
+      "department": "EDU",
+      "course": "EDU 325",
+      "unique": "11680",
+      "semester": "2025-fall",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/16290287/",
+      "sha256": "4f32e2cef1d1f942550a8e4b69d10c8c91405ccdf24b465a286b9f1566b3dbc1",
+      "pdf": "test-04-edu325-2025-fall.pdf",
+      "fallback": false
+    },
+    {
+      "order": 5,
+      "college": "Business",
+      "department": "I B",
+      "course": "I B 376",
+      "unique": "04170",
+      "semester": "2026-fall",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/17371822/",
+      "sha256": "3695785356ff7db556931907a80d8e2fe15d45a80fe4ef192190cb06dcc9ad58",
+      "pdf": "test-05-ib376-2026-fall.pdf",
+      "fallback": false
+    },
+    {
+      "order": 6,
+      "college": "Geosciences",
+      "department": "GEO",
+      "course": "GEO 376L",
+      "unique": "28105",
+      "semester": "2026-spring",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/17003156/",
+      "sha256": "ee6f9554636756da9a405d951ae7cdb89b2e34ff30bb5968f6de14f3cf90d095",
+      "pdf": "test-06-geo376l-2026-spring.pdf",
+      "fallback": false
+    },
+    {
+      "order": 7,
+      "college": "Pharmacy",
+      "department": "PHM",
+      "course": "PHM 295R",
+      "unique": "59950",
+      "semester": "2024-fall",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/13850872/",
+      "sha256": "a44ebf9ef869009fb6f196505056faf09619a7679952e5b5706f29460bde7caf",
+      "pdf": "test-07-phm295r-2024-fall.pdf",
+      "fallback": false
+    },
+    {
+      "order": 8,
+      "college": "Nursing",
+      "department": "N",
+      "course": "N 255D",
+      "unique": "57115",
+      "semester": "2024-spring",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/13557614/",
+      "sha256": "6a5f1c1a5afe586608474d354fa469fab37697aeb8a758def696409beb1994ae",
+      "pdf": "test-08-n255d-2024-spring.pdf",
+      "fallback": false
+    },
+    {
+      "order": 9,
+      "college": "Information",
+      "department": "INF",
+      "course": "INF 384M",
+      "unique": "28380",
+      "semester": "2025-spring",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/14623695/",
+      "sha256": "598822353f75b7f473420ee1a57ff42bc57d0938e6f996fa6aa0fe456183fa49",
+      "pdf": "test-09-inf384m-2025-spring.pdf",
+      "fallback": false
+    },
+    {
+      "order": 10,
+      "college": "Architecture",
+      "department": "ARI",
+      "course": "ARI 318K",
+      "unique": "00390",
+      "semester": "2023-fall",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12965674/",
+      "sha256": "918bb80e2cf1d7dfc3cde81947de4ba85d9f81f46c1266b30a37cc897863263d",
+      "pdf": "test-10-ari318k-2023-fall.pdf",
+      "fallback": false
+    }
+  ],
+  "attempts": [
+    {
+      "college": "Fine Arts",
+      "department": "ARH",
+      "semester": "2025-spring",
+      "course": "ARH 321",
+      "unique": "20885",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/14611290/",
+      "redraw": null
+    },
+    {
+      "college": "Social Work",
+      "department": "S W",
+      "semester": "2023-fall",
+      "course": "S W 312",
+      "unique": "61600",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12946661/",
+      "redraw": null
+    },
+    {
+      "college": "Liberal Arts",
+      "department": "HDO",
+      "semester": "2023-spring",
+      "course": "HDO 330",
+      "unique": "30304",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12639180/",
+      "redraw": null
+    },
+    {
+      "college": "Education",
+      "department": "EDU",
+      "semester": "2025-fall",
+      "course": "EDU 325",
+      "unique": "11680",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/16290287/",
+      "redraw": null
+    },
+    {
+      "college": "Business",
+      "department": "I B",
+      "semester": "2026-fall",
+      "course": "I B 376",
+      "unique": "04170",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/17371822/",
+      "redraw": null
+    },
+    {
+      "college": "Public Affairs",
+      "department": "NSP",
+      "semester": "2026-spring",
+      "course": null,
+      "unique": null,
+      "url": null,
+      "redraw": "no_pdf"
+    },
+    {
+      "college": "Public Affairs",
+      "department": "PSF",
+      "semester": "2026-spring",
+      "course": null,
+      "unique": null,
+      "url": null,
+      "redraw": "no_pdf"
+    },
+    {
+      "college": "Public Affairs",
+      "department": "PSF",
+      "semester": "2026-spring",
+      "course": null,
+      "unique": null,
+      "url": null,
+      "redraw": "no_pdf"
+    },
+    {
+      "college": "Geosciences",
+      "department": "GEO",
+      "semester": "2026-spring",
+      "course": "GEO 376L",
+      "unique": "28105",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/17003156/",
+      "redraw": null
+    },
+    {
+      "college": "Pharmacy",
+      "department": "PHM",
+      "semester": "2024-fall",
+      "course": "PHM 295R",
+      "unique": "59950",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/13850872/",
+      "redraw": null
+    },
+    {
+      "college": "Nursing",
+      "department": "N",
+      "semester": "2024-spring",
+      "course": "N 255D",
+      "unique": "57115",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/13557614/",
+      "redraw": null
+    },
+    {
+      "college": "Information",
+      "department": "INF",
+      "semester": "2025-spring",
+      "course": "INF 384M",
+      "unique": "28380",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/14623695/",
+      "redraw": null
+    },
+    {
+      "college": "Architecture",
+      "department": "ARI",
+      "semester": "2023-fall",
+      "course": "ARI 318K",
+      "unique": "00390",
+      "url": "https://utdirect.utexas.edu/apps/student/coursedocs/courses/nlogon/download/12965674/",
+      "redraw": null
+    }
+  ]
+}

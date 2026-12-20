@@ -577,3 +577,13 @@ Raised in review and deliberately not changed here; for the maintainer.
 - **Use k=3 and matched cohorts.** Reuse one production run per stage. Compare history and pending-action removal only on items containing that input. Compare rules on all items and term dating on all available Dev Set syllabi, requiring all labelled PDFs. Paired intervals resample items or syllabi together with their repeats.
 - **Remove only the static rules block for no-rules.** Keep runtime context including the clock, calendar, pending actions and syllabus prompts, along with history and tool definitions.
 - **Remove term dating from the instructions and tool schema.** Omit term start and end dates, week number and weekday, and skip adopting a detected term start. Keep explicit dates and grading so both variants still answer the same scoring questions.
+
+### Test Set syllabus draw (#88)
+
+Details are in [docs/syllabus-draw.md](docs/syllabus-draw.md). The seed, rules and college listing are in `evals/datasets/syllabus_draw.json`, committed before the draw ran.
+
+- **Weight colleges equally and give each one at most one pick.** The aim is to cover formats, not to estimate anything for UT as a whole. With 16 colleges and 10 picks, six colleges get no pick. Natural Sciences and Engineering were among them in this draw. The semesters are the eight long semesters from Spring 2023 to Fall 2026.
+- **The unit drawn is a course, then one of its sections.** A department with many sections of one course gets no extra weight.
+- **Redraw duplicates too.** If a PDF is byte-identical to a Dev Set syllabus or an earlier pick, it is redrawn, because the sample is drawn without replacement. This goes beyond ADR 0002's two redraw reasons. The rule was written before the draw and never fired.
+- **After three failed attempts, move to the next college** in the seeded order and keep the semester. A department with no sections listed counts as having no PDF. "No extractable text" means fewer than 100 characters of text, using the same threshold as `app.ingestion.pdf`.
+- **Pace and cache.** Wait at least 5 seconds between requests, stop at 40, and cache every response under `private/`. The run used 22 requests. The login fallback was not built, because the site needed no login.

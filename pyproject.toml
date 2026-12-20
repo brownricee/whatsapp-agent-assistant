@@ -62,7 +62,7 @@ module = ["pymupdf.*", "pdfplumber.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["app.ingestion.pdf", "tests.pdfs"]
+module = ["app.ingestion.pdf", "tests.pdfs", "evals.syllabus_draw.__main__"]
 disallow_untyped_calls = false
 
 [tool.pytest.ini_options]
