@@ -8,47 +8,38 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from evals.extraction.runner import EVAL_NAME as EXTRACTION
-from evals.extraction.runner import REPORT_K as EXTRACTION_K
-from evals.extraction.runner import VARIANTS as EXTRACTION_VARIANTS
+from evals.failures import require_valid_run
 from evals.harness import RESULTS, run_date
 from evals.report_preflight import report_split
 from evals.splits import Split, result_stem
-from evals.tool_calls.runner import EVAL_NAME as TOOL_CALLS
-from evals.tool_calls.runner import REPORT_K as TOOL_CALL_K
-from evals.tool_calls.runner import VARIANTS as TOOL_VARIANTS
-
-STAGES = (
-    (TOOL_CALLS, TOOL_CALL_K, TOOL_VARIANTS),
-    (EXTRACTION, EXTRACTION_K, EXTRACTION_VARIANTS),
-)
+from evals.stages import STAGES, TOOLS
 
 
 def report_commands(day: date, label: str, split: Split = "test") -> list[list[str]]:
     commands = []
-    for name, k, variants in STAGES:
+    for stage in STAGES.values():
         # Run production last so its database survives the tool runner's rebuilds.
-        for variant in reversed(variants):
+        for variant in reversed(stage.variants):
             command = [
                 "-m",
-                f"evals.{name}",
+                f"evals.{stage.name}",
                 "--split",
                 split,
                 "--k",
-                str(k),
+                str(stage.k),
                 "--report-date",
                 day.isoformat(),
                 "--variant",
                 variant,
             ]
-            if name == TOOL_CALLS:
+            if stage == TOOLS:
                 command.append(f"--label={label}")
             commands.append(command)
     return commands
 
 
 def _rates(data: dict[str, Any]) -> dict[str, float | None]:
-    if data["eval"] == TOOL_CALLS:
+    if data["eval"] == TOOLS.name:
         return {
             "Correct tool": data["tool_accuracy"],
             "Correct arguments": data["args_accuracy"],
@@ -72,12 +63,13 @@ def _rates(data: dict[str, Any]) -> dict[str, float | None]:
 
 
 def summarize_report(directory: Path, name: str, day: date, split: Split) -> None:
-    variants = TOOL_VARIANTS if name == TOOL_CALLS else EXTRACTION_VARIANTS
+    variants = STAGES[name].variants
     columns = []
     costs = []
     for variant in variants:
         path = directory / f"{result_stem(name, day, split, variant)}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
+        require_valid_run(variant, data.get("model_errors", 0))
         columns.append(_rates(data))
         costs.append(data["cost_usd"])
     rows = [
@@ -100,5 +92,5 @@ if __name__ == "__main__":
     split = report_split()
     for command in report_commands(day, os.getenv("EVAL_LABEL", ""), split):
         subprocess.run([sys.executable, *command], check=True)  # noqa: S603 - fixed modules, no shell
-    for name, _k, _variants in STAGES:
+    for name in STAGES:
         summarize_report(RESULTS, name, day, split)

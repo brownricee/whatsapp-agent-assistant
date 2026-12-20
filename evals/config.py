@@ -22,7 +22,10 @@ PRICES: dict[str, Price] = {
 # The cost cap: a run whose estimated cost (items x k x variants x the eval's dollars per item
 # run, below) is over it refuses to start, touching neither the database nor the API. It applies
 # to each runner's own run and to the whole ``make evals-report`` together. At 150 items and ten
-# syllabi, two paid variants estimate to $21 and preflight refuses the report.
+# syllabi, production estimates to $10.50 and Haiku to $1.05. Actual usage varies.
+# Haiku costs 5% of Sonnet per input, write and output token and 10% per cache
+# read. Use the largest ratio for every token against the rounded-up Sonnet p95.
+HAIKU_FACTOR = 0.10
 COST_CAP_USD = 20.00
 
 # Dollars per item run, by eval (each runner's ``EVAL_NAME``), rounded up from the 2026-12-19

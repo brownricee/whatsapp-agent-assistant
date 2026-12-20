@@ -810,6 +810,12 @@ async def test_report_compares_baselines_in_production_summary(
     summarize_report(tmp_path, "tool_calls", RUN_DATE, "dev")
     summary = (tmp_path / f"tool_calls-{RUN_DATE}.md").read_text()
     assert "| Metric | production | haiku | keyword-router |" in summary
+    path = tmp_path / f"tool_calls-{RUN_DATE}-haiku.json"
+    data = json.loads(path.read_text())
+    assert data["model_errors"] == 0
+    path.write_text(json.dumps(dict(data, model_errors=1)))
+    with pytest.raises(RuntimeError, match="haiku"):
+        summarize_report(tmp_path, "tool_calls", RUN_DATE, "dev")
     assert "| Correct arguments | 50.0% | 50.0% | 0.0% |" in summary
 
 
@@ -898,3 +904,24 @@ async def test_ablations_check_total_cost_then_compare_matched_dev_items(
     assert "| no-term-dating | 1 | Date exact | 0.0% | 0.0%" in table
     assert report.read_text() == "existing report"
     assert len(model.requests) == 33
+
+
+async def test_failed_model_call_preserves_diagnostics_and_refuses_scores(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from tests.fakes import anthropic_error
+
+    dataset, seed = _write_inputs(tmp_path)
+    model.script([anthropic_error(400), anthropic_error(400)])
+    with pytest.raises(RuntimeError, match="2 model errors"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+        )
+    stem = f"tool_calls-{RUN_DATE}"
+    assert json.loads((tmp_path / f"{stem}.json").read_text())["model_errors"] == 2
+    assert "Model errors: 2" in (tmp_path / f"{stem}.md").read_text()

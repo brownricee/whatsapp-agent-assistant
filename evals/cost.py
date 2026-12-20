@@ -5,13 +5,13 @@ run, summed over the evals it covers. Above the cap it refuses with ``CostCapExc
 model with no price refuses with ``KeyError``: either way before the database or the API is
 touched. The tool-call and extraction runners check their own run; ``evals.report_preflight``
 checks the whole ``make evals-report`` (both evals at the report k) before either starts, so the
-report can never spend over the cap in total.
+combined estimate must fit the cap.
 """
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from evals.config import COST_CAP_USD, ESTIMATED_USD_PER_ITEM, PRICES
+from evals.config import COST_CAP_USD, ESTIMATED_USD_PER_ITEM, HAIKU_FACTOR, PRICES
 from evals.latency_cost.scoring import Price, check_priced
 
 
@@ -28,6 +28,7 @@ class PlannedRun:
     items: int
     k: int
     variants: int = 1
+    variant: str = "production"
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ class CostPolicy:
 
     def estimate(self, runs: Sequence[PlannedRun]) -> float:
         """The planned runs' estimated dollars."""
-        return sum(self._dollars(run) for run in runs)
+        return round(sum(self._dollars(run) for run in runs), 12)
 
     def check(self, runs: Sequence[PlannedRun], *, model: str) -> float:
         """The planned runs' estimated dollars. ``KeyError`` when ``model`` has no price;
@@ -53,7 +54,7 @@ class CostPolicy:
         if estimate > self.cap_usd:
             parts = "; ".join(
                 f"{run.eval_name}: {run.items} items x k={run.k} x {run.variants} variant(s) x "
-                f"${self.estimated_usd_per_item[run.eval_name]:g} an item run"
+                f"${self._rate(run):g} an item run"
                 for run in runs
             )
             raise CostCapExceeded(
@@ -62,8 +63,12 @@ class CostPolicy:
             )
         return estimate
 
+    def _rate(self, run: PlannedRun) -> float:
+        rate = self.estimated_usd_per_item[run.eval_name]
+        return rate * HAIKU_FACTOR if run.variant == "haiku" else rate
+
     def _dollars(self, run: PlannedRun) -> float:
-        return run.items * run.k * run.variants * self.estimated_usd_per_item[run.eval_name]
+        return run.items * run.k * run.variants * self._rate(run)
 
 
 COST_POLICY = CostPolicy()

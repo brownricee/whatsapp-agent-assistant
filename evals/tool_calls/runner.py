@@ -68,9 +68,8 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
-from evals.config import HAIKU
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
-from evals.failures import failure_counts, failure_table
+from evals.failures import failure_counts, failure_table, require_valid_run
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
@@ -87,6 +86,7 @@ from evals.harness import (
 )
 from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, load_split, locked_digest, result_stem
+from evals.stages import TOOLS as STAGE
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
 from evals.tool_calls.scoring import (
@@ -101,15 +101,15 @@ from evals.tool_calls.scoring import (
     state_changing_tools,
 )
 
-ABLATIONS = ("no-rules", "no-history", "no-pending")
-VARIANTS = ("production", "haiku", "keyword-router")
-EVAL_NAME = "tool_calls"
+ABLATIONS = STAGE.ablations
+VARIANTS = STAGE.variants
+EVAL_NAME = STAGE.name
 MESSAGES_PATH = "/v1/messages"
 DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented messages only
 _REFERENCE = re.compile(r"^\{((?:deadline|course|syllabus):.+)\}$")
 NO_TOOL = "(no tool)"  # how the summary names the items expecting no tool call
 UNTAGGED = "(untagged)"  # how the summary names items with no source
-REPORT_K = 5  # runs per item in a report run (the Test Set)
+REPORT_K = STAGE.k
 METRIC_NAMES: dict[Metric, str] = {
     "correct_tool": "Correct tool",
     "correct_args": "Correct arguments",
@@ -388,6 +388,7 @@ def _estimate_json(estimate: Estimate) -> dict[str, Any] | None:
 def _write_results(
     result: RepeatedScore,
     details: list[dict[str, Any]],
+    model_errors: int,
     *,
     split: Split,
     variant: str,
@@ -407,7 +408,7 @@ def _write_results(
         _summary_markdown(
             result, split=split, run_date=run_date, model=model, label=label, cost=cost
         )
-        + f"\nVariant: {variant}\n"
+        + f"\nVariant: {variant}\nModel errors: {model_errors}\n"
         + (
             "\nKeyword routing predicts names only, with empty arguments and unchanged state.\n"
             if variant == "keyword-router"
@@ -436,6 +437,7 @@ def _write_results(
         "k": result.k,
         "items": result.items,
         "cost_usd": cost,
+        "model_errors": model_errors,
         "tool_accuracy": estimates["correct_tool"].rate,
         "args_accuracy": estimates["correct_args"].rate,
         "exact_call_rate": estimates["exact_call"].rate,
@@ -481,8 +483,9 @@ async def run_tool_call_eval(
     cost policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
-    if variant in ABLATIONS and split != "dev":
-        raise ValueError("Ablations require the Dev Set")
+    settings = get_settings()
+    model = STAGE.model(variant, split, settings.llm_model)
+    offline = variant == STAGE.offline
     items = cohort(load_split(dataset, split, load_dataset, lock), variant)
     for item in items:
         if variant == "no-history":
@@ -494,13 +497,8 @@ async def run_tool_call_eval(
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
     check_expected_states(items)  # the Test Set is not read through load_dataset
-    settings = get_settings()
-    if variant not in VARIANTS + ABLATIONS:
-        raise ValueError(f"Unknown variant {variant}")
-    offline = variant == "keyword-router"
-    model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
     if not offline:
-        cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
+        cost.check([PlannedRun(EVAL_NAME, len(items), k, variant=variant)], model=model)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
@@ -598,9 +596,11 @@ async def run_tool_call_eval(
                     **run.outcomes[item_score.id],
                 }
             )
+    model_errors = sum(d["error"] is not None for d in details)
     _write_results(
         result,
         details,
+        model_errors,
         split=split,
         variant=variant,
         dataset_sha256=digest,
@@ -611,6 +611,7 @@ async def run_tool_call_eval(
         label=label,
         cost=spent,
     )
+    require_valid_run(variant, model_errors)
     return result
 
 

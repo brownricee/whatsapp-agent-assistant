@@ -466,3 +466,26 @@ async def test_no_term_dating_leaves_week_dates_unresolved(
             private_dir=tmp_path,
             run_date=RUN_DATE,
         )
+
+
+async def test_failed_model_call_preserves_diagnostics_and_refuses_scores(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from tests.fakes import anthropic_error
+
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, anthropic_error(400), anthropic_error(400)])
+    with pytest.raises(RuntimeError, match="2 model errors"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=labels,
+            syllabi=syllabi,
+            now=NOW,
+            k=2,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+        )
+    stem = f"extraction-{RUN_DATE}"
+    assert json.loads((tmp_path / f"{stem}.json").read_text())["model_errors"] == 2
+    assert "Model errors: 2" in (tmp_path / f"{stem}.md").read_text()

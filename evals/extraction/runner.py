@@ -66,7 +66,6 @@ from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
 from app.ingestion.pipeline import finish_ingestion, new_course
 from app.worker import LLM_TIMEOUT_SECONDS
-from evals.config import HAIKU
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.extraction.scoring import (
     DEADLINE_METRICS,
@@ -85,7 +84,7 @@ from evals.extraction.scoring import (
     score_grading,
     summed,
 )
-from evals.failures import failure_counts, failure_table
+from evals.failures import failure_counts, failure_table, require_valid_run
 from evals.harness import (
     EXTRACTION_OWNER,
     PRIVATE_DATASETS,
@@ -99,13 +98,14 @@ from evals.harness import (
 )
 from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, locked_digest, result_stem, with_pdfs
+from evals.stages import EXTRACTION as STAGE
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
-ABLATIONS = ("no-term-dating",)
-VARIANTS = ("production", "haiku", "regex")
-EVAL_NAME = "extraction"
+ABLATIONS = STAGE.ablations
+VARIANTS = STAGE.variants
+EVAL_NAME = STAGE.name
 LABELS = PRIVATE_DATASETS / "extraction.json"
-REPORT_K = 3  # runs per syllabus in a report run (the Test Set)
+REPORT_K = STAGE.k
 METRIC_NAMES: dict[DeadlineMetric, str] = {
     "precision": "Deadline precision",
     "recall": "Deadline recall",
@@ -170,6 +170,7 @@ class _Extracted:
     grading: list[Weight] | None = None
     reply: str | None = None
     error: str | None = None
+    model_error: bool = False
 
 
 def load_labels(path: Path) -> list[dict[str, Any]]:
@@ -236,7 +237,7 @@ async def _extract(
     try:
         detected = await detect_course(llm=ingestion, user_id=user_id, text=raw_text)
     except DetectionFailed:
-        return _Extracted(error="course detection failed")
+        return _Extracted(model_error=True, error="course detection failed")
     if detected.code is None:
         return _Extracted(error="not read as a syllabus")
 
@@ -265,7 +266,9 @@ async def _extract(
     )
     label = f"{detected.code} ({detected.term})" if detected.term else detected.code
     if EXTRACTION_FAILED in ingested.reply:
-        return _Extracted(course=label, reply=ingested.reply, error="extraction failed")
+        return _Extracted(
+            course=label, reply=ingested.reply, model_error=True, error="extraction failed"
+        )
     async with sessions() as session:
         tz = await user_timezone(session, user_id)
         deadlines = (
@@ -370,6 +373,7 @@ def _summary_markdown(
 def _write_results(
     result: ExtractionResult,
     details: list[dict[str, Any]],
+    model_errors: int,
     *,
     split: Split,
     variant: str,
@@ -386,7 +390,7 @@ def _write_results(
     counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost)
-        + f"\nVariant: {variant}\n"
+        + f"\nVariant: {variant}\nModel errors: {model_errors}\n"
         + failure_table(counts),
         encoding="utf-8",
     )
@@ -404,6 +408,7 @@ def _write_results(
         "model": model,
         "k": result.k,
         "cost_usd": cost,
+        "model_errors": model_errors,
         "bootstrap": {"unit": "syllabus", "seed": result.seed, "resamples": result.resamples},
         "syllabi": len(grading_runs),
         "skipped": result.skipped,
@@ -470,19 +475,15 @@ async def run_extraction_eval(
     policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
-    if variant in ABLATIONS and split != "dev":
-        raise ValueError("Ablations require the Dev Set")
+    settings = get_settings()
+    model = STAGE.model(variant, split, settings.llm_model)
+    offline = variant == STAGE.offline
     present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
     digest = locked_digest(labels, lock) if split == "test" else None
     if not present:
         return None
-    settings = get_settings()
-    if variant not in VARIANTS + ABLATIONS:
-        raise ValueError(f"Unknown variant {variant}")
-    offline = variant == "regex"
-    model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
     if not offline:
-        cost.check([PlannedRun(EVAL_NAME, len(present), k)], model=model)
+        cost.check([PlannedRun(EVAL_NAME, len(present), k, variant=variant)], model=model)
     syllabus_runs: list[dict[str, _Extracted]] = [{} for _ in range(k)]
     if offline:
         for item in present:
@@ -519,7 +520,9 @@ async def run_extraction_eval(
                             term_dating=variant != "no-term-dating",
                         )
                     except Exception as exc:  # one broken syllabus must not end the run
-                        extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
+                        extracted[str(item["id"])] = _Extracted(
+                            model_error=True, error=type(exc).__name__
+                        )
         finally:
             await client.close()
             await engine.dispose()
@@ -550,6 +553,7 @@ async def run_extraction_eval(
             ),
             "detected_course": e.course,
             "error": e.error,
+            "model_error": e.model_error,
             "deadlines": {
                 "labels": [asdict(x) for x in deadline_labels[course]],
                 "extracted": None if e.deadlines is None else [asdict(x) for x in e.deadlines],
@@ -565,9 +569,11 @@ async def run_extraction_eval(
         for repeat, (extracted, run) in enumerate(zip(syllabus_runs, scored, strict=True))
         for course, e in extracted.items()
     ]
+    model_errors = sum(e.model_error for run in syllabus_runs for e in run.values())
     _write_results(
         result,
         details,
+        model_errors,
         split=split,
         variant=variant,
         dataset_sha256=digest,
@@ -577,6 +583,7 @@ async def run_extraction_eval(
         model=model,
         cost=spent,
     )
+    require_valid_run(variant, model_errors)
     return result
 
 

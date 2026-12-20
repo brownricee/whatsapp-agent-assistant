@@ -63,25 +63,25 @@ def _test_set(tmp_path: Path, *, items: int, syllabi: int) -> ReportPaths:
 def test_the_whole_report_is_estimated_at_the_report_k(
     model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    # Production and Haiku each cost $0.50 + $0.60. The rules are free.
+    # Production costs $1.10 and Haiku $0.11. The rules are free.
     estimate = report_estimate(
         **_test_set(tmp_path, items=10, syllabi=2),
-        cost=CostPolicy(cap_usd=2.20, estimated_usd_per_item=ESTIMATES),
+        cost=CostPolicy(cap_usd=1.21, estimated_usd_per_item=ESTIMATES),
     )
 
-    assert estimate == pytest.approx(2.20)
+    assert estimate == pytest.approx(1.21)
     assert model.requests == []
 
 
 def test_a_report_over_the_cap_in_total_is_refused_though_each_eval_fits(
     model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    """$1.00 of tool calls and $1.20 of extraction each fit a $2.00 cap; together they do not,
+    """$0.55 of tool calls and $0.66 of extraction each fit a $1.20 cap; together they do not,
     so the report stops before the tool-call results are written."""
-    with pytest.raises(CostCapExceeded, match=r"estimated \$2\.20 .* over the \$2\.00 cost cap"):
+    with pytest.raises(CostCapExceeded, match=r"estimated \$1\.21 .* over the \$1\.20 cost cap"):
         report_estimate(
             **_test_set(tmp_path, items=10, syllabi=2),
-            cost=CostPolicy(cap_usd=2.00, estimated_usd_per_item=ESTIMATES),
+            cost=CostPolicy(cap_usd=1.20, estimated_usd_per_item=ESTIMATES),
         )
 
     assert model.requests == []
@@ -115,4 +115,11 @@ def test_dev_report_prices_both_models_at_full_k_without_a_lock(tmp_path: Path) 
         labels=labels,
         syllabi=tmp_path,
         cost=CostPolicy(estimated_usd_per_item=ESTIMATES),
-    ) == pytest.approx(0.70)
+    ) == pytest.approx(0.385)
+
+
+def test_full_report_fits_default_cap_with_haiku_at_full_k(tmp_path: Path) -> None:
+    paths = _test_set(tmp_path, items=150, syllabi=10)
+    assert report_estimate(**paths) == pytest.approx(11.55)
+    with pytest.raises(CostCapExceeded):
+        report_estimate(**paths, cost=CostPolicy(cap_usd=11))

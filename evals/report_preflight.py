@@ -17,9 +17,8 @@ from app.core.config import get_settings
 from evals.comparison import Report, compare_reports
 from evals.config import HAIKU
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
-from evals.extraction.runner import EVAL_NAME as EXTRACTION
 from evals.extraction.runner import LABELS, load_labels
-from evals.extraction.runner import REPORT_K as EXTRACTION_K
+from evals.failures import require_valid_run
 from evals.harness import PRIVATE_SYLLABI, RESULTS, run_date
 from evals.latency_cost.scoring import check_priced
 from evals.splits import (
@@ -34,9 +33,8 @@ from evals.splits import (
     result_stem,
     with_pdfs,
 )
+from evals.stages import EXTRACTION, PAID_VARIANTS, STAGES, TOOLS
 from evals.tool_calls.runner import DATASET, load_dataset
-from evals.tool_calls.runner import EVAL_NAME as TOOL_CALLS
-from evals.tool_calls.runner import REPORT_K as TOOL_CALL_K
 
 
 def report_runs(
@@ -59,8 +57,9 @@ def report_runs(
             f"Report requires {extraction} and all PDFs in {syllabi}: {skipped}"
         )
     return [
-        PlannedRun(TOOL_CALLS, len(items), TOOL_CALL_K, variants=2),
-        PlannedRun(EXTRACTION, len(present), EXTRACTION_K, variants=2),
+        PlannedRun(stage.name, count, stage.k, variant=variant)
+        for stage, count in ((TOOLS, len(items)), (EXTRACTION, len(present)))
+        for variant in PAID_VARIANTS
     ]
 
 
@@ -85,10 +84,8 @@ def report_estimate(
 
 def read_report(directory: Path, day: date, *, lock: Path | None = None) -> Report:
     results = []
-    for name, k, dataset in (
-        (TOOL_CALLS, TOOL_CALL_K, TEST_TOOLS),
-        (EXTRACTION, EXTRACTION_K, TEST_LABELS),
-    ):
+    for stage in STAGES.values():
+        name, k, dataset = stage.name, stage.k, stage.test_data
         path = directory / f"{result_stem(name, day, 'test')}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         if (data["eval"], data["split"], data["date"], data["k"]) != (
@@ -100,6 +97,7 @@ def read_report(directory: Path, day: date, *, lock: Path | None = None) -> Repo
             raise ValueError(f"Expected a full Test Set report in {path}")
         if lock is not None and data.get("dataset_sha256") != locked_digest(dataset, lock):
             raise ValueError(f"Expected current locked dataset digest in {path}")
+        require_valid_run(name, data.get("model_errors", 0))
         results.append(data)
     return results[0], results[1]
 
