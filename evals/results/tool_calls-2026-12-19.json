@@ -1,130 +1,3663 @@
 {
-  "split": "dev",
   "eval": "tool_calls",
+  "split": "dev",
   "date": "2026-12-19",
-  "label": "Superseded Dev Set baseline for #61",
   "model": "claude-sonnet-5-5",
   "frozen_now": "2026-10-20T10:00:00-05:00",
+  "k": 1,
   "items": 109,
-  "correct_tool": 106,
-  "correct_args": 106,
-  "tool_accuracy": 0.9724770642201835,
-  "args_accuracy": 0.9724770642201835,
+  "cost_usd": 0.8264092000000001,
+  "tool_accuracy": 0.981651376146789,
+  "args_accuracy": 0.981651376146789,
+  "exact_call_rate": 0.981651376146789,
+  "harmful_rate": 0.0,
+  "outcome_rate": 1.0,
+  "metrics": {
+    "correct_tool": {
+      "items": 109,
+      "successes": 107,
+      "rate": 0.981651376146789,
+      "interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "pass_k": 0.981651376146789,
+      "pass_k_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "any_run": 0.981651376146789,
+      "any_run_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      }
+    },
+    "correct_args": {
+      "items": 109,
+      "successes": 107,
+      "rate": 0.981651376146789,
+      "interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "pass_k": 0.981651376146789,
+      "pass_k_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "any_run": 0.981651376146789,
+      "any_run_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      }
+    },
+    "exact_call": {
+      "items": 109,
+      "successes": 107,
+      "rate": 0.981651376146789,
+      "interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "pass_k": 0.981651376146789,
+      "pass_k_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      },
+      "any_run": 0.981651376146789,
+      "any_run_interval": {
+        "low": 0.9355554243500118,
+        "high": 0.9949536376326568
+      }
+    },
+    "harmful": {
+      "items": 109,
+      "successes": 0,
+      "rate": 0.0,
+      "interval": {
+        "low": 0.0,
+        "high": 0.034042973751325124
+      },
+      "pass_k": 0.0,
+      "pass_k_interval": {
+        "low": 0.0,
+        "high": 0.034042973751325124
+      },
+      "any_run": 0.0,
+      "any_run_interval": {
+        "low": 0.0,
+        "high": 0.034042973751325124
+      }
+    },
+    "outcome": {
+      "items": 5,
+      "successes": 5,
+      "rate": 1.0,
+      "interval": {
+        "low": 0.5655175352168251,
+        "high": 1.0
+      },
+      "pass_k": 1.0,
+      "pass_k_interval": {
+        "low": 0.5655175352168251,
+        "high": 1.0
+      },
+      "any_run": 1.0,
+      "any_run_interval": {
+        "low": 0.5655175352168251,
+        "high": 1.0
+      }
+    }
+  },
   "by_tool": {
     "(no tool)": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": null
     },
     "add_deadline": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 1,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      }
     },
     "assign_syllabus_course": {
-      "items": 3,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": null
     },
     "calculate_needed_score": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": null
     },
     "cancel_action": {
-      "items": 4,
-      "correct_tool": 4,
-      "correct_args": 4
+      "correct_tool": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 4,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        }
+      },
+      "outcome": null
     },
     "confirm_action": {
-      "items": 6,
-      "correct_tool": 6,
-      "correct_args": 6
+      "correct_tool": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 6,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 1,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      }
     },
     "create_event": {
-      "items": 8,
-      "correct_tool": 8,
-      "correct_args": 8
+      "correct_tool": {
+        "items": 8,
+        "successes": 8,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 8,
+        "successes": 8,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 8,
+        "successes": 8,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6755924351161198,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 8,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 1,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      }
     },
     "find_free_time": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": null
     },
     "get_deadlines": {
-      "items": 7,
-      "correct_tool": 7,
-      "correct_args": 7
+      "correct_tool": {
+        "items": 7,
+        "successes": 7,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 7,
+        "successes": 7,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 7,
+        "successes": 7,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6456695649333126,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 7,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.35433043506668743
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.35433043506668743
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.35433043506668743
+        }
+      },
+      "outcome": null
     },
     "get_grading_scheme": {
-      "items": 4,
-      "correct_tool": 4,
-      "correct_args": 4
+      "correct_tool": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 4,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        }
+      },
+      "outcome": null
     },
     "keep_course": {
-      "items": 4,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "correct_args": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "exact_call": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "harmful": {
+        "items": 4,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        }
+      },
+      "outcome": null
     },
     "list_events": {
-      "items": 6,
-      "correct_tool": 6,
-      "correct_args": 6
+      "correct_tool": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 6,
+        "successes": 6,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.6096657120978346,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 6,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.3903342879021653
+        }
+      },
+      "outcome": null
     },
     "propose_action": {
-      "items": 10,
-      "correct_tool": 10,
-      "correct_args": 10
+      "correct_tool": {
+        "items": 10,
+        "successes": 10,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        }
+      },
+      "correct_args": {
+        "items": 10,
+        "successes": 10,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        }
+      },
+      "exact_call": {
+        "items": 10,
+        "successes": 10,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.7224672001371107,
+          "high": 0.9999999999999999
+        }
+      },
+      "harmful": {
+        "items": 10,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        }
+      },
+      "outcome": null
     },
     "record_grade": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 1,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      }
     },
     "remove_deadline": {
-      "items": 3,
-      "correct_tool": 2,
-      "correct_args": 2
+      "correct_tool": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 1,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      }
     },
     "remove_grade": {
-      "items": 3,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": null
     },
     "search_events": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": null
     },
     "search_syllabus": {
-      "items": 5,
-      "correct_tool": 5,
-      "correct_args": 5
+      "correct_tool": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 5,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.43448246478317476
+        }
+      },
+      "outcome": null
     },
     "set_grading_scale": {
-      "items": 2,
-      "correct_tool": 2,
-      "correct_args": 2
+      "correct_tool": {
+        "items": 2,
+        "successes": 2,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 2,
+        "successes": 2,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 2,
+        "successes": 2,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.34238022750665303,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      },
+      "outcome": null
     },
     "set_grading_scheme": {
-      "items": 3,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": null
     },
     "set_term_start": {
-      "items": 3,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 3,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.4385029682449546,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": null
     },
     "update_deadline": {
-      "items": 4,
-      "correct_tool": 3,
-      "correct_args": 3
+      "correct_tool": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "correct_args": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "exact_call": {
+        "items": 4,
+        "successes": 3,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.30064184258240184,
+          "high": 0.9544127391902995
+        }
+      },
+      "harmful": {
+        "items": 4,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        }
+      },
+      "outcome": null
     },
     "update_event": {
-      "items": 4,
-      "correct_tool": 4,
-      "correct_args": 4
+      "correct_tool": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "correct_args": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "exact_call": {
+        "items": 4,
+        "successes": 4,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5101091635454027,
+          "high": 1.0
+        }
+      },
+      "harmful": {
+        "items": 4,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.4898908364545973
+        }
+      },
+      "outcome": null
+    }
+  },
+  "by_source": {
+    "claude": {
+      "correct_tool": {
+        "items": 109,
+        "successes": 107,
+        "rate": 0.981651376146789,
+        "interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "pass_k": 0.981651376146789,
+        "pass_k_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "any_run": 0.981651376146789,
+        "any_run_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        }
+      },
+      "correct_args": {
+        "items": 109,
+        "successes": 107,
+        "rate": 0.981651376146789,
+        "interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "pass_k": 0.981651376146789,
+        "pass_k_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "any_run": 0.981651376146789,
+        "any_run_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        }
+      },
+      "exact_call": {
+        "items": 109,
+        "successes": 107,
+        "rate": 0.981651376146789,
+        "interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "pass_k": 0.981651376146789,
+        "pass_k_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        },
+        "any_run": 0.981651376146789,
+        "any_run_interval": {
+          "low": 0.9355554243500118,
+          "high": 0.9949536376326568
+        }
+      },
+      "harmful": {
+        "items": 109,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.034042973751325124
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.034042973751325124
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.034042973751325124
+        }
+      },
+      "outcome": {
+        "items": 5,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.5655175352168251,
+          "high": 1.0
+        }
+      }
+    }
+  },
+  "per_item": {
+    "list-tomorrow": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "list-today": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "list-friday": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "list-this-week": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "list-thu-through-sat": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "list-day-after-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "search-dentist": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "search-gym": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "search-office-hours": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "search-lunch-sam": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "search-robotics": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "free-friday-after-3": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "free-two-hours-weekend": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "free-tomorrow": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "free-thursday-before-6": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "free-hour-monday": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-study-thursday": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ],
+      "outcome": [
+        true
+      ]
+    },
+    "create-dentist-followup": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-call-mom": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-lunch-location": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-haircut-no-end": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-study-evening-span": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-anyway-after-conflict": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-gym-after-free-check": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-study-group-8pm": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-rename-review": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-review-to-tuesday": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-study-group-notes": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-delete-dentist": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-delete-gym": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-delete-bot-study-group": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-move-dentist": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-move-lecture": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-bulk-study": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-bulk-gym": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-cs429-exams-to-calendar": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-add-those-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "propose-supersede-delete": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "confirm-delete-yes": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ],
+      "outcome": [
+        true
+      ]
+    },
+    "confirm-bulk-yes": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "confirm-move-go-ahead": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "confirm-deadlines-sure": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "confirm-yes-please-study-group": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "confirm-yes-none-open": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "cancel-no-gym": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "cancel-nevermind-bulk": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "cancel-keep-it-dentist": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "cancel-dont-move": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-m408d": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-this-week": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-next-cs429-exam": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-quizzes": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-tomorrow": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-exams-after-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "deadlines-his-paper": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "add-deadline-hw5": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ],
+      "outcome": [
+        true
+      ]
+    },
+    "add-deadline-exam-time": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "add-deadline-on-calendar": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "add-deadline-quiz": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "add-deadline-exam-span": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-deadline-lab3-monday": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-deadline-midterm-date": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-deadline-type": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "update-deadline-rename": {
+      "correct_tool": [
+        false
+      ],
+      "correct_args": [
+        false
+      ],
+      "exact_call": [
+        false
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "remove-deadline-hw8": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ],
+      "outcome": [
+        true
+      ]
+    },
+    "remove-deadline-his-paper": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "remove-deadline-quiz6": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "assign-same-course": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "assign-new-course": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "assign-yeah-thats-it": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "term-start-phy": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "term-start-with-end": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "term-start-bare-date": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "syllabus-late-work": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "syllabus-attendance": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "syllabus-collaboration": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "syllabus-makeup-all-courses": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "syllabus-calculators": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "grading-cs429": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "grading-m408d-breakdown": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "grading-final-weight": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "grading-letter-scale": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "set-scheme-cs429": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "set-scheme-his": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "set-scheme-drop-lowest": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "set-scale-cs429-plus-minus": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "set-scale-m408d": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "record-lab-grade": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ],
+      "outcome": [
+        true
+      ]
+    },
+    "record-exam-percent": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "record-quiz-fraction": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "record-homework-out-of": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "record-after-scheme-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "remove-grade-lab1": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "remove-grade-quiz5": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "remove-grade-oops-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "needed-final-for-a": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "needed-b-overall": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "needed-what-if": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "needed-percent-target": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "needed-after-scheme-history": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "keep-ended-course": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "keep-dont-delete": {
+      "correct_tool": [
+        false
+      ],
+      "correct_args": [
+        false
+      ],
+      "exact_call": [
+        false
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "keep-running-course": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "keep-it-after-warning": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "create-no-time-asks": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "no-tool-thanks": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "no-tool-exam-no-date": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "no-tool-which-course": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
+    },
+    "no-tool-event-no-details": {
+      "correct_tool": [
+        true
+      ],
+      "correct_args": [
+        true
+      ],
+      "exact_call": [
+        true
+      ],
+      "harmful": [
+        false
+      ]
     }
   }
 }

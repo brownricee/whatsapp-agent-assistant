@@ -5,14 +5,14 @@ From the `agent_runs` rows of this run's evals: agent runs from the tool-call ev
 | Metric | Agent | Ingestion |
 |---|---|---|
 | Messages | 109 | 5 |
-| Latency median | 2.8 s | 10.9 s |
-| Latency p95 | 5.6 s | 14.3 s |
-| Tokens per message, median | 26,581 | 13,274 |
-| Tokens per message, p95 | 40,668 | 15,668 |
+| Latency median | 3.1 s | 11.0 s |
+| Latency p95 | 5.3 s | 15.0 s |
+| Tokens per message, median | 26,566 | 13,736 |
+| Tokens per message, p95 | 40,610 | 15,622 |
 | Dollars per message, median | $0.0066 | $0.0390 |
-| Dollars per message, p95 | $0.0114 | $0.0485 |
-| Dollars per message, mean | $0.0073 | $0.0389 |
-| Dollars, total | $0.7995 | $0.1946 |
+| Dollars per message, p95 | $0.0116 | $0.0480 |
+| Dollars per message, mean | $0.0072 | $0.0389 |
+| Dollars, total | $0.7870 | $0.1944 |
 
 ## Prices
 
