@@ -52,11 +52,30 @@ def _seeded_names(seed: dict[str, Any]) -> Counter[tuple[str, str]]:
     return names
 
 
+DRAFT_TOOLS = TEST_TOOLS.with_name("tool_calls.draft.jsonl")
+
+
+def test_draft_coverage_and_provenance() -> None:
+    items = load_dataset(DRAFT_TOOLS)
+    assert Counter(item["challenge"] for item in items) == {
+        "ask_or_act": 30,
+        "two_requests": 20,
+        "informal": 20,
+        "reference": 25,
+        "pending": 25,
+        "risk": 20,
+        "straightforward": 10,
+    }
+    assert all(item["split"] == "test" and item["source"] == "codex" for item in items)
+    assert not missing_expected_states(items)
+
+
 def _tool_call_sets() -> list[Any]:
     """Both tool-call datasets: the Dev Set, and the locked Test Set (checked the same way)."""
     return [
         pytest.param(load_dataset(DATASET), id="dev"),
         pytest.param(locked_items(TEST_TOOLS), id="test"),
+        pytest.param(load_dataset(DRAFT_TOOLS), id="draft"),
     ]
 
 
@@ -284,7 +303,7 @@ def test_test_set_files_match_lock_and_errata(tmp_path: Path) -> None:
         for item in items:
             assert item["split"] == "test"
             if path.suffix == ".jsonl":
-                assert item["source"] in {"owner", "claude"}
+                assert item["source"] in {"owner", "claude", "codex"}
         edited = tmp_path / path.name
         edited.write_bytes(path.read_bytes() + b" ")
         with pytest.raises(ValueError, match="SHA-256"):
