@@ -744,3 +744,70 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
     assert not results.exists() and not private.exists()
     # The earlier run's agent runs: the database was not rebuilt.
     assert row_count(eval_database_url, "agent_runs") == 2
+
+
+async def test_keyword_baseline_routes_without_a_model(
+    eval_database_url: str,
+    model: ScriptedAnthropic,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    dataset, seed = _write_inputs(tmp_path)
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        variant="keyword-router",
+        cost=CostPolicy(cap_usd=0, prices={}),
+    )
+    assert model.requests == []
+    assert score.runs[0].correct_tool == 2
+    data = json.loads((tmp_path / "tool_calls-2026-12-18-keyword-router.json").read_text())
+    assert data["variant"] == "keyword-router"
+    assert data["cost_usd"] == 0
+
+
+async def test_haiku_baseline_sends_override_on_every_request(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN)
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        variant="haiku",
+    )
+    assert [r["model"] for r in model.requests] == ["claude-haiku-5-5"] * 5
+    data = json.loads((tmp_path / f"tool_calls-{RUN_DATE}-haiku.json").read_text())
+    assert (data["variant"], data["model"]) == ("haiku", "claude-haiku-5-5")
+
+
+async def test_report_compares_baselines_in_production_summary(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from evals.report import summarize_report
+
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN * 2)
+    for variant in ("production", "haiku", "keyword-router"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            variant=variant,
+        )
+    summarize_report(tmp_path, "tool_calls", RUN_DATE, "dev")
+    summary = (tmp_path / f"tool_calls-{RUN_DATE}.md").read_text()
+    assert "| Metric | production | haiku | keyword-router |" in summary
+    assert "| Correct arguments | 50.0% | 50.0% | 0.0% |" in summary

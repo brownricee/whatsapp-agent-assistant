@@ -31,7 +31,9 @@ evals:
 # touching neither the database nor the API: over the cap or incomplete, make stops there. Each
 # run then states its cost in its summary. A missing label file or PDF fails the extraction run
 # too, never a skip. Set EVAL_COMPARE=YYYY-MM-DD to compare against an earlier Test Set report.
+# EVAL_SPLIT=dev verifies the same report on private Dev Set files. No #61 comparisons.
+EVAL_SPLIT ?= test
 evals-report:
-	$(COMPOSE) run --build --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report_preflight
+	$(COMPOSE) run --build --rm --no-deps -e "EVAL_SPLIT=$(EVAL_SPLIT)" -e "EVAL_COMPARE=$(EVAL_COMPARE)" -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report_preflight
 	$(COMPOSE) up -d --wait postgres
-	$(COMPOSE) run --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -e "EVAL_LABEL=$(EVAL_LABEL)" -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report
+	$(COMPOSE) run --rm --no-deps -e "EVAL_SPLIT=$(EVAL_SPLIT)" -e "EVAL_COMPARE=$(EVAL_COMPARE)" -e "EVAL_LABEL=$(EVAL_LABEL)" -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report

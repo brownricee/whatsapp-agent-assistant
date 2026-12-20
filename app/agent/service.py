@@ -174,6 +174,7 @@ async def agent_reply(
     inbound_message_id: uuid.UUID,
     text: str,
     now: datetime,
+    model_override: str | None = None,
 ) -> str:
     """Run the agent for a linked user's text message; the reply, capped to WhatsApp's length.
 
@@ -195,7 +196,7 @@ async def agent_reply(
                 now=now,
             ),
         )
-        model = settings.llm_model
+        model = model_override or settings.llm_model
         try:
             calendar = await _open_calendar(session, user_id, client)
             tz = calendar.tz

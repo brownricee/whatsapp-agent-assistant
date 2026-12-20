@@ -68,6 +68,7 @@ from app.core.token_cipher import TokenCipher
 from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageStatus, PendingAction
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
+from evals.config import HAIKU
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.failures import failure_counts, failure_table
 from evals.fake_calendar import FakeCalendar
@@ -100,6 +101,7 @@ from evals.tool_calls.scoring import (
     state_changing_tools,
 )
 
+VARIANTS = ("production", "haiku", "keyword-router")
 EVAL_NAME = "tool_calls"
 MESSAGES_PATH = "/v1/messages"
 DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented messages only
@@ -355,8 +357,8 @@ def _summary_markdown(
         "is the share where it held at least once (for Harmful Actions, the one that "
         "matters). With k > 1 the tables by tool and by source add both to each rate.\n"
         "\n"
-        "Outcome correctness is over the items with an expected end state only: after the full "
-        "agent loop, the stored Courses, Deadlines, Grades, grading schemes and scales, Pending "
+        "Outcome correctness is over the items with an expected end state only. The stored "
+        "Courses, Deadlines, Grades, grading schemes and scales, Pending "
         "Actions and calendar events the label lists must match it.\n"
         "\n"
         f"Items: {result.items} ({estimates['outcome'].items} with an expected end state)\n"
@@ -387,6 +389,7 @@ def _write_results(
     details: list[dict[str, Any]],
     *,
     split: Split,
+    variant: str,
     dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
@@ -397,11 +400,17 @@ def _write_results(
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
-    stem = result_stem(EVAL_NAME, run_date, split)
+    stem = result_stem(EVAL_NAME, run_date, split, variant)
     counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(
             result, split=split, run_date=run_date, model=model, label=label, cost=cost
+        )
+        + f"\nVariant: {variant}\n"
+        + (
+            "\nKeyword routing predicts names only, with empty arguments and unchanged state.\n"
+            if variant == "keyword-router"
+            else ""
         )
         + failure_table(counts),
         encoding="utf-8",
@@ -415,6 +424,7 @@ def _write_results(
 
     aggregate = {
         "eval": EVAL_NAME,
+        "variant": variant,
         "failure_categories": counts,
         "split": split,
         **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
@@ -439,7 +449,8 @@ def _write_results(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
     )
     (private_dir / f"{stem}.jsonl").write_text(
-        "".join(json.dumps(dict(d, split=split)) + "\n" for d in details), encoding="utf-8"
+        "".join(json.dumps(dict(d, split=split, variant=variant)) + "\n" for d in details),
+        encoding="utf-8",
     )
 
 
@@ -455,6 +466,7 @@ async def run_tool_call_eval(
     run_date: date,
     label: str | None = None,
     k: int = 1,
+    variant: str = "production",
     cost: CostPolicy = COST_POLICY,
 ) -> RepeatedScore:
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
@@ -470,17 +482,27 @@ async def run_tool_call_eval(
     check_lookups(items)
     check_expected_states(items)  # the Test Set is not read through load_dataset
     settings = get_settings()
-    model = settings.llm_model
-    cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
+    if variant not in VARIANTS:
+        raise ValueError(f"Unknown variant {variant}")
+    offline = variant == "keyword-router"
+    model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
+    if not offline:
+        cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
     cipher = TokenCipher(settings.token_encryption_key)
     responses = _Responses()
-    llm = anthropic.AsyncAnthropic(
-        api_key=settings.anthropic_api_key.get_secret_value().strip(),
-        timeout=LLM_TIMEOUT_SECONDS,
-        http_client=anthropic.DefaultAsyncHttpxClient(event_hooks={"response": [responses.hook]}),
+    llm = (
+        None
+        if offline
+        else anthropic.AsyncAnthropic(
+            api_key=settings.anthropic_api_key.get_secret_value().strip(),
+            timeout=LLM_TIMEOUT_SECONDS,
+            http_client=anthropic.DefaultAsyncHttpxClient(
+                event_hooks={"response": [responses.hook]}
+            ),
+        )
     )
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -496,14 +518,20 @@ async def run_tool_call_eval(
                     wa_phone=f"1555{repeat:03d}{n:04d}",
                     sessions=sessions,
                     llm=llm,
+                    model=model,
                     cipher=cipher,
                     responses=responses,
                 )
     finally:
-        await llm.close()
+        if llm is not None:
+            await llm.close()
         await engine.dispose()
-    spent = await owners_cost(
-        database_url, [owner for run in item_runs for owner in run.owners], cost.prices
+    spent = (
+        0.0
+        if offline
+        else await owners_cost(
+            database_url, [owner for run in item_runs for owner in run.owners], cost.prices
+        )
     )
 
     result = RepeatedScore(
@@ -560,6 +588,7 @@ async def run_tool_call_eval(
         result,
         details,
         split=split,
+        variant=variant,
         dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
@@ -591,7 +620,8 @@ async def _run_item(
     repeat: int,
     wa_phone: str,
     sessions: async_sessionmaker[AsyncSession],
-    llm: anthropic.AsyncAnthropic,
+    llm: anthropic.AsyncAnthropic | None,
+    model: str,
     cipher: TokenCipher,
     responses: _Responses,
 ) -> None:
@@ -610,6 +640,13 @@ async def _run_item(
     calendar = FakeCalendar(
         seed.get("calendar_events", []), time_zone=seed.get("timezone", "America/Chicago")
     )
+    if llm is None:
+        run.predictions[item_id] = _route(item["message"])
+        run.outcomes[item_id] = {"reply": None, "error": None}
+        if "expected_state" in item:
+            async with sessions() as session:
+                run.end_states[item_id] = await read_end_state(session, user_id, calendar)
+        return
     responses.bodies.clear()
     reply: str | None = None
     failure: str | None = None
@@ -619,6 +656,7 @@ async def _run_item(
                 sessions=sessions,
                 http=http,
                 llm=llm,
+                model_override=model,
                 voyage=None,
                 cipher=cipher,
                 user_id=user_id,
@@ -644,3 +682,22 @@ async def _run_item(
         if "expected_state" in item:
             run.end_states[item_id] = await read_end_state(session, user_id, calendar)
     run.outcomes[item_id] = {"reply": reply, "error": failure or run_error}
+
+
+def _route(message: str) -> Prediction:
+    """First matching intent wins. Predict a name only, leaving the seeded state unchanged."""
+    for pattern, tool in (
+        (r"confirm|yes", "confirm_action"),
+        (r"cancel|no", "cancel_action"),
+        (r"grade|score|scored|got", "record_grade"),
+        (r"grading|weights?", "get_grading_scheme"),
+        (r"syllabus|policy", "search_syllabus"),
+        (r"add.*(?:deadline|due)", "add_deadline"),
+        (r"deadlines?|due|exams?|assignments?|homework|quizzes|quiz", "get_deadlines"),
+        (r"move|reschedule", "update_event"),
+        (r"book|add|create|schedule a", "create_event"),
+        (r"calendar|events?|schedule|today|tomorrow", "list_events"),
+    ):
+        if re.search(rf"\b(?:{pattern})\b", message, re.I):
+            return Prediction([ToolCall(tool, {})])
+    return Prediction()

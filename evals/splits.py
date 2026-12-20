@@ -89,6 +89,8 @@ def with_pdfs(
     return present, [str(item["id"]) for item in items if item not in present]
 
 
-def result_stem(name: str, day: date, split: Split) -> str:
+def result_stem(name: str, day: date, split: Split, variant: str = "production") -> str:
     suffix = "-test" if split == "test" else ""
+    if variant != "production":
+        suffix += f"-{variant}"
     return f"{name}-{day.isoformat()}{suffix}"

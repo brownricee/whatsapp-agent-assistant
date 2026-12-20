@@ -38,6 +38,7 @@ rows at the price table's rates.
 import asyncio
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
@@ -65,6 +66,7 @@ from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
 from app.ingestion.pipeline import finish_ingestion, new_course
 from app.worker import LLM_TIMEOUT_SECONDS
+from evals.config import HAIKU
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.extraction.scoring import (
     DEADLINE_METRICS,
@@ -99,6 +101,7 @@ from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, locked_digest, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
+VARIANTS = ("production", "haiku", "regex")
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
 REPORT_K = 3  # runs per syllabus in a report run (the Test Set)
@@ -327,7 +330,7 @@ def _summary_markdown(
     return (
         f"# Extraction evals, {run_date.isoformat()}\n"
         f"\nSplit: {split}\n\n"
-        f"Model `{model}`. {len(grading_runs)} private syllabi through ingestion, "
+        f"Model `{model}`. {len(grading_runs)} private syllabi, "
         f"k = {runs(k)} each. A predicted Deadline "
         "matches a labelled one with the same type, a date within a day and a fuzzy title "
         "match, one to one (the most matches, then the most on the same day). A course's "
@@ -362,6 +365,7 @@ def _write_results(
     details: list[dict[str, Any]],
     *,
     split: Split,
+    variant: str,
     dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
@@ -371,10 +375,11 @@ def _write_results(
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
-    stem = result_stem(EVAL_NAME, run_date, split)
+    stem = result_stem(EVAL_NAME, run_date, split, variant)
     counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost)
+        + f"\nVariant: {variant}\n"
         + failure_table(counts),
         encoding="utf-8",
     )
@@ -384,6 +389,7 @@ def _write_results(
     grading_runs = result.grading_runs
     aggregate = {
         "eval": EVAL_NAME,
+        "variant": variant,
         "failure_categories": counts,
         "split": split,
         **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
@@ -426,7 +432,10 @@ def _write_results(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
     )
     (private_dir / f"{stem}.jsonl").write_text(
-        "".join(json.dumps(dict(item, split=split), default=str) + "\n" for item in details),
+        "".join(
+            json.dumps(dict(item, split=split, variant=variant), default=str) + "\n"
+            for item in details
+        ),
         encoding="utf-8",
     )
 
@@ -443,6 +452,7 @@ async def run_extraction_eval(
     run_date: date,
     now: datetime,
     k: int = 1,
+    variant: str = "production",
     cost: CostPolicy = COST_POLICY,
 ) -> ExtractionResult | None:
     """Ingest every labelled syllabus found ``k`` times, score the Deadline and grading
@@ -458,36 +468,52 @@ async def run_extraction_eval(
     if not present:
         return None
     settings = get_settings()
-    model = settings.llm_model
-    cost.check([PlannedRun(EVAL_NAME, len(present), k)], model=model)
-    prepare_database(database_url)
-
-    client = anthropic.AsyncAnthropic(
-        api_key=settings.anthropic_api_key.get_secret_value().strip(),
-        timeout=LLM_TIMEOUT_SECONDS,
-    )
-    engine = create_async_engine(database_url)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    if variant not in VARIANTS:
+        raise ValueError(f"Unknown variant {variant}")
+    offline = variant == "regex"
+    model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
+    if not offline:
+        cost.check([PlannedRun(EVAL_NAME, len(present), k)], model=model)
     syllabus_runs: list[dict[str, _Extracted]] = [{} for _ in range(k)]
-    owners: list[uuid.UUID] = []
-    try:
-        for extracted in syllabus_runs:
-            for item in present:
-                try:
-                    extracted[str(item["id"])] = await _extract(
-                        sessions=sessions,
-                        llm=client,
-                        model=model,
-                        pdf=syllabi / item["pdf"],
-                        now=now,
-                        owners=owners,
-                    )
-                except Exception as exc:  # one broken syllabus must not end the run
-                    extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
-    finally:
-        await client.close()
-        await engine.dispose()
-    spent = await owners_cost(database_url, owners, cost.prices)
+    if offline:
+        for item in present:
+            try:
+                prediction = await asyncio.to_thread(
+                    _regex_extract, syllabi / item["pdf"], now.year
+                )
+            except Exception as exc:
+                prediction = _Extracted(error=type(exc).__name__)
+            for extracted in syllabus_runs:
+                extracted[str(item["id"])] = prediction
+        spent = 0.0
+    else:
+        prepare_database(database_url)
+
+        client = anthropic.AsyncAnthropic(
+            api_key=settings.anthropic_api_key.get_secret_value().strip(),
+            timeout=LLM_TIMEOUT_SECONDS,
+        )
+        engine = create_async_engine(database_url)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        owners: list[uuid.UUID] = []
+        try:
+            for extracted in syllabus_runs:
+                for item in present:
+                    try:
+                        extracted[str(item["id"])] = await _extract(
+                            sessions=sessions,
+                            llm=client,
+                            model=model,
+                            pdf=syllabi / item["pdf"],
+                            now=now,
+                            owners=owners,
+                        )
+                    except Exception as exc:  # one broken syllabus must not end the run
+                        extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
+        finally:
+            await client.close()
+            await engine.dispose()
+        spent = await owners_cost(database_url, owners, cost.prices)
 
     deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
     weight_labels = {str(item["id"]): _labelled_weights(item) for item in present}
@@ -533,6 +559,7 @@ async def run_extraction_eval(
         result,
         details,
         split=split,
+        variant=variant,
         dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
@@ -541,3 +568,60 @@ async def run_extraction_eval(
         cost=spent,
     )
     return result
+
+
+_ASSESSMENT = re.compile(
+    r"\b(?P<kind>midterm|final(?: exam)?|exam|quiz|hw|homework|assignment|lab|project|paper)"
+    r"(?:\s*#?\d+)?\b",
+    re.I,
+)
+_DATE = re.compile(
+    r"\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}(?:/\d{4})?|"
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? +\d{1,2}(?:,? +\d{4})?)\b",
+    re.I,
+)
+
+
+def _parse_day(value: str, year: int) -> date | None:
+    value = value.replace(",", "").replace(".", "")
+    if not re.search(r"\d{4}", value):
+        value += f"/{year}" if "/" in value else f" {year}"
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%B %d %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _regex_extract(pdf: Path, year: int) -> _Extracted:
+    text = "\n".join(page.text for page in read_syllabus(pdf.read_bytes()))
+    if term := re.search(r"\b(?:spring|summer|fall|winter)\s+(20\d\d)\b", text, re.I):
+        year = int(term[1])
+    deadlines = []
+    grading = []
+    grading_lines = 0
+    for line in text.splitlines():
+        if heading := re.match(
+            r"\s*(?:grading(?: scheme| breakdown)?|grade weights|evaluation)\s*:?", line, re.I
+        ):
+            grading_lines = 10
+            line = line[heading.end() :]
+        if grading_lines:
+            grading_lines -= 1
+            for name, percent in re.findall(
+                r"([A-Za-z][\w &-]*?)\s*:?\s*(\d+(?:\.\d+)?)\s*%", line
+            ):
+                grading.append(Weight(name.strip(), float(percent) / 100))
+        if (assessment := _ASSESSMENT.search(line)) and (day := _DATE.search(line)):
+            if abs(day.start() - assessment.start()) > 60:
+                continue
+            word = assessment["kind"].lower()
+            kind = (
+                "exam"
+                if word in {"midterm", "exam", "final", "final exam"}
+                else ("quiz" if word == "quiz" else "assignment")
+            )
+            if due := _parse_day(day[0], year):
+                deadlines.append(DeadlineItem(assessment[0], kind, due))
+    return _Extracted(deadlines=deadlines, grading=grading)

@@ -8,7 +8,7 @@ scripted Anthropic fake confirms no request is made.
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 
@@ -21,7 +21,14 @@ from tests.fakes import ScriptedAnthropic
 ESTIMATES = {"tool_calls": 0.01, "extraction": 0.1}
 
 
-def _test_set(tmp_path: Path, *, items: int, syllabi: int) -> dict[str, Path]:
+class ReportPaths(TypedDict):
+    tool_calls: Path
+    labels: Path
+    syllabi: Path
+    lock: Path
+
+
+def _test_set(tmp_path: Path, *, items: int, syllabi: int) -> ReportPaths:
     """A locked Test Set of ``items`` tool-call items and ``syllabi`` labelled syllabi, every
     PDF present."""
     tools = tmp_path / "tool_calls.test.jsonl"
@@ -56,25 +63,25 @@ def _test_set(tmp_path: Path, *, items: int, syllabi: int) -> dict[str, Path]:
 def test_the_whole_report_is_estimated_at_the_report_k(
     model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    # 10 items x k=5 x $0.01 + 2 syllabi x k=3 x $0.10 = $0.50 + $0.60.
+    # Production and Haiku each cost $0.50 + $0.60. The rules are free.
     estimate = report_estimate(
         **_test_set(tmp_path, items=10, syllabi=2),
-        cost=CostPolicy(cap_usd=1.10, estimated_usd_per_item=ESTIMATES),
+        cost=CostPolicy(cap_usd=2.20, estimated_usd_per_item=ESTIMATES),
     )
 
-    assert estimate == pytest.approx(1.10)
+    assert estimate == pytest.approx(2.20)
     assert model.requests == []
 
 
 def test_a_report_over_the_cap_in_total_is_refused_though_each_eval_fits(
     model: ScriptedAnthropic, tmp_path: Path
 ) -> None:
-    """$0.50 of tool calls and $0.60 of extraction each fit a $1.00 cap; together they do not,
+    """$1.00 of tool calls and $1.20 of extraction each fit a $2.00 cap; together they do not,
     so the report stops before the tool-call results are written."""
-    with pytest.raises(CostCapExceeded, match=r"estimated \$1\.10 .* over the \$1\.00 cost cap"):
+    with pytest.raises(CostCapExceeded, match=r"estimated \$2\.20 .* over the \$2\.00 cost cap"):
         report_estimate(
             **_test_set(tmp_path, items=10, syllabi=2),
-            cost=CostPolicy(cap_usd=1.00, estimated_usd_per_item=ESTIMATES),
+            cost=CostPolicy(cap_usd=2.00, estimated_usd_per_item=ESTIMATES),
         )
 
     assert model.requests == []
@@ -94,3 +101,18 @@ def test_an_empty_tool_call_test_set_stops_the_report(tmp_path: Path) -> None:
             **_test_set(tmp_path, items=0, syllabi=1),
             cost=CostPolicy(estimated_usd_per_item=ESTIMATES),
         )
+
+
+def test_dev_report_prices_both_models_at_full_k_without_a_lock(tmp_path: Path) -> None:
+    tools = tmp_path / "tools.jsonl"
+    tools.write_text(json.dumps({"id": "one", "split": "dev", "expected": {"tool": None}}))
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps([{"id": "one", "split": "dev", "pdf": "one.pdf"}]))
+    (tmp_path / "one.pdf").write_bytes(b"%PDF")
+    assert report_estimate(
+        split="dev",
+        tool_calls=tools,
+        labels=labels,
+        syllabi=tmp_path,
+        cost=CostPolicy(estimated_usd_per_item=ESTIMATES),
+    ) == pytest.approx(0.70)

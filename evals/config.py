@@ -10,17 +10,19 @@ ingestion call is. A run whose model is missing here stops the latency and cost 
 
 from evals.latency_cost.scoring import Price
 
+HAIKU = "claude-haiku-5-5"
+
 PRICES: dict[str, Price] = {
     "claude-sonnet-5-5": Price(input=2.00, cache_read=0.10, cache_write=2.50, output=10.00),
     "claude-opus-5-5": Price(input=4.00, cache_read=0.20, cache_write=5.00, output=20.00),
-    "claude-haiku-5-5": Price(input=0.10, cache_read=0.01, cache_write=0.125, output=0.50),
+    HAIKU: Price(input=0.10, cache_read=0.01, cache_write=0.125, output=0.50),
     "claude-fable-5-2": Price(input=8.00, cache_read=0.20, cache_write=10.00, output=40.00),
 }
 
 # The cost cap: a run whose estimated cost (items x k x variants x the eval's dollars per item
 # run, below) is over it refuses to start, touching neither the database nor the API. It applies
-# to each runner's own run and to the whole ``make evals-report`` together. A full report run is
-# about $10 (some 150 tool-call items x k=5, ten syllabi x k=3).
+# to each runner's own run and to the whole ``make evals-report`` together. At 150 items and ten
+# syllabi, two paid variants estimate to $21 and preflight refuses the report.
 COST_CAP_USD = 20.00
 
 # Dollars per item run, by eval (each runner's ``EVAL_NAME``), rounded up from the 2026-12-19
