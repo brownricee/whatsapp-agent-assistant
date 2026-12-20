@@ -7,6 +7,8 @@
   `pdf`, `question`, `answer` (the reference answer) and `reference` (`section`, or null for
   text under no heading, and `page`). Claude drafted the Dev Set questions from the five Dev Set
   syllabi. The owner corrects them before the numbers are trusted.
+- Each syllabus is ingested as a sent PDF is, Deadlines and grading included, so the agent
+  answers grading and Deadline questions from what extraction stored.
 - What a run measures: hit rate at 5 for hybrid, vector-only and keyword-only search, and the
   agent's hybrid answers graded correct, partial or wrong by `EVAL_JUDGE_MODEL`. See
   `runner.py` for the details.

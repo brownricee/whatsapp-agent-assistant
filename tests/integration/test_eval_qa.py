@@ -2,7 +2,8 @@
 Anthropic fake standing in for the agent, the course detection and the judge, ``FakeVoyage`` for
 the embeddings, and a built PDF standing in for a private syllabus.
 
-It checks what a run promises: the syllabus is ingested once (detected, chunked, embedded), each
+It checks what a run promises: the syllabus is ingested once (detected, chunked, embedded, its
+Deadlines and grading extracted and copied to every question's owner), each
 question is searched in every mode and scored for a hit at 5, answered by the agent as a fresh
 owner holding the syllabus and judged, and the results carry the judge's agreement with the owner
 (κ null until the owner's grades exist). Without the private files the run is skipped.
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from evals.qa.runner import run_qa_eval
 from tests.fakes import FakeVoyage, ScriptedAnthropic, call_tool, say
@@ -50,6 +53,29 @@ QUESTIONS: list[dict[str, Any]] = [
 ]
 
 DETECT = call_tool("report_course", {"code": "CS 429", "term": "Fall 2026"})
+# The extraction call after it: one Deadline and the grading scheme, stored with the Course.
+EXTRACT = call_tool(
+    "report_syllabus",
+    {
+        "deadlines": [
+            {
+                "title": "Homework 1",
+                "type": "assignment",
+                "date_text": "Sep 11",
+                "resolved_date": "2026-09-11",
+                "time": "23:00",
+                "end_time": None,
+                "confidence": 1.0,
+                "source_text": "Homework 1 is due Sep 11.",
+            }
+        ],
+        "grading_components": [
+            {"name": "Exams", "weight": 0.6},
+            {"name": "Homework", "weight": 0.4},
+        ],
+    },
+)
+INVALID = call_tool("report_syllabus", {"deadlines": [{"title": "Homework 1", "type": "lecture"}]})
 ANSWERS = [
     # "late": the agent searches, answers right, and the judge says correct.
     call_tool("search_syllabus", {"query": "late penalty", "course_code": "CS 429"}),
@@ -86,7 +112,8 @@ async def test_a_run_scores_hits_per_mode_judges_answers_and_records_kappa(
     questions, syllabi = _inputs(tmp_path)
     results, private = tmp_path / "results", tmp_path / "private"
     voyage.relate("late penalty", "late work")  # the late question is near page 2 by meaning
-    model.script([DETECT, *ANSWERS])
+    model.script([DETECT, EXTRACT, *ANSWERS])
+    earlier = _course_ids(eval_database_url)
 
     result = await run_qa_eval(
         database_url=eval_database_url,
@@ -146,6 +173,60 @@ async def test_a_run_scores_hits_per_mode_judges_answers_and_records_kappa(
     assert [d["id"] for d in detail] == ["late", "exams"]
     assert detail[0]["hits"] == {"hybrid": True, "vector": True, "keyword": True}
     assert detail[1]["answer"] == "Exams are 90% of the grade."
+    # The ingesting owner and each question's owner hold the extracted Deadline and grading.
+    engine = create_engine(eval_database_url)
+    with engine.connect() as conn:
+        held = [
+            row
+            for row in conn.execute(
+                text(
+                    "SELECT c.id, c.user_id, c.code, "
+                    "(SELECT count(*) FROM deadlines d WHERE d.course_id = c.id "
+                    " AND d.user_id = c.user_id AND d.document_id IS NOT NULL), "
+                    "(SELECT string_agg(g.name || ' ' || g.weight, ', ' ORDER BY g.position) "
+                    " FROM grading_components g WHERE g.course_id = c.id) "
+                    "FROM courses c"
+                )
+            ).all()
+            if row[0] not in earlier
+        ]
+    engine.dispose()
+    assert len({user for _, user, *_ in held}) == 3
+    assert {(code, deadlines, grading) for _, _, code, deadlines, grading in held} == {
+        ("CS 429", 1, "Exams 0.6, Homework 0.4")
+    }
+
+
+def _course_ids(url: str) -> set[Any]:
+    """Every Course id in the eval database, which earlier tests' runs share."""
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            return set(conn.execute(text("SELECT id FROM courses")).scalars())
+    except SQLAlchemyError:  # not migrated yet: no Courses
+        return set()
+    finally:
+        engine.dispose()
+
+
+async def test_a_failed_extraction_stops_the_run(
+    eval_database_url: str, model: ScriptedAnthropic, voyage: FakeVoyage, tmp_path: Path
+) -> None:
+    """Grading and Deadline questions would be answered from nothing and look like misses."""
+    questions, syllabi = _inputs(tmp_path)
+    model.script([DETECT, INVALID, INVALID])
+
+    with pytest.raises(RuntimeError, match="Extraction failed for cs429.pdf"):
+        await run_qa_eval(
+            database_url=eval_database_url,
+            questions=questions,
+            syllabi=syllabi,
+            owner_grades=tmp_path / "no-owner-grades.json",
+            results_dir=tmp_path / "results",
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            now=NOW,
+        )
 
 
 async def test_with_the_owners_grades_kappa_is_measured_in_the_results(
@@ -165,7 +246,7 @@ async def test_with_the_owners_grades_kappa_is_measured_in_the_results(
     # The judge agrees on all 40 measured answers, then the three bias probes pass.
     agreeing = [call_tool("grade", {"grade": "wrong" if n < 20 else "correct"}) for n in range(40)]
     probes = [call_tool("grade", {"grade": g}) for g in ("correct", "correct", "wrong")]
-    model.script([DETECT, *ANSWERS, *agreeing, *probes])
+    model.script([DETECT, EXTRACT, *ANSWERS, *agreeing, *probes])
 
     result = await run_qa_eval(
         database_url=eval_database_url,

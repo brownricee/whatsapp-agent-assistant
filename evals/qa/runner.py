@@ -12,7 +12,8 @@ is).
 
 Each syllabus is ingested once, as one owner (``QA_OWNER``), the way a sent PDF is: read and
 chunked, its Course detected (one model call), its chunks embedded, then the Course, Syllabus and
-chunks stored (no Deadlines or grading: they are not measured here). Then, per question:
+chunks stored, with the Deadlines and grading scheme extracted from it (``finish_ingestion``),
+so questions about grading and Deadlines find them as a student's would. Then, per question:
 
 - **Retrieval**: the question's own words searched in each mode (``hybrid``, ``vector``,
   ``keyword``: ``hybrid_search``'s internal mode) within its syllabus's Course; a hit at 5 is
@@ -42,18 +43,33 @@ from typing import Any
 
 import anthropic
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.agent.search_tools import SearchMode, hybrid_search
 from app.agent.service import agent_reply
 from app.core.config import get_settings
 from app.core.token_cipher import TokenCipher
-from app.db.models import Chunk, Course, Direction, Document, Message, MessageStatus, User
+from app.db.models import (
+    Chunk,
+    Course,
+    Deadline,
+    Direction,
+    Document,
+    GradingComponent,
+    GradingRuleRow,
+    GradingScaleLetter,
+    Message,
+    MessageStatus,
+    User,
+)
 from app.ingestion.chunk import chunk_syllabus
+from app.ingestion.deadlines import EXTRACTION_FAILED
 from app.ingestion.detect import DetectionFailed, detect_course
 from app.ingestion.embed import embed_chunks
 from app.ingestion.forced_call import IngestionLLM
 from app.ingestion.pdf import UnreadablePdf, read_syllabus
+from app.ingestion.pipeline import finish_ingestion, new_course
 from app.integrations.voyage import Embedded, EmbeddingFailed, InputType, VoyageClient
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.fake_calendar import FakeCalendar
@@ -114,6 +130,7 @@ class _Syllabus:
     course: dict[str, Any]
     document: dict[str, Any]
     chunks: list[dict[str, Any]] = field(default_factory=list)
+    extras: list[tuple[type[Any], dict[str, Any]]] = field(default_factory=list)
 
 
 def load_questions(path: Path) -> list[dict[str, Any]]:
@@ -148,9 +165,12 @@ async def _ingest(
     model: str,
     user_id: uuid.UUID,
     pdf: Path,
+    now: datetime,
 ) -> _Syllabus | None:
-    """One syllabus read, chunked, detected, embedded and stored for ``user_id``; None when it
-    cannot be read or detected."""
+    """One syllabus ingested for ``user_id`` as a sent PDF is: read, chunked, detected and
+    embedded, then stored with its Deadlines and grading scheme (``finish_ingestion``); None when
+    it cannot be read or detected. A failed extraction stops the run: the questions about grading
+    and Deadlines would be answered from nothing, and look like the agent's misses."""
     data = await asyncio.to_thread(pdf.read_bytes)
     try:
         pages = await asyncio.to_thread(read_syllabus, data)
@@ -177,12 +197,10 @@ async def _ingest(
     if detected.code is None:
         return None
     embeddings = await embed_chunks(voyage, user_id, detected.code, chunks)
-    course = {
-        "code": detected.code,
-        "name": detected.name,
-        "term": detected.term,
-        "instructor": detected.instructor,
-    }
+    copied = [
+        {"section": c.section, "page_start": c.page_start, "content": c.content, "embedding": e}
+        for c, e in zip(chunks, embeddings, strict=True)
+    ]
     document = {
         "filename": pdf.name,
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -190,33 +208,78 @@ async def _ingest(
         "raw_text": raw_text,
         "detected_course": detected.model_dump(),
     }
-    copied = [
-        {"section": c.section, "page_start": c.page_start, "content": c.content, "embedding": e}
-        for c, e in zip(chunks, embeddings, strict=True)
-    ]
-    async with sessions() as session, session.begin():
-        course_id = await _store(session, user_id, course, document, copied)
-    return _Syllabus(course_id, course, document, copied)
+    stored: list[uuid.UUID] = []
+
+    async def attach(session: AsyncSession) -> tuple[Document, Course]:
+        course = await new_course(session, user_id, detected)
+        syllabus = Document(user_id=user_id, course_id=course.id, **document)
+        session.add(syllabus)
+        await session.flush()
+        session.add_all(
+            Chunk(user_id=user_id, document_id=syllabus.id, course_id=course.id, **chunk)
+            for chunk in copied
+        )
+        await session.flush()
+        stored.append(course.id)
+        return syllabus, course
+
+    ingested = await finish_ingestion(
+        llm=ingestion, user_id=user_id, raw_text=raw_text, attach=attach, now=now
+    )
+    if EXTRACTION_FAILED in ingested.reply:
+        raise RuntimeError(f"Extraction failed for {pdf.name}; see the log")
+    [course_id] = stored
+    async with sessions() as session:
+        course_row = await session.get_one(Course, course_id)
+        extras: list[tuple[type[Any], dict[str, Any]]] = []
+        for model_class in COPIED_WITH_COURSE:
+            rows: list[Any] = list(
+                (
+                    await session.execute(
+                        select(model_class).where(model_class.course_id == course_id)
+                    )
+                ).scalars()
+            )
+            extras.extend((model_class, _columns(row)) for row in rows)
+    return _Syllabus(course_id, _columns(course_row), document, copied, extras)
 
 
-async def _store(
-    session: AsyncSession,
-    user_id: uuid.UUID,
-    course: dict[str, Any],
-    document: dict[str, Any],
-    chunks: list[dict[str, Any]],
-) -> uuid.UUID:
-    """A Course with its Syllabus and chunks for ``user_id``; the Course's id."""
-    row = Course(user_id=user_id, **course)
+# What a Course brings from its Syllabus besides the chunks, copied to each question's owner.
+# None of these rows points at another (Grades point at components, but a new Course has none).
+COPIED_WITH_COURSE: tuple[type[Any], ...] = (
+    Deadline,
+    GradingComponent,
+    GradingRuleRow,
+    GradingScaleLetter,
+)
+_NOT_COPIED = {"id", "created_at", "updated_at", "user_id", "course_id", "document_id"}
+
+
+def _columns(row: Any) -> dict[str, Any]:
+    """A row's own values, without its ids, timestamps, owner, Course or Syllabus."""
+    return {
+        column.key: getattr(row, column.key)
+        for column in row.__table__.columns
+        if column.key not in _NOT_COPIED and column.computed is None
+    }
+
+
+async def _store(session: AsyncSession, user_id: uuid.UUID, syllabus: _Syllabus) -> uuid.UUID:
+    """A copy of ``syllabus``'s Course, Syllabus, chunks, Deadlines and grading scheme for
+    ``user_id``; the new Course's id."""
+    row = Course(user_id=user_id, **syllabus.course)
     session.add(row)
     await session.flush()
-    syllabus = Document(user_id=user_id, course_id=row.id, **document)
-    session.add(syllabus)
+    document = Document(user_id=user_id, course_id=row.id, **syllabus.document)
+    session.add(document)
     await session.flush()
     session.add_all(
-        Chunk(user_id=user_id, document_id=syllabus.id, course_id=row.id, **chunk)
-        for chunk in chunks
+        Chunk(user_id=user_id, document_id=document.id, course_id=row.id, **chunk)
+        for chunk in syllabus.chunks
     )
+    for model_class, values in syllabus.extras:
+        linked = {"document_id": document.id} if model_class is Deadline else {}
+        session.add(model_class(user_id=user_id, course_id=row.id, **linked, **values))
     await session.flush()
     return row.id
 
@@ -242,7 +305,7 @@ async def _answer(
         )
     async with sessions() as session, session.begin():
         for syllabus in syllabi:
-            await _store(session, user_id, syllabus.course, syllabus.document, syllabus.chunks)
+            await _store(session, user_id, syllabus)
         inbound = Message(
             user_id=user_id,
             direction=Direction.IN,
@@ -396,6 +459,7 @@ async def run_qa_eval(
                     model=model,
                     user_id=ingester,
                     pdf=syllabi / pdf,
+                    now=now,
                 )
             stored = [s for s in ingested.values() if s is not None]
             if any(all(c["embedding"] is None for c in s.chunks) for s in stored):
