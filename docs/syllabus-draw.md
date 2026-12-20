@@ -21,6 +21,17 @@ Each college gets the same weight. The goal is to cover as many syllabus formats
 
 See the `rules` in the draw file. In short: redraw only when there is no PDF or no extractable text, or when the PDF duplicates a Dev Set syllabus or an earlier pick. A redraw continues the seeded sequence in the same college and semester. After three failed attempts, the pick moves to the next college in the seeded order.
 
+## Outcome (2026-12-20)
+
+The draw ran once, after the plan and code were committed. It used 22 requests and drew 10 syllabi in 13 attempts. All three redraws were in Public Affairs in Spring 2026: neither NSP nor PSF listed any sections. After the third attempt, the pick moved to Geosciences as the rules require. No PDF was redrawn for missing text or as a duplicate.
+
+The ten picks come from Fine Arts, Social Work, Liberal Arts, Education, Business, Geosciences, Pharmacy, Nursing, Information and Architecture. The seeded college order left out Natural Sciences, Engineering, Communication, Civic Leadership, Public Affairs (all three of its attempts failed) and Other units. This means the Test Set has no computer science, engineering or math syllabus. The Dev Set has only those.
+
+Two picks are awkward and stay in, as the rules require:
+
+- Pick 1 is listed as ARH 321 (Spring 2025), but the PDF the site serves is headed ARH 372, "Spring 2024–25".
+- Pick 3 (HDO 330) is a three-page week-by-week schedule.
+
 ## Rerunning
 
 `python -m evals.syllabus_draw` (in the worker image, with `private/` mounted) runs the draw. Cached responses are reused, the picked PDFs are copied into `private/fixtures/syllabi/` as `test-NN-….pdf`, and the manifest is written. On a fresh checkout without the cache, it fetches again at the same pace. A file that has changed on the site since then shows up as a different SHA-256.

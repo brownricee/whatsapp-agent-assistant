@@ -1,11 +1,14 @@
 """The Test Set syllabus draw (#88): deterministic for a seed, stratified across colleges and
 semesters, and redrawn only by the committed rules."""
 
+import hashlib
 import json
 import re
 from dataclasses import replace
 
 from evals.syllabus_draw import PLAN, Plan, Redraw, Section, draw, load_plan
+from evals.syllabus_draw.__main__ import MANIFEST
+from tests.pdfs import syllabus_bytes
 
 SEMESTERS = ("2023-spring", "2023-fall", "2024-spring", "2024-fall")
 COLLEGES = {
@@ -153,3 +156,26 @@ def test_the_committed_plan_is_well_formed() -> None:
     assert len(departments) == len(set(departments)), "each department is in one college"
     assert not set(departments) & set(raw["excluded_departments"])
     assert set(raw["search_codes"]) <= set(departments)
+
+
+def test_the_manifest_lists_ten_picks_drawn_with_the_committed_plan() -> None:
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+    assert manifest["plan_sha256"] == hashlib.sha256(PLAN.read_bytes()).hexdigest()
+    picks = manifest["picks"]
+    assert [p["order"] for p in picks] == list(range(1, 11))
+    assert len({p["college"] for p in picks}) == 10
+    for pick in picks:
+        assert pick["url"].startswith("https://utdirect.utexas.edu/")
+        assert re.fullmatch(r"[0-9a-f]{64}", pick["sha256"])
+        assert pick["fallback"] is False
+        assert re.fullmatch(r"test-\d\d-[a-z0-9]+-20\d\d-(spring|fall)\.pdf", pick["pdf"])
+    kept = [a for a in manifest["attempts"] if a["redraw"] is None]
+    assert len(kept) == 10
+    assert {a["redraw"] for a in manifest["attempts"]} <= {None, *(r.value for r in Redraw)}
+
+
+def test_the_private_test_pdfs_match_the_manifest() -> None:
+    for pick in json.loads(MANIFEST.read_text(encoding="utf-8"))["picks"]:
+        data = syllabus_bytes(pick["pdf"])
+        assert hashlib.sha256(data).hexdigest() == pick["sha256"], pick["pdf"]
