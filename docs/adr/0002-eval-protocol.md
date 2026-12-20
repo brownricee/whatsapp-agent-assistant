@@ -4,7 +4,7 @@ The first 109 tool-call items and five syllabi are the **Dev Set**. We saw tool-
 
 ## Before the first run
 
-Commit the [coverage brief](../tool-call-test-set-brief.md) before writing any items. Give drafting subagents only that brief and the tool schemas. Use fresh contexts with no exposure to Dev Set items or results. Record the drafting prompt and the limit of this isolation together. The subagents could technically read the repository. The owner checks every label and contributes original messages. Keep the author of each message (`claude` or `owner`) even if someone else corrects its label.
+Commit the [coverage brief](../tool-call-test-set-brief.md) before writing any items. Give drafting subagents only that brief and the tool schemas. Use fresh contexts with no exposure to Dev Set items or results. Record the drafting prompt and the limit of this isolation together. The subagents could technically read the repository. The owner checks every label and contributes original messages. Keep the author of each message (`claude`, `codex` or `owner`) even if someone else corrects its label.
 
 Draw ten syllabi from UT Austin's public syllabus search. Commit the random seed and redraw rules before drawing. Stratify the course listing by college and semester across roughly the last four years. Follow the seeded order, including for replacements. **Redraw only if there is no PDF or it has no extractable text.** Keep difficult layouts and syllabi with zero Deadlines.
 

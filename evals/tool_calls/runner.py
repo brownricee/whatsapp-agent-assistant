@@ -2,7 +2,7 @@
 
 Real API calls: never run in CI (the smoke test scripts the model instead).
 
-Each JSON line includes ``split`` (dev or test), ``source`` (owner or claude),
+Each JSON line includes ``split`` (dev or test), ``source`` (owner, claude or codex),
 ``id``, ``message``, optional ``history`` (earlier text turns,
 ``{"role": "user" | "assistant", "content"}``, oldest first), optional ``pending_action``
 (``action_type``, ``payload``, ``summary``: open when the message arrives), optional ``seed``
