@@ -336,3 +336,156 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
     assert len(model.requests) == requests_before
     assert row_count(eval_database_url, "agent_runs") == runs_before
     assert not results.exists() and not private.exists()
+
+
+async def test_regex_baseline_reads_dates_and_grading_without_a_model(
+    eval_database_url: str,
+    model: ScriptedAnthropic,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    labels, syllabi = _inputs(tmp_path)
+    result = await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        now=NOW,
+        variant="regex",
+        cost=CostPolicy(cap_usd=0, prices={}),
+    )
+    assert model.requests == []
+    assert result is not None
+    d = result.deadlines
+    assert (d.predicted, d.matched, d.exact) == (2, 1, 0)
+    assert result.grading_runs == {"cs429-fall2026": [True]}
+    data = json.loads((tmp_path / "extraction-2026-12-19-regex.json").read_text())
+    assert data["variant"] == "regex"
+    assert data["cost_usd"] == 0
+
+
+async def test_haiku_baseline_sends_override_on_every_request(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, EXTRACT])
+    await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        now=NOW,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        variant="haiku",
+    )
+    assert [r["model"] for r in model.requests] == ["claude-haiku-5-5"] * 2
+    data = json.loads((tmp_path / f"extraction-{RUN_DATE}-haiku.json").read_text())
+    assert (data["variant"], data["model"]) == ("haiku", "claude-haiku-5-5")
+
+
+async def test_report_compares_baselines_in_production_summary(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from evals.report import summarize_report
+
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, EXTRACT] * 2)
+    for variant in ("production", "haiku", "regex"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=labels,
+            syllabi=syllabi,
+            now=NOW,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            variant=variant,
+        )
+    summarize_report(tmp_path, "extraction", RUN_DATE, "dev")
+    summary = (tmp_path / f"extraction-{RUN_DATE}.md").read_text()
+    assert "| Metric | production | haiku | regex |" in summary
+    assert "| Grading | 100.0% | 100.0% | 100.0% |" in summary
+
+
+async def test_no_term_dating_leaves_week_dates_unresolved(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    week = dict(
+        _deadline("Homework 1", "assignment", "Week 3, Friday"),
+        resolved_date=None,
+        week_number=3,
+        weekday="Friday",
+    )
+    model.script(
+        [
+            DETECT,
+            call_tool(
+                "report_syllabus",
+                {
+                    "deadlines": [week, _deadline("Midterm 1", "exam", "2026-10-08")],
+                    "term_start_date": "2026-08-24",
+                },
+            ),
+        ]
+    )
+    result = await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        now=NOW,
+        variant="no-term-dating",
+        results_dir=tmp_path,
+        private_dir=tmp_path,
+        run_date=RUN_DATE,
+    )
+    assert result is not None
+    assert "week_number" not in json.dumps(model.requests[1])
+    assert "term_start_date" not in json.dumps(model.requests[1])
+    assert result.deadlines.exact == 1
+    with create_engine(eval_database_url).connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT term_start_date FROM courses ORDER BY created_at DESC LIMIT 1")
+            )
+            is None
+        )
+    with pytest.raises(ValueError, match="Dev Set"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=tmp_path / "absent",
+            syllabi=syllabi,
+            now=NOW,
+            split="test",
+            variant="no-term-dating",
+            results_dir=tmp_path,
+            private_dir=tmp_path,
+            run_date=RUN_DATE,
+        )
+
+
+async def test_failed_model_call_preserves_diagnostics_and_refuses_scores(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from tests.fakes import anthropic_error
+
+    labels, syllabi = _inputs(tmp_path)
+    model.script([DETECT, anthropic_error(400), anthropic_error(400)])
+    with pytest.raises(RuntimeError, match="2 model errors"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=labels,
+            syllabi=syllabi,
+            now=NOW,
+            k=2,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+        )
+    stem = f"extraction-{RUN_DATE}"
+    assert json.loads((tmp_path / f"{stem}.json").read_text())["model_errors"] == 2
+    assert "Model errors: 2" in (tmp_path / f"{stem}.md").read_text()

@@ -10,12 +10,20 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from evals.harness import PRIVATE_RESULTS, RESULTS, SEED, run_date, runs_per_item
 from evals.splits import TEST_TOOLS, dataset_path, result_stem
-from evals.tool_calls.runner import DATASET, EVAL_NAME, REPORT_K, run_tool_call_eval
+from evals.tool_calls.runner import (
+    ABLATIONS,
+    DATASET,
+    EVAL_NAME,
+    REPORT_K,
+    VARIANTS,
+    run_tool_call_eval,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", type=Path)
+    parser.add_argument("--variant", choices=VARIANTS + ABLATIONS, default="production")
     parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--seed", type=Path, default=SEED)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
@@ -38,6 +46,7 @@ def main() -> None:
             database_url=get_settings().database_url,
             dataset=dataset,
             split=args.split,
+            variant=args.variant,
             seed=args.seed,
             results_dir=args.results_dir,
             private_dir=args.private_dir,
@@ -46,7 +55,7 @@ def main() -> None:
             k=runs_per_item(args.k, test_set=args.split == "test", report_k=REPORT_K),
         )
     )
-    summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split)}.md"
+    summary = args.results_dir / f"{result_stem(EVAL_NAME, day, args.split, args.variant)}.md"
     print(summary.read_text(encoding="utf-8"))
 
 

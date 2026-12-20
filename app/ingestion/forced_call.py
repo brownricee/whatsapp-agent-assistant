@@ -51,6 +51,7 @@ class ForcedTool[OutputT: BaseModel]:
     output_model: type[OutputT]
     system: str
     max_tokens: int
+    input_schema: dict[str, Any] | None = None
 
 
 @dataclass
@@ -106,7 +107,7 @@ async def _call[OutputT: BaseModel](
                 {
                     "name": tool.name,
                     "description": tool.description,
-                    "input_schema": tool.output_model.model_json_schema(),
+                    "input_schema": tool.input_schema or tool.output_model.model_json_schema(),
                 }
             ],
             # "auto", not a forced choice: Sonnet 5.5 and Opus 5.5 reject type "tool" with a 400.

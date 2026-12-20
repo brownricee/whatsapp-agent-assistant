@@ -69,7 +69,7 @@ from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageSta
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
-from evals.failures import failure_counts, failure_table
+from evals.failures import failure_counts, failure_table, require_valid_run
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
@@ -86,6 +86,7 @@ from evals.harness import (
 )
 from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, load_split, locked_digest, result_stem
+from evals.stages import TOOLS as STAGE
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
 from evals.tool_calls.scoring import (
@@ -100,13 +101,15 @@ from evals.tool_calls.scoring import (
     state_changing_tools,
 )
 
-EVAL_NAME = "tool_calls"
+ABLATIONS = STAGE.ablations
+VARIANTS = STAGE.variants
+EVAL_NAME = STAGE.name
 MESSAGES_PATH = "/v1/messages"
 DATASET = EVALS / "datasets" / "tool_calls.jsonl"  # committed: invented messages only
 _REFERENCE = re.compile(r"^\{((?:deadline|course|syllabus):.+)\}$")
 NO_TOOL = "(no tool)"  # how the summary names the items expecting no tool call
 UNTAGGED = "(untagged)"  # how the summary names items with no source
-REPORT_K = 5  # runs per item in a report run (the Test Set)
+REPORT_K = STAGE.k
 METRIC_NAMES: dict[Metric, str] = {
     "correct_tool": "Correct tool",
     "correct_args": "Correct arguments",
@@ -355,8 +358,8 @@ def _summary_markdown(
         "is the share where it held at least once (for Harmful Actions, the one that "
         "matters). With k > 1 the tables by tool and by source add both to each rate.\n"
         "\n"
-        "Outcome correctness is over the items with an expected end state only: after the full "
-        "agent loop, the stored Courses, Deadlines, Grades, grading schemes and scales, Pending "
+        "Outcome correctness is over the items with an expected end state only. The stored "
+        "Courses, Deadlines, Grades, grading schemes and scales, Pending "
         "Actions and calendar events the label lists must match it.\n"
         "\n"
         f"Items: {result.items} ({estimates['outcome'].items} with an expected end state)\n"
@@ -385,8 +388,10 @@ def _estimate_json(estimate: Estimate) -> dict[str, Any] | None:
 def _write_results(
     result: RepeatedScore,
     details: list[dict[str, Any]],
+    model_errors: int,
     *,
     split: Split,
+    variant: str,
     dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
@@ -397,11 +402,17 @@ def _write_results(
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
-    stem = result_stem(EVAL_NAME, run_date, split)
+    stem = result_stem(EVAL_NAME, run_date, split, variant)
     counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(
             result, split=split, run_date=run_date, model=model, label=label, cost=cost
+        )
+        + f"\nVariant: {variant}\nModel errors: {model_errors}\n"
+        + (
+            "\nKeyword routing predicts names only, with empty arguments and unchanged state.\n"
+            if variant == "keyword-router"
+            else ""
         )
         + failure_table(counts),
         encoding="utf-8",
@@ -415,6 +426,7 @@ def _write_results(
 
     aggregate = {
         "eval": EVAL_NAME,
+        "variant": variant,
         "failure_categories": counts,
         "split": split,
         **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
@@ -425,6 +437,7 @@ def _write_results(
         "k": result.k,
         "items": result.items,
         "cost_usd": cost,
+        "model_errors": model_errors,
         "tool_accuracy": estimates["correct_tool"].rate,
         "args_accuracy": estimates["correct_args"].rate,
         "exact_call_rate": estimates["exact_call"].rate,
@@ -439,8 +452,14 @@ def _write_results(
         json.dumps(aggregate, indent=2) + "\n", encoding="utf-8"
     )
     (private_dir / f"{stem}.jsonl").write_text(
-        "".join(json.dumps(dict(d, split=split)) + "\n" for d in details), encoding="utf-8"
+        "".join(json.dumps(dict(d, split=split, variant=variant)) + "\n" for d in details),
+        encoding="utf-8",
     )
+
+
+def cohort(items: list[dict[str, Any]], variant: str) -> list[dict[str, Any]]:
+    field = {"no-history": "history", "no-pending": "pending_action"}.get(variant)
+    return [item for item in items if item.get(field)] if field else items
 
 
 async def run_tool_call_eval(
@@ -455,6 +474,7 @@ async def run_tool_call_eval(
     run_date: date,
     label: str | None = None,
     k: int = 1,
+    variant: str = "production",
     cost: CostPolicy = COST_POLICY,
 ) -> RepeatedScore:
     """Rebuild and seed the eval database, run every item ``k`` times, score each run and write
@@ -463,24 +483,37 @@ async def run_tool_call_eval(
     cost policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
-    items = load_split(dataset, split, load_dataset, lock)
+    settings = get_settings()
+    model = STAGE.model(variant, split, settings.llm_model)
+    offline = variant == STAGE.offline
+    items = cohort(load_split(dataset, split, load_dataset, lock), variant)
+    for item in items:
+        if variant == "no-history":
+            del item["history"]
+        elif variant == "no-pending":
+            del item["pending_action"]
     digest = locked_digest(dataset, lock) if split == "test" else None
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
     check_expected_states(items)  # the Test Set is not read through load_dataset
-    settings = get_settings()
-    model = settings.llm_model
-    cost.check([PlannedRun(EVAL_NAME, len(items), k)], model=model)
+    if not offline:
+        cost.check([PlannedRun(EVAL_NAME, len(items), k, variant=variant)], model=model)
     seeded = load_seed(seed)
     rebuild_database(database_url)
 
     cipher = TokenCipher(settings.token_encryption_key)
     responses = _Responses()
-    llm = anthropic.AsyncAnthropic(
-        api_key=settings.anthropic_api_key.get_secret_value().strip(),
-        timeout=LLM_TIMEOUT_SECONDS,
-        http_client=anthropic.DefaultAsyncHttpxClient(event_hooks={"response": [responses.hook]}),
+    llm = (
+        None
+        if offline
+        else anthropic.AsyncAnthropic(
+            api_key=settings.anthropic_api_key.get_secret_value().strip(),
+            timeout=LLM_TIMEOUT_SECONDS,
+            http_client=anthropic.DefaultAsyncHttpxClient(
+                event_hooks={"response": [responses.hook]}
+            ),
+        )
     )
     engine = create_async_engine(database_url)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -496,14 +529,21 @@ async def run_tool_call_eval(
                     wa_phone=f"1555{repeat:03d}{n:04d}",
                     sessions=sessions,
                     llm=llm,
+                    model=model,
                     cipher=cipher,
                     responses=responses,
+                    include_rules=variant != "no-rules",
                 )
     finally:
-        await llm.close()
+        if llm is not None:
+            await llm.close()
         await engine.dispose()
-    spent = await owners_cost(
-        database_url, [owner for run in item_runs for owner in run.owners], cost.prices
+    spent = (
+        0.0
+        if offline
+        else await owners_cost(
+            database_url, [owner for run in item_runs for owner in run.owners], cost.prices
+        )
     )
 
     result = RepeatedScore(
@@ -556,10 +596,13 @@ async def run_tool_call_eval(
                     **run.outcomes[item_score.id],
                 }
             )
+    model_errors = sum(d["error"] is not None for d in details)
     _write_results(
         result,
         details,
+        model_errors,
         split=split,
+        variant=variant,
         dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
@@ -568,6 +611,7 @@ async def run_tool_call_eval(
         label=label,
         cost=spent,
     )
+    require_valid_run(variant, model_errors)
     return result
 
 
@@ -591,9 +635,11 @@ async def _run_item(
     repeat: int,
     wa_phone: str,
     sessions: async_sessionmaker[AsyncSession],
-    llm: anthropic.AsyncAnthropic,
+    llm: anthropic.AsyncAnthropic | None,
+    model: str,
     cipher: TokenCipher,
     responses: _Responses,
+    include_rules: bool,
 ) -> None:
     """One item through the agent as a fresh owner, in run ``repeat`` (from 0), recorded in
     ``run``."""
@@ -610,6 +656,13 @@ async def _run_item(
     calendar = FakeCalendar(
         seed.get("calendar_events", []), time_zone=seed.get("timezone", "America/Chicago")
     )
+    if llm is None:
+        run.predictions[item_id] = _route(item["message"])
+        run.outcomes[item_id] = {"reply": None, "error": None}
+        if "expected_state" in item:
+            async with sessions() as session:
+                run.end_states[item_id] = await read_end_state(session, user_id, calendar)
+        return
     responses.bodies.clear()
     reply: str | None = None
     failure: str | None = None
@@ -619,6 +672,8 @@ async def _run_item(
                 sessions=sessions,
                 http=http,
                 llm=llm,
+                model_override=model,
+                include_rules=include_rules,
                 voyage=None,
                 cipher=cipher,
                 user_id=user_id,
@@ -644,3 +699,22 @@ async def _run_item(
         if "expected_state" in item:
             run.end_states[item_id] = await read_end_state(session, user_id, calendar)
     run.outcomes[item_id] = {"reply": reply, "error": failure or run_error}
+
+
+def _route(message: str) -> Prediction:
+    """First matching intent wins. Predict a name only, leaving the seeded state unchanged."""
+    for pattern, tool in (
+        (r"confirm|yes", "confirm_action"),
+        (r"cancel|no", "cancel_action"),
+        (r"grade|score|scored|got", "record_grade"),
+        (r"grading|weights?", "get_grading_scheme"),
+        (r"syllabus|policy", "search_syllabus"),
+        (r"add.*(?:deadline|due)", "add_deadline"),
+        (r"deadlines?|due|exams?|assignments?|homework|quizzes|quiz", "get_deadlines"),
+        (r"move|reschedule", "update_event"),
+        (r"book|add|create|schedule a", "create_event"),
+        (r"calendar|events?|schedule|today|tomorrow", "list_events"),
+    ):
+        if re.search(rf"\b(?:{pattern})\b", message, re.I):
+            return Prediction([ToolCall(tool, {})])
+    return Prediction()

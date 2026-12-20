@@ -744,3 +744,184 @@ async def test_the_cost_cap_refuses_a_run_that_would_exceed_it_and_touches_nothi
     assert not results.exists() and not private.exists()
     # The earlier run's agent runs: the database was not rebuilt.
     assert row_count(eval_database_url, "agent_runs") == 2
+
+
+async def test_keyword_baseline_routes_without_a_model(
+    eval_database_url: str,
+    model: ScriptedAnthropic,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    dataset, seed = _write_inputs(tmp_path)
+    score = await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        variant="keyword-router",
+        cost=CostPolicy(cap_usd=0, prices={}),
+    )
+    assert model.requests == []
+    assert score.runs[0].correct_tool == 2
+    data = json.loads((tmp_path / "tool_calls-2026-12-18-keyword-router.json").read_text())
+    assert data["variant"] == "keyword-router"
+    assert data["cost_usd"] == 0
+
+
+async def test_haiku_baseline_sends_override_on_every_request(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN)
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        variant="haiku",
+    )
+    assert [r["model"] for r in model.requests] == ["claude-haiku-5-5"] * 5
+    data = json.loads((tmp_path / f"tool_calls-{RUN_DATE}-haiku.json").read_text())
+    assert (data["variant"], data["model"]) == ("haiku", "claude-haiku-5-5")
+
+
+async def test_report_compares_baselines_in_production_summary(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from evals.report import summarize_report
+
+    dataset, seed = _write_inputs(tmp_path)
+    model.script(ONE_RUN * 2)
+    for variant in ("production", "haiku", "keyword-router"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            variant=variant,
+        )
+    summarize_report(tmp_path, "tool_calls", RUN_DATE, "dev")
+    summary = (tmp_path / f"tool_calls-{RUN_DATE}.md").read_text()
+    assert "| Metric | production | haiku | keyword-router |" in summary
+    path = tmp_path / f"tool_calls-{RUN_DATE}-haiku.json"
+    data = json.loads(path.read_text())
+    assert data["model_errors"] == 0
+    path.write_text(json.dumps(dict(data, model_errors=1)))
+    with pytest.raises(RuntimeError, match="haiku"):
+        summarize_report(tmp_path, "tool_calls", RUN_DATE, "dev")
+    assert "| Correct arguments | 50.0% | 50.0% | 0.0% |" in summary
+
+
+@pytest.mark.parametrize("variant", ["no-rules", "no-history", "no-pending"])
+async def test_ablation_removes_only_requested_context(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, variant: str
+) -> None:
+    dataset, seed = _write_inputs(tmp_path)
+    model.script([say("OK"), say("OK")])
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        variant=variant,
+        results_dir=tmp_path,
+        private_dir=tmp_path,
+        run_date=RUN_DATE,
+    )
+    assert len(model.requests) == (2 if variant == "no-rules" else 1)
+    request = model.requests[-1]
+    assert ("You are a WhatsApp assistant" in system_text(request)) == (variant != "no-rules")
+    assert "Office hours with Prof. Patt" in system_text(request)
+    assert ("Delete Office hours" in system_text(request)) == (variant != "no-pending")
+    assert ("what's due for CS 429?" in str(request["messages"])) == (variant != "no-history")
+    assert "and what about exams?" in str(request["messages"])
+    with pytest.raises(ValueError, match="Dev Set"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=tmp_path / "absent",
+            seed=seed,
+            split="test",
+            variant=variant,
+            results_dir=tmp_path,
+            private_dir=tmp_path,
+            run_date=RUN_DATE,
+        )
+
+
+async def test_ablations_check_total_cost_then_compare_matched_dev_items(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from evals.ablations import run_ablations
+    from tests.integration.test_eval_extraction import DETECT, EXTRACT, NOW, _inputs
+
+    dataset, seed = _write_inputs(tmp_path)
+    labels, syllabi = _inputs(tmp_path)
+    labels.write_text(json.dumps(json.loads(labels.read_text())[:1]))
+    results = tmp_path / "results"
+    private = tmp_path / "private"
+
+    async def run(cap: float) -> Path:
+        return await run_ablations(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            labels=labels,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=private,
+            now=NOW,
+            cost=CostPolicy(cap_usd=cap),
+        )
+
+    # 18 tool messages + 6 ingestions = $0.516, each stage individually under $0.50.
+    with pytest.raises(CostCapExceeded):
+        await run(0.50)
+    assert not results.exists() and not model.requests
+    results.mkdir()
+    report = results / "tool_calls-2026-12-19.md"
+    report.write_text("existing report")
+    model.script(
+        [
+            say("No"),
+            call_tool("get_deadlines", {"course_code": "CS 429", "type": "exam"}),
+            say("Done"),
+        ]
+        * 3
+        + [say("No")] * 12
+        + [DETECT, EXTRACT] * 6
+    )
+    table = (await run(0.52)).read_text()
+    assert "Dev Set" in table and "k=3" in table
+    assert "| no-history | 1 | Exact call | 100.0% | 0.0%" in table
+    assert "| no-pending | 1 | Exact call | 100.0% | 0.0%" in table
+    assert "| no-rules | 2 | Exact call | 50.0% | 0.0%" in table
+    assert "| no-term-dating | 1 | Date exact | 0.0% | 0.0%" in table
+    assert report.read_text() == "existing report"
+    assert len(model.requests) == 33
+
+
+async def test_failed_model_call_preserves_diagnostics_and_refuses_scores(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from tests.fakes import anthropic_error
+
+    dataset, seed = _write_inputs(tmp_path)
+    model.script([anthropic_error(400), anthropic_error(400)])
+    with pytest.raises(RuntimeError, match="2 model errors"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+        )
+    stem = f"tool_calls-{RUN_DATE}"
+    assert json.loads((tmp_path / f"{stem}.json").read_text())["model_errors"] == 2
+    assert "Model errors: 2" in (tmp_path / f"{stem}.md").read_text()

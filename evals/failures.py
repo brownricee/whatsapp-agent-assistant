@@ -30,3 +30,9 @@ def failure_table(counts: dict[str, int]) -> str:
         "One proposal per failed item per repeat, subject to owner review.\n\n"
         "| Category | Count |\n|---|---:|\n" + rows
     )
+
+
+def require_valid_run(variant: str, model_errors: int) -> None:
+    """Keep the diagnostic files but never compare a failed run."""
+    if model_errors:
+        raise RuntimeError(f"{variant}: {model_errors} model errors, scores invalid")

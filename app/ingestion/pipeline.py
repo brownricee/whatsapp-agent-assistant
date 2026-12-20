@@ -164,7 +164,13 @@ class Ingested:
 
 
 async def finish_ingestion(
-    *, llm: IngestionLLM, user_id: uuid.UUID, raw_text: str, attach: Attach, now: datetime
+    *,
+    llm: IngestionLLM,
+    user_id: uuid.UUID,
+    raw_text: str,
+    attach: Attach,
+    now: datetime,
+    term_dating: bool = True,
 ) -> Ingested:
     """Finish ingesting a Syllabus as it gets its Course; the reply that reports it and the
     Deadlines it added.
@@ -180,7 +186,7 @@ async def finish_ingestion(
     (``propose_new_deadlines``, as proposed by the message ``llm`` answers), and the reply ends
     with that question.
     """
-    extraction = await read_deadlines(llm, user_id, raw_text)
+    extraction = await read_deadlines(llm, user_id, raw_text, term_dating=term_dating)
     async with llm.sessions() as session, session.begin():
         document, course = await attach(session)
         await session.execute(
@@ -188,7 +194,7 @@ async def finish_ingestion(
             .where(Chunk.user_id == user_id, Chunk.document_id == document.id)
             .values(course_id=course.id)
         )
-        if adopt_syllabus_term(course, extraction):
+        if term_dating and adopt_syllabus_term(course, extraction):
             await redate_deadlines(session, user_id, course)
         stored = await store_deadlines(
             session, extraction, user_id=user_id, course=course, document=document
