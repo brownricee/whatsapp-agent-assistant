@@ -1,0 +1,80 @@
+{
+  "issue": 88,
+  "seed": 88,
+  "picks": 10,
+  "semesters": [
+    "2023-spring",
+    "2023-fall",
+    "2024-spring",
+    "2024-fall",
+    "2025-spring",
+    "2025-fall",
+    "2026-spring",
+    "2026-fall"
+  ],
+  "max_attempts_per_college": 3,
+  "min_text_chars": 100,
+  "fetch": {
+    "delay_seconds": 5,
+    "max_requests": 40
+  },
+  "rules": [
+    "A Random seeded with `seed` shuffles the college names (sorted first), then the semesters (in the order listed). Pick i takes semester (i - 1) mod 8 of that order and the next unused college.",
+    "An attempt draws a department uniformly from the college's departments (sorted), searches that department in that semester (In Residence courses), draws a course number uniformly from the distinct course numbers listed, then a section uniformly from that course's sections (sorted by unique number).",
+    "An attempt is redrawn only when: there is no PDF (the department lists no sections that semester, the section has no syllabus, or the download is not a PDF); the PDF has no extractable text (it cannot be opened, is encrypted, or holds fewer than `min_text_chars` characters of text); or the PDF is byte-identical to a Dev Set syllabus or an earlier pick (sampling without replacement).",
+    "Awkward but valid syllabi stay in: long ones, odd layouts, graduate courses, and syllabi with no Deadlines.",
+    "A redraw stays in the same college and semester and continues the same seeded sequence. After `max_attempts_per_college` failed attempts the pick moves to the next unused college in the seeded order, keeping its semester.",
+    "Fetching is at a person's pace: at least `delay_seconds` between requests and no more than `max_requests` in all. Nothing is fetched beyond the drawn searches and syllabi; a response already fetched is reused, not fetched again.",
+    "Fallback, only if the site needed a login: the same drawn department, course number and semester, resolved by web search for a public copy, flagged in the manifest."
+  ],
+  "excluded_departments": {
+    "C T": "not in the syllabus search's department list",
+    "CED": "not in the syllabus search's department list",
+    "EMA": "not in the syllabus search's department list",
+    "GPS": "not in the syllabus search's department list",
+    "SEE": "not in the syllabus search's department list",
+    "SLE": "not in the syllabus search's department list"
+  },
+  "search_codes": {
+    "N E": "NE"
+  },
+  "colleges": {
+    "Architecture": ["ARC", "ARI", "CRP", "LAR", "U D"],
+    "Business": [
+      "ACC", "B A", "BAH", "BAX", "BGS", "D S", "FIN", "I B", "LEB", "MAN", "MIS", "MKT",
+      "O M", "R E", "R M", "STC"
+    ],
+    "Civic Leadership": ["CIV", "CTI", "G B", "STR"],
+    "Communication": ["ADV", "AUD", "CLD", "CMS", "COM", "J", "P R", "RTF", "SLH", "SPB"],
+    "Education": ["ASL", "EDC", "EDP", "EDU", "ELP", "HED", "KIN", "PED", "PSC", "SED", "STM"],
+    "Engineering": [
+      "ARE", "ASE", "BME", "C E", "CHE", "COE", "CSE", "E M", "E S", "ECE", "EEE", "ENM",
+      "EVE", "G E", "M E", "MFG", "MSE", "N E", "ORI", "PGE", "RBT", "SSE"
+    ],
+    "Fine Arts": [
+      "AED", "AET", "ARH", "ART", "CON", "DES", "DGI", "ENS", "F A", "ITD", "MUS", "PRF", "T D"
+    ],
+    "Geosciences": ["EER", "GEO"],
+    "Information": ["I", "INF", "ISP"],
+    "Liberal Arts": [
+      "AAR", "AAS", "AFR", "AHC", "AMS", "ANS", "ANT", "ARA", "BCM", "BEN", "BHD", "C C",
+      "C L", "CDI", "CGS", "CHI", "CRW", "CZ", "DAN", "DCH", "E", "ECO", "EUS", "F C", "FR",
+      "GER", "GK", "GOV", "GRG", "GSD", "H S", "HDO", "HEB", "HHM", "HIN", "HIS", "HMN", "ILA",
+      "IRG", "ITC", "ITL", "J S", "JPN", "KOR", "L A", "LAH", "LAL", "LAS", "LAT", "LIN", "LTC",
+      "MAL", "MAS", "MDV", "MEL", "MES", "NOR", "PHL", "POL", "POR", "PPE", "PRC", "PRS", "PSY",
+      "R S", "REE", "RHE", "RIM", "ROM", "RUS", "S S", "SAL", "SAN", "SEL", "SOC", "SPC", "SPN",
+      "SUS", "SWA", "SWE", "T C", "TAM", "TEL", "TUR", "UKR", "URB", "URD", "UTL", "WGS", "WRT",
+      "YID", "YOR"
+    ],
+    "Natural Sciences": [
+      "A I", "ACF", "AST", "BCH", "BIO", "C S", "CH", "DSC", "EEB", "EVS", "H E", "HDF", "INB",
+      "M", "MBS", "MIC", "MLS", "MNS", "MOL", "NEU", "NSC", "NTR", "P B", "P S", "PBH", "PHY",
+      "SCI", "SDS", "STA", "TXA", "UTS"
+    ],
+    "Nursing": ["N", "NRP"],
+    "Other units": ["AFS", "BDP", "DEV", "ESL", "GRS", "M S", "N S", "UGS"],
+    "Pharmacy": ["PGS", "PHM"],
+    "Public Affairs": ["NSP", "P A", "P L", "PSF"],
+    "Social Work": ["S W"]
+  }
+}
