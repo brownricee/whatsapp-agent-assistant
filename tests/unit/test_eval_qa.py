@@ -185,6 +185,17 @@ async def test_the_judge_asks_for_the_grade_tool_without_forcing_it() -> None:
     assert requests[0]["system"].endswith("Answer by calling the grade tool exactly once.")
 
 
+async def test_the_judge_leaves_room_to_think_before_the_grade() -> None:
+    """The judge model thinks before calling the tool; at 200 tokens a real run was cut off
+    mid-thought on a harder answer and never graded it."""
+    requests: list[dict[str, Any]] = []
+    client = _judge_client([call_tool("grade", {"grade": "correct"})[1]], requests)
+
+    await anthropic_complete(client)("judge-model", RUBRIC, ITEM)
+
+    assert requests[0]["max_tokens"] >= 2000
+
+
 async def test_the_judge_fails_after_two_replies_without_a_valid_grade() -> None:
     requests: list[dict[str, Any]] = []
     client = _judge_client(

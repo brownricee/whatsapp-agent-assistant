@@ -49,6 +49,9 @@ GRADE_TOOL: ToolParam = {
 }
 
 GRADE_ATTEMPTS = 2
+# Room for the judge to think before it calls the tool: Opus 5.5 thinks by default, and on a
+# harder answer 200 tokens ran out mid-thought (stop_reason max_tokens, no tool call).
+JUDGE_MAX_TOKENS = 4000
 GRADES = {str(g) for g in Grade}
 
 type Complete = Callable[[str, str, "Answer"], Awaitable[str]]
@@ -61,10 +64,11 @@ def anthropic_complete(client: anthropic.AsyncAnthropic) -> Complete:
     with a 400. A reply without a valid grade is asked once more, then fails the run."""
 
     async def complete(model: str, prompt: str, item: "Answer") -> str:
+        replies: list[str] = []
         for _ in range(GRADE_ATTEMPTS):
             response = await client.messages.create(
                 model=model,
-                max_tokens=200,
+                max_tokens=JUDGE_MAX_TOKENS,
                 system=f"{prompt}\n\nAnswer by calling the grade tool exactly once.",
                 tools=[GRADE_TOOL],
                 tool_choice={"type": "auto"},
@@ -82,7 +86,14 @@ def anthropic_complete(client: anthropic.AsyncAnthropic) -> Complete:
                     grade = block.input.get("grade") if isinstance(block.input, dict) else None
                     if grade in GRADES:
                         return str(grade)
-        raise ValueError("The judge did not call the grade tool with a valid grade")
+            replies.append(
+                f"stop_reason={response.stop_reason} content="
+                + repr([b.model_dump() for b in response.content])[:600]
+            )
+        raise ValueError(
+            "The judge did not call the grade tool with a valid grade; question "
+            f"{item.question!r}: " + " | ".join(replies)
+        )
 
     return complete
 
