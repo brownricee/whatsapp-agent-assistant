@@ -317,3 +317,16 @@ def estimate_grading(
     if not shares:
         return 0.0, None
     return mean(shares), bootstrap(shares, mean, seed=seed, resamples=resamples)
+
+
+def failure_category(deadlines: DeadlineScore, grading_correct: bool) -> str | None:
+    """Each syllabus votes once, even when one unmatched pair causes a miss and an extra."""
+    if deadlines.labelled > deadlines.matched:
+        return "extraction-miss"
+    if deadlines.predicted > deadlines.matched:
+        return "extraction-spurious"
+    if deadlines.exact < deadlines.matched:
+        return "date-resolution"
+    if not grading_correct:
+        return "entity-resolution"
+    return None

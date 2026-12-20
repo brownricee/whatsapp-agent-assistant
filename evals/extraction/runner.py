@@ -76,12 +76,14 @@ from evals.extraction.scoring import (
     Weight,
     estimate_deadlines,
     estimate_grading,
+    failure_category,
     fraction,
     per_syllabus_over_runs,
     score_deadlines,
     score_grading,
     summed,
 )
+from evals.failures import failure_counts, failure_table
 from evals.harness import (
     EXTRACTION_OWNER,
     PRIVATE_DATASETS,
@@ -369,8 +371,10 @@ def _write_results(
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
+    counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost),
+        _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost)
+        + failure_table(counts),
         encoding="utf-8",
     )
     d = result.deadlines
@@ -379,6 +383,7 @@ def _write_results(
     grading_runs = result.grading_runs
     aggregate = {
         "eval": EVAL_NAME,
+        "failure_categories": counts,
         "split": split,
         "date": run_date.isoformat(),
         "model": model,
@@ -501,6 +506,9 @@ async def run_extraction_eval(
         {
             "id": course,
             "repeat": repeat,
+            "category": failure_category(
+                run.deadlines.per_course[course], run.grading.per_course[course]
+            ),
             "detected_course": e.course,
             "error": e.error,
             "deadlines": {
