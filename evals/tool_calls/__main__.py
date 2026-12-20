@@ -3,7 +3,7 @@ image). Real Anthropic calls. ``DATABASE_URL`` must name the eval database, whic
 
 import argparse
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -28,10 +28,11 @@ def main() -> None:
     parser.add_argument(
         "--label", help='a note heading the summary, e.g. "Baseline for #61"', default=None
     )
+    parser.add_argument("--report-date", type=date.fromisoformat)
     args = parser.parse_args()
     dataset = dataset_path(args.dataset, args.split, DATASET, TEST_TOOLS)
     configure_logging("WARNING")  # the agent's per-run info lines would bury the table
-    day = run_date(datetime.now(UTC))
+    day = args.report_date or run_date(datetime.now(UTC))
     asyncio.run(
         run_tool_call_eval(
             database_url=get_settings().database_url,

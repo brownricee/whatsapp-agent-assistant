@@ -1,5 +1,6 @@
 """``make evals-report`` (#87): the Test Set at full k, tool calls k=5 and extraction k=3."""
 
+from datetime import date
 from pathlib import Path
 
 from evals.extraction.runner import REPORT_K as EXTRACTION_K
@@ -27,10 +28,28 @@ def _python(recipe: list[str], module: str) -> str:
 
 def test_evals_report_runs_the_test_set_at_the_report_k() -> None:
     recipe = _recipe("evals-report")
-    for module in ("evals.tool_calls", "evals.extraction"):
-        command = _python(recipe, module)
-        assert "--split test" in command
-        assert "--k" not in command  # the Test Set defaults to the runner's REPORT_K
+    command = _python(recipe, "evals.report")
+    assert "EVAL_COMPARE=" in command and "EVAL_LABEL=" in command
+    from evals.report import report_commands
+
+    tools, extraction = report_commands(date(2026, 12, 21), "baseline")
+    assert tools == [
+        "-m",
+        "evals.tool_calls",
+        "--split",
+        "test",
+        "--report-date",
+        "2026-12-21",
+        "--label=baseline",
+    ]
+    assert extraction == [
+        "-m",
+        "evals.extraction",
+        "--split",
+        "test",
+        "--report-date",
+        "2026-12-21",
+    ]
     assert (TOOL_CALL_K, EXTRACTION_K) == (5, 3)
 
 

@@ -20,7 +20,15 @@ from evals.extraction.runner import EVAL_NAME as EXTRACTION
 from evals.extraction.runner import REPORT_K as EXTRACTION_K
 from evals.extraction.runner import load_labels
 from evals.harness import PRIVATE_SYLLABI, RESULTS, run_date
-from evals.splits import LOCK, TEST_LABELS, TEST_TOOLS, load_split, result_stem, with_pdfs
+from evals.splits import (
+    LOCK,
+    TEST_LABELS,
+    TEST_TOOLS,
+    load_split,
+    locked_digest,
+    result_stem,
+    with_pdfs,
+)
 from evals.tool_calls.runner import EVAL_NAME as TOOL_CALLS
 from evals.tool_calls.runner import REPORT_K as TOOL_CALL_K
 from evals.tool_calls.runner import load_dataset
@@ -59,9 +67,12 @@ def report_estimate(
     return cost.check(runs, model=get_settings().llm_model)
 
 
-def read_report(directory: Path, day: date) -> Report:
+def read_report(directory: Path, day: date, *, lock: Path | None = None) -> Report:
     results = []
-    for name, k in ((TOOL_CALLS, TOOL_CALL_K), (EXTRACTION, EXTRACTION_K)):
+    for name, k, dataset in (
+        (TOOL_CALLS, TOOL_CALL_K, TEST_TOOLS),
+        (EXTRACTION, EXTRACTION_K, TEST_LABELS),
+    ):
         path = directory / f"{result_stem(name, day, 'test')}.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         if (data["eval"], data["split"], data["date"], data["k"]) != (
@@ -71,6 +82,8 @@ def read_report(directory: Path, day: date) -> Report:
             k,
         ):
             raise ValueError(f"Expected a full Test Set report in {path}")
+        if lock is not None and data.get("dataset_sha256") != locked_digest(dataset, lock):
+            raise ValueError(f"Expected current locked dataset digest in {path}")
         results.append(data)
     return results[0], results[1]
 
@@ -91,7 +104,7 @@ def comparison_summary(directory: Path, before: date, after: date) -> str:
 
 def main() -> None:
     if day := comparison_date(run_date(datetime.now(UTC))):
-        read_report(RESULTS, day)
+        read_report(RESULTS, day, lock=LOCK)
     estimate = report_estimate()
     print(
         f"Report preflight: estimated ${estimate:.2f}, within the ${COST_POLICY.cap_usd:.2f} "

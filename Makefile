@@ -34,5 +34,4 @@ evals:
 evals-report:
 	$(COMPOSE) run --build --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report_preflight
 	$(COMPOSE) up -d --wait postgres
-	$(COMPOSE) run --rm --no-deps -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.tool_calls --split test "--label=$(EVAL_LABEL)"
-	$(COMPOSE) run --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.extraction --split test
+	$(COMPOSE) run --rm --no-deps -e "EVAL_COMPARE=$(EVAL_COMPARE)" -e "EVAL_LABEL=$(EVAL_LABEL)" -e DATABASE_URL=$(EVAL_DATABASE_URL) -v "$(CURDIR)/evals:/srv/evals" -v "$(CURDIR)/private:/srv/private" worker python -m evals.report

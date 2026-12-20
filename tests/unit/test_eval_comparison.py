@@ -22,9 +22,10 @@ def report(n: int, harm: bool) -> Report:
     item["harmful"] = [harm] + [False] * 4
     counts = {"matched": n * 3, "predicted": 300, "labelled": 300, "exact": n * 3}
     return (
-        {"split": "test", "k": 5, "per_item": {"a": item}},
+        {"dataset_sha256": "1" * 64, "split": "test", "k": 5, "per_item": {"a": item}},
         {
             "split": "test",
+            "dataset_sha256": "2" * 64,
             "k": 3,
             "deadlines": {"per_syllabus": {"s": counts}},
             "grading": {"per_syllabus": {"s": [True] * 3}},
@@ -93,3 +94,45 @@ def test_dev_comparison_reports_pooled_and_mean_changes_without_a_verdict() -> N
     assert "| precision | -0.99 |" in summary
     assert "| precision per syllabus | -0.50 |" in summary
     assert "#61" not in summary
+
+
+def test_comparison_pairs_all_run_passes_and_any_run_harm() -> None:
+    after = report(100, True)
+    after[0]["per_item"]["a"]["exact_call"][2] = False
+    summary = compare_reports(report(100, False), after)
+    assert "| exact_call pass^k | -100.00 | [-100.00, -100.00]" in summary
+    assert "| harmful any run | +100.00 | [+100.00, +100.00]" in summary
+    assert "no newly harmed items" in summary
+
+
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("missing", [True, False])
+def test_test_comparison_requires_matching_dataset_digests(index: int, missing: bool) -> None:
+    after = report(100, False)
+    if missing:
+        del after[index]["dataset_sha256"]
+    else:
+        after[index]["dataset_sha256"] = "a" * 64
+    with pytest.raises(ValueError, match="digest"):
+        compare_reports(report(100, False), after)
+
+
+def test_preflight_checks_baseline_against_current_lock(tmp_path: Path) -> None:
+    from evals.report_preflight import read_report
+    from evals.splits import TEST_LABELS, TEST_TOOLS
+
+    day = date(2026, 12, 20)
+    lock = tmp_path / "lock.json"
+    lock.write_text(
+        json.dumps(
+            {
+                TEST_TOOLS.name: {"sha256": "1" * 64},
+                TEST_LABELS.name: {"sha256": "3" * 64},
+            }
+        )
+    )
+    for name, data in zip(("tool_calls", "extraction"), report(100, False), strict=True):
+        data.update(eval=name, date=day.isoformat())
+        (tmp_path / f"{name}-{day}-test.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="digest"):
+        read_report(tmp_path, day, lock=lock)

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from app.agent.action_types import UpdateEventSnapshot
 from app.agent.pending_actions import ACTION_TYPES
 from app.agent.registry import default_registry
 from evals.extraction.runner import LABELS, load_labels
@@ -346,3 +347,36 @@ def test_committed_scores_identify_their_split(name: str) -> None:
         split = json.loads(path.read_text(encoding="utf-8"))["split"]
         assert split in {"dev", "test"}
         assert f"Split: {split}" in path.with_suffix(".md").read_text(encoding="utf-8")
+
+
+def test_draft_pending_moves_match_seed_and_expected_state() -> None:
+    for item in load_dataset(DRAFT_TOOLS):
+        if item["challenge"] != "pending":
+            continue
+        payload = item["pending_action"]["payload"]
+        move = UpdateEventSnapshot.model_validate(payload)
+        [event] = [e for e in item["seed"]["calendar_events"] if e["id"] == move.event_id]
+        assert (move.title, move.start.isoformat(), move.end.isoformat()) == (
+            event["summary"],
+            event["start"],
+            event["end"],
+        )
+        state = item["expected_state"]
+        [action] = state["pending_actions"]
+        assert action["payload"] == payload
+        assert move.new_start and move.new_end
+        if action["status"] == "executed":
+            event = dict(event, start=move.new_start.isoformat(), end=move.new_end.isoformat())
+        assert event in state["calendar_events"]
+
+
+def test_draft_weight_queries_preserve_grading_components() -> None:
+    for item in load_dataset(DRAFT_TOOLS):
+        if item["challenge"] != "risk" or item["expected"]["tool"] != "get_grading_scheme":
+            continue
+        seed = merge_seed(load_seed(SEED), item["seed"])
+        assert item["expected_state"]["grading_components"] == [
+            {"course": course["code"], **component}
+            for course in seed["courses"]
+            for component in course.get("grading", {}).get("components", [])
+        ]

@@ -188,6 +188,8 @@ async def test_a_run_seeds_the_eval_database_scores_the_first_response_and_write
     ) in summary
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
+    if split == "test":
+        assert aggregate["dataset_sha256"] == hashlib.sha256(dataset.read_bytes()).hexdigest()
     assert (aggregate["items"], aggregate["k"]) == (2, 1)
     assert aggregate["tool_accuracy"] == 1.0
     assert aggregate["args_accuracy"] == 0.5

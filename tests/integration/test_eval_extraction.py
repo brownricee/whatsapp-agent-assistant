@@ -152,6 +152,8 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     assert ("Skipped (PDF not found): gone." in summary) == (split == "dev")
     aggregate = json.loads((results / f"{stem}.json").read_text(encoding="utf-8"))
     assert aggregate["split"] == split
+    if split == "test":
+        assert aggregate["dataset_sha256"] == hashlib.sha256(labels.read_bytes()).hexdigest()
     assert aggregate["deadlines"]["precision"] == 0.5
     assert aggregate["grading"]["share"] == 1.0
     assert aggregate["k"] == 1

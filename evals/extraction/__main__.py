@@ -6,7 +6,7 @@ evals-report``) a missing label file or PDF fails the run."""
 
 import argparse
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.core.config import get_settings
@@ -30,11 +30,12 @@ def main() -> None:
         help=f"runs per syllabus (default: {REPORT_K} on the Test Set, a report run; 1 on the "
         "Dev Set)",
     )
+    parser.add_argument("--report-date", type=date.fromisoformat)
     args = parser.parse_args()
     labels = dataset_path(args.labels, args.split, LABELS, TEST_LABELS)
     configure_logging("WARNING")
     now = datetime.now(UTC)
-    day = run_date(now)
+    day = args.report_date or run_date(now)
     result = asyncio.run(
         run_extraction_eval(
             database_url=get_settings().database_url,

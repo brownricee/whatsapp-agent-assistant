@@ -85,7 +85,7 @@ from evals.harness import (
     share,
 )
 from evals.latency_cost.runner import cost_line, owners_cost
-from evals.splits import LOCK, Split, load_split, result_stem
+from evals.splits import LOCK, Split, load_split, locked_digest, result_stem
 from evals.stats import Interval
 from evals.tool_calls.end_state import read_end_state
 from evals.tool_calls.scoring import (
@@ -387,6 +387,7 @@ def _write_results(
     details: list[dict[str, Any]],
     *,
     split: Split,
+    dataset_sha256: str | None,
     results_dir: Path,
     private_dir: Path,
     run_date: date,
@@ -416,6 +417,7 @@ def _write_results(
         "eval": EVAL_NAME,
         "failure_categories": counts,
         "split": split,
+        **({"dataset_sha256": dataset_sha256} if dataset_sha256 else {}),
         "date": run_date.isoformat(),
         **({"label": label} if label else {}),
         "model": model,
@@ -462,6 +464,7 @@ async def run_tool_call_eval(
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
     items = load_split(dataset, split, load_dataset, lock)
+    digest = locked_digest(dataset, lock) if split == "test" else None
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
@@ -557,6 +560,7 @@ async def run_tool_call_eval(
         result,
         details,
         split=split,
+        dataset_sha256=digest,
         results_dir=results_dir,
         private_dir=private_dir,
         run_date=run_date,
