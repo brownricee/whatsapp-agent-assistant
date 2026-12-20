@@ -811,3 +811,90 @@ async def test_report_compares_baselines_in_production_summary(
     summary = (tmp_path / f"tool_calls-{RUN_DATE}.md").read_text()
     assert "| Metric | production | haiku | keyword-router |" in summary
     assert "| Correct arguments | 50.0% | 50.0% | 0.0% |" in summary
+
+
+@pytest.mark.parametrize("variant", ["no-rules", "no-history", "no-pending"])
+async def test_ablation_removes_only_requested_context(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path, variant: str
+) -> None:
+    dataset, seed = _write_inputs(tmp_path)
+    model.script([say("OK"), say("OK")])
+    await run_tool_call_eval(
+        database_url=eval_database_url,
+        dataset=dataset,
+        seed=seed,
+        variant=variant,
+        results_dir=tmp_path,
+        private_dir=tmp_path,
+        run_date=RUN_DATE,
+    )
+    assert len(model.requests) == (2 if variant == "no-rules" else 1)
+    request = model.requests[-1]
+    assert ("You are a WhatsApp assistant" in system_text(request)) == (variant != "no-rules")
+    assert "Office hours with Prof. Patt" in system_text(request)
+    assert ("Delete Office hours" in system_text(request)) == (variant != "no-pending")
+    assert ("what's due for CS 429?" in str(request["messages"])) == (variant != "no-history")
+    assert "and what about exams?" in str(request["messages"])
+    with pytest.raises(ValueError, match="Dev Set"):
+        await run_tool_call_eval(
+            database_url=eval_database_url,
+            dataset=tmp_path / "absent",
+            seed=seed,
+            split="test",
+            variant=variant,
+            results_dir=tmp_path,
+            private_dir=tmp_path,
+            run_date=RUN_DATE,
+        )
+
+
+async def test_ablations_check_total_cost_then_compare_matched_dev_items(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    from evals.ablations import run_ablations
+    from tests.integration.test_eval_extraction import DETECT, EXTRACT, NOW, _inputs
+
+    dataset, seed = _write_inputs(tmp_path)
+    labels, syllabi = _inputs(tmp_path)
+    labels.write_text(json.dumps(json.loads(labels.read_text())[:1]))
+    results = tmp_path / "results"
+    private = tmp_path / "private"
+
+    async def run(cap: float) -> Path:
+        return await run_ablations(
+            database_url=eval_database_url,
+            dataset=dataset,
+            seed=seed,
+            labels=labels,
+            syllabi=syllabi,
+            results_dir=results,
+            private_dir=private,
+            now=NOW,
+            cost=CostPolicy(cap_usd=cap),
+        )
+
+    # 18 tool messages + 6 ingestions = $0.516, each stage individually under $0.50.
+    with pytest.raises(CostCapExceeded):
+        await run(0.50)
+    assert not results.exists() and not model.requests
+    results.mkdir()
+    report = results / "tool_calls-2026-12-19.md"
+    report.write_text("existing report")
+    model.script(
+        [
+            say("No"),
+            call_tool("get_deadlines", {"course_code": "CS 429", "type": "exam"}),
+            say("Done"),
+        ]
+        * 3
+        + [say("No")] * 12
+        + [DETECT, EXTRACT] * 6
+    )
+    table = (await run(0.52)).read_text()
+    assert "Dev Set" in table and "k=3" in table
+    assert "| no-history | 1 | Exact call | 100.0% | 0.0%" in table
+    assert "| no-pending | 1 | Exact call | 100.0% | 0.0%" in table
+    assert "| no-rules | 2 | Exact call | 50.0% | 0.0%" in table
+    assert "| no-term-dating | 1 | Date exact | 0.0% | 0.0%" in table
+    assert report.read_text() == "existing report"
+    assert len(model.requests) == 33

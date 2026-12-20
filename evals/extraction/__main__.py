@@ -11,7 +11,14 @@ from pathlib import Path
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from evals.extraction.runner import EVAL_NAME, LABELS, REPORT_K, VARIANTS, run_extraction_eval
+from evals.extraction.runner import (
+    ABLATIONS,
+    EVAL_NAME,
+    LABELS,
+    REPORT_K,
+    VARIANTS,
+    run_extraction_eval,
+)
 from evals.harness import PRIVATE_RESULTS, PRIVATE_SYLLABI, RESULTS, run_date, runs_per_item
 from evals.report_preflight import comparison_date, comparison_summary
 from evals.splits import TEST_LABELS, dataset_path, result_stem
@@ -20,7 +27,7 @@ from evals.splits import TEST_LABELS, dataset_path, result_stem
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--labels", type=Path)
-    parser.add_argument("--variant", choices=VARIANTS, default="production")
+    parser.add_argument("--variant", choices=VARIANTS + ABLATIONS, default="production")
     parser.add_argument("--split", choices=("dev", "test"), default="dev")
     parser.add_argument("--syllabi", type=Path, default=PRIVATE_SYLLABI)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)

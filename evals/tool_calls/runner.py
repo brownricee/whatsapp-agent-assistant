@@ -101,6 +101,7 @@ from evals.tool_calls.scoring import (
     state_changing_tools,
 )
 
+ABLATIONS = ("no-rules", "no-history", "no-pending")
 VARIANTS = ("production", "haiku", "keyword-router")
 EVAL_NAME = "tool_calls"
 MESSAGES_PATH = "/v1/messages"
@@ -454,6 +455,11 @@ def _write_results(
     )
 
 
+def cohort(items: list[dict[str, Any]], variant: str) -> list[dict[str, Any]]:
+    field = {"no-history": "history", "no-pending": "pending_action"}.get(variant)
+    return [item for item in items if item.get(field)] if field else items
+
+
 async def run_tool_call_eval(
     *,
     database_url: str,
@@ -475,14 +481,21 @@ async def run_tool_call_eval(
     cost policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
-    items = load_split(dataset, split, load_dataset, lock)
+    if variant in ABLATIONS and split != "dev":
+        raise ValueError("Ablations require the Dev Set")
+    items = cohort(load_split(dataset, split, load_dataset, lock), variant)
+    for item in items:
+        if variant == "no-history":
+            del item["history"]
+        elif variant == "no-pending":
+            del item["pending_action"]
     digest = locked_digest(dataset, lock) if split == "test" else None
     if not items:
         raise ValueError(f"Empty {split} tool-call dataset")
     check_lookups(items)
     check_expected_states(items)  # the Test Set is not read through load_dataset
     settings = get_settings()
-    if variant not in VARIANTS:
+    if variant not in VARIANTS + ABLATIONS:
         raise ValueError(f"Unknown variant {variant}")
     offline = variant == "keyword-router"
     model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
@@ -521,6 +534,7 @@ async def run_tool_call_eval(
                     model=model,
                     cipher=cipher,
                     responses=responses,
+                    include_rules=variant != "no-rules",
                 )
     finally:
         if llm is not None:
@@ -624,6 +638,7 @@ async def _run_item(
     model: str,
     cipher: TokenCipher,
     responses: _Responses,
+    include_rules: bool,
 ) -> None:
     """One item through the agent as a fresh owner, in run ``repeat`` (from 0), recorded in
     ``run``."""
@@ -657,6 +672,7 @@ async def _run_item(
                 http=http,
                 llm=llm,
                 model_override=model,
+                include_rules=include_rules,
                 voyage=None,
                 cipher=cipher,
                 user_id=user_id,

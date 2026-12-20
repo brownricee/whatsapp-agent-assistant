@@ -175,6 +175,7 @@ async def agent_reply(
     text: str,
     now: datetime,
     model_override: str | None = None,
+    include_rules: bool = True,
 ) -> str:
     """Run the agent for a linked user's text message; the reply, capped to WhatsApp's length.
 
@@ -236,7 +237,7 @@ async def agent_reply(
         result = await run_agent(
             client=llm,
             model=model,
-            system=system,
+            system=system if include_rules else system[1:],
             history=await load_history(session, user_id, inbound_message_id),
             user_text=text,
             registry=default_registry(),

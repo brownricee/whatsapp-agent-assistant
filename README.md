@@ -188,9 +188,12 @@ Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 make evals          # Dev Set at k=1; needs GNU make, Docker and ANTHROPIC_API_KEY in .env
 make evals-report                 # Locked Test Set, tool calls k=5 and extraction k=3
 make evals-report EVAL_SPLIT=dev  # Paid verification on the Dev Set at the same k
+make evals-ablations              # Dev Set only, k=3, including production controls
 ```
 
 Reports compare production with Haiku and a model-free baseline for each task. The keyword router predicts a tool name with empty arguments and leaves state unchanged. The regex extractor pairs assessment words and dates on the same line and looks for percentages under grading headings. Each variant writes separate results. Preflight checks both paid variants together against the cost cap in `evals/config.py`. Dev reports require `private/datasets/extraction.json` and all listed PDFs in `private/fixtures/syllabi/`. Only Test Set reports accept `EVAL_COMPARE`.
+
+Ablations require the same private files as a Dev report. The cost cap covers all four variants and both production controls together. The table in `evals/results/ablations/YYYY-MM-DD/ablations.md` compares each variant with production on the same items. `no-history` and `no-pending` use only items with that context. `no-rules` keeps the dynamic system context. `no-term-dating` asks for calendar dates without term or week fields and disables term lookup and week dating.
 
 The Q&A eval also needs `VOYAGE_API_KEY`. During `make evals`, extraction and Q&A read private syllabus data and skip, successfully, when it is absent. The protocol is in [ADR 0002](docs/adr/0002-eval-protocol.md).
 

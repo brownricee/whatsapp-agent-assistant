@@ -409,3 +409,60 @@ async def test_report_compares_baselines_in_production_summary(
     summary = (tmp_path / f"extraction-{RUN_DATE}.md").read_text()
     assert "| Metric | production | haiku | regex |" in summary
     assert "| Grading | 100.0% | 100.0% | 100.0% |" in summary
+
+
+async def test_no_term_dating_leaves_week_dates_unresolved(
+    eval_database_url: str, model: ScriptedAnthropic, tmp_path: Path
+) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    week = dict(
+        _deadline("Homework 1", "assignment", "Week 3, Friday"),
+        resolved_date=None,
+        week_number=3,
+        weekday="Friday",
+    )
+    model.script(
+        [
+            DETECT,
+            call_tool(
+                "report_syllabus",
+                {
+                    "deadlines": [week, _deadline("Midterm 1", "exam", "2026-10-08")],
+                    "term_start_date": "2026-08-24",
+                },
+            ),
+        ]
+    )
+    result = await run_extraction_eval(
+        database_url=eval_database_url,
+        labels=labels,
+        syllabi=syllabi,
+        now=NOW,
+        variant="no-term-dating",
+        results_dir=tmp_path,
+        private_dir=tmp_path,
+        run_date=RUN_DATE,
+    )
+    assert result is not None
+    assert "week_number" not in json.dumps(model.requests[1])
+    assert "term_start_date" not in json.dumps(model.requests[1])
+    assert result.deadlines.exact == 1
+    with create_engine(eval_database_url).connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT term_start_date FROM courses ORDER BY created_at DESC LIMIT 1")
+            )
+            is None
+        )
+    with pytest.raises(ValueError, match="Dev Set"):
+        await run_extraction_eval(
+            database_url=eval_database_url,
+            labels=tmp_path / "absent",
+            syllabi=syllabi,
+            now=NOW,
+            split="test",
+            variant="no-term-dating",
+            results_dir=tmp_path,
+            private_dir=tmp_path,
+            run_date=RUN_DATE,
+        )

@@ -101,6 +101,7 @@ from evals.latency_cost.runner import cost_line, owners_cost
 from evals.splits import LOCK, Split, locked_digest, result_stem, with_pdfs
 from evals.stats import BOOTSTRAP_SEED, RESAMPLES, Interval
 
+ABLATIONS = ("no-term-dating",)
 VARIANTS = ("production", "haiku", "regex")
 EVAL_NAME = "extraction"
 LABELS = PRIVATE_DATASETS / "extraction.json"
@@ -221,6 +222,7 @@ async def _extract(
     pdf: Path,
     now: datetime,
     owners: list[uuid.UUID],
+    term_dating: bool,
 ) -> _Extracted:
     """Ingest one syllabus as a fresh owner, added to ``owners``; what was stored."""
     data = await asyncio.to_thread(pdf.read_bytes)
@@ -254,7 +256,12 @@ async def _extract(
         return document, course
 
     ingested = await finish_ingestion(
-        llm=ingestion, user_id=user_id, raw_text=raw_text, attach=attach, now=now
+        llm=ingestion,
+        user_id=user_id,
+        raw_text=raw_text,
+        attach=attach,
+        now=now,
+        term_dating=term_dating,
     )
     label = f"{detected.code} ({detected.term})" if detected.term else detected.code
     if EXTRACTION_FAILED in ingested.reply:
@@ -463,12 +470,14 @@ async def run_extraction_eval(
     policy's cap."""
     runs_per_item(k, test_set=False, report_k=REPORT_K)  # validates k
     check_eval_database(database_url)
+    if variant in ABLATIONS and split != "dev":
+        raise ValueError("Ablations require the Dev Set")
     present, skipped = with_pdfs(labels, syllabi, split, load_labels, lock)
     digest = locked_digest(labels, lock) if split == "test" else None
     if not present:
         return None
     settings = get_settings()
-    if variant not in VARIANTS:
+    if variant not in VARIANTS + ABLATIONS:
         raise ValueError(f"Unknown variant {variant}")
     offline = variant == "regex"
     model = "none" if offline else HAIKU if variant == "haiku" else settings.llm_model
@@ -507,6 +516,7 @@ async def run_extraction_eval(
                             pdf=syllabi / item["pdf"],
                             now=now,
                             owners=owners,
+                            term_dating=variant != "no-term-dating",
                         )
                     except Exception as exc:  # one broken syllabus must not end the run
                         extracted[str(item["id"])] = _Extracted(error=type(exc).__name__)
