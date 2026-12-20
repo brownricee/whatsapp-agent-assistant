@@ -165,6 +165,11 @@ async def test_a_run_ingests_each_syllabus_scores_it_and_writes_results(
     ]
     assert (detail["split"], detail["repeat"]) == (split, 0)
     assert detail["detected_course"] == "CS 429 (Fall 2026)"
+    # Miss, extra and date mismatch on one syllabus still contribute just one failure.
+    assert detail["category"] == "extraction-miss"
+    assert aggregate["failure_categories"]["extraction-miss"] == 1
+    assert sum(aggregate["failure_categories"].values()) == 1
+    assert "| extraction-miss | 1 |" in summary
     assert detail["error"] is None
     assert detail["deadlines"]["matched"] == 1
     assert {(x["title"], x["day"]) for x in detail["deadlines"]["extracted"]} == {

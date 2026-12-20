@@ -69,6 +69,7 @@ from app.db.models import AgentRun, AgentRunKind, Direction, Message, MessageSta
 from app.worker import LLM_TIMEOUT_SECONDS
 from evals.clock import FROZEN_NOW
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
+from evals.failures import failure_counts, failure_table
 from evals.fake_calendar import FakeCalendar
 from evals.harness import (
     EVALS,
@@ -94,6 +95,7 @@ from evals.tool_calls.scoring import (
     Prediction,
     RepeatedScore,
     ToolCall,
+    failure_category,
     score,
     state_changing_tools,
 )
@@ -395,10 +397,12 @@ def _write_results(
     results_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split)
+    counts = failure_counts(d["category"] for d in details)
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(
             result, split=split, run_date=run_date, model=model, label=label, cost=cost
-        ),
+        )
+        + failure_table(counts),
         encoding="utf-8",
     )
     estimates = result.estimates()
@@ -410,6 +414,7 @@ def _write_results(
 
     aggregate = {
         "eval": EVAL_NAME,
+        "failure_categories": counts,
         "split": split,
         "date": run_date.isoformat(),
         **({"label": label} if label else {}),
@@ -522,6 +527,9 @@ async def run_tool_call_eval(
             details.append(
                 {
                     "id": item_score.id,
+                    "category": failure_category(
+                        item_score, prediction, run.expected[item_score.id]
+                    ),
                     "repeat": repeat,
                     "message": item["message"],
                     "scored_response": run.scored_at.get(item_score.id),

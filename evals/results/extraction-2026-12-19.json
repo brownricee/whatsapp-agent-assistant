@@ -162,5 +162,16 @@
         true
       ]
     }
+  },
+  "failure_categories": {
+    "wrong-tool": 0,
+    "ask-vs-act": 0,
+    "date-resolution": 0,
+    "entity-resolution": 0,
+    "harmful-extra-call": 0,
+    "extraction-miss": 1,
+    "extraction-spurious": 0,
+    "scorer-error": 0,
+    "label-error": 0
   }
 }
