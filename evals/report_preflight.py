@@ -8,15 +8,19 @@ whole: a lock mismatch, an empty tool-call set or a missing label file or PDF fa
 No database, no API call: it touches nothing. A failure exits non-zero, so make stops.
 """
 
+import json
+import os
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from app.core.config import get_settings
+from evals.comparison import Report, compare_reports
 from evals.cost import COST_POLICY, CostPolicy, PlannedRun
 from evals.extraction.runner import EVAL_NAME as EXTRACTION
 from evals.extraction.runner import REPORT_K as EXTRACTION_K
 from evals.extraction.runner import load_labels
-from evals.harness import PRIVATE_SYLLABI
-from evals.splits import LOCK, TEST_LABELS, TEST_TOOLS, load_split, with_pdfs
+from evals.harness import PRIVATE_SYLLABI, RESULTS, run_date
+from evals.splits import LOCK, TEST_LABELS, TEST_TOOLS, load_split, result_stem, with_pdfs
 from evals.tool_calls.runner import EVAL_NAME as TOOL_CALLS
 from evals.tool_calls.runner import REPORT_K as TOOL_CALL_K
 from evals.tool_calls.runner import load_dataset
@@ -55,7 +59,39 @@ def report_estimate(
     return cost.check(runs, model=get_settings().llm_model)
 
 
+def read_report(directory: Path, day: date) -> Report:
+    results = []
+    for name, k in ((TOOL_CALLS, TOOL_CALL_K), (EXTRACTION, EXTRACTION_K)):
+        path = directory / f"{result_stem(name, day, 'test')}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if (data["eval"], data["split"], data["date"], data["k"]) != (
+            name,
+            "test",
+            day.isoformat(),
+            k,
+        ):
+            raise ValueError(f"Expected a full Test Set report in {path}")
+        results.append(data)
+    return results[0], results[1]
+
+
+def comparison_date(today: date) -> date | None:
+    if not (value := os.getenv("EVAL_COMPARE")):
+        return None
+    day = date.fromisoformat(value)
+    if day >= today:
+        raise ValueError("EVAL_COMPARE must name an earlier report date")
+    return day
+
+
+def comparison_summary(directory: Path, before: date, after: date) -> str:
+    verdict = compare_reports(read_report(directory, before), read_report(directory, after))
+    return f"## Test Set comparison of {after} against {before}\n\n{verdict}\n"
+
+
 def main() -> None:
+    if day := comparison_date(run_date(datetime.now(UTC))):
+        read_report(RESULTS, day)
     estimate = report_estimate()
     print(
         f"Report preflight: estimated ${estimate:.2f}, within the ${COST_POLICY.cap_usd:.2f} "
