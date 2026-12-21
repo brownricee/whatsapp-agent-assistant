@@ -598,3 +598,11 @@ The labels are in the gitignored `private/datasets/extraction.test.json`, the sa
 - **When a syllabus contradicts itself, one source is labelled and the notes name the other.** S W 312's dates in its prose win over its schedule. EDU 325's schedule wins over its table. I B 376's printed "W Oct. 29" is kept as written. INF 384M's Spring grid and notes win over a table left over from a fall semester.
 - **Grading Components are the top-level weighted parts.** Sub-weights inside a part are not separate Grading Components, and points schemes are converted to fractions. ARI 318K's weights are fifteenths and thirds. Grading weights must match within 1e-6, so a model that rounds to four places scores that syllabus's grading as wrong. The scorer was left as it is.
 - **Totals:** 106 Deadlines (0 to 25 per syllabus). N 255D has none, because its dates are only on Canvas. HDO 330 states no grading scheme.
+
+### Blind Astra agreement (#93, 2026-12-21)
+
+The owner chose an independent Astra agent in place of the second human proposed in ADR 0002. This measures AI agreement with owner-approved labels. Human agreement remains unmeasured.
+
+A fresh agent received only the first two PDFs in manifest order and the deadline instructions. A second fresh agent checked the submission against the same packet. Neither received the reference labels. Both had technical access to the checkout. We kept the original judgments, including a recurring two-day difference affecting ten deadlines outside the scorer's one-day tolerance.
+
+Test Set extraction reads the gitignored `private/datasets/extraction.astra.json` beside the reference file. It contains two objects in a JSON array, each with a syllabus ID (`id`) and a `deadlines` list in the reference format. The scorer treats Astra as predictions and the locked labels as ground truth. Each report scores the same submission once, regardless of model repeats. Only matched deadlines enter date-exact. The [offline report](evals/results/extraction-2026-12-21-test-regex.md) includes both pooled and per-syllabus estimates.

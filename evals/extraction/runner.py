@@ -318,16 +318,45 @@ def _interval_json(interval: Interval | None) -> dict[str, float] | None:
     return None if interval is None else asdict(interval)
 
 
+def _astra_agreement(path: Path, owners: dict[str, list[DeadlineItem]]) -> DeadlineScore | None:
+    if not path.is_file():
+        return None
+    items = load_labels(path)
+    if len(items) != 2 or any(not isinstance(item.get("deadlines"), list) for item in items):
+        raise ValueError("Expected two Astra deadline lists")
+    blind = {item["id"]: _labelled_deadlines(item) for item in items}
+    if len(blind) != 2 or not blind.keys() <= owners.keys():
+        raise ValueError("Expected two distinct Test Set syllabus IDs for Astra")
+    return score_deadlines({key: owners[key] for key in blind}, blind)
+
+
+def _metric_json(estimates: dict[DeadlineMetric, DeadlineEstimate]) -> dict[str, Any]:
+    return {
+        "pooled": {
+            m: {"value": e.pooled, "interval": _interval_json(e.pooled_interval)}
+            for m, e in estimates.items()
+        },
+        "per_syllabus_mean": {
+            m: {"value": e.per_syllabus_mean, "interval": _interval_json(e.mean_interval)}
+            for m, e in estimates.items()
+        },
+    }
+
+
+def _metric_rows(d: DeadlineScore, estimates: dict[DeadlineMetric, DeadlineEstimate]) -> str:
+    return "".join(
+        f"| {METRIC_NAMES[m]} | {_count_cell(*fraction(d, m))} | "
+        f"{_percent(e.pooled, e.pooled_interval)} | "
+        f"{_percent(e.per_syllabus_mean, e.mean_interval)} |\n"
+        for m, e in estimates.items()
+    )
+
+
 def _summary_markdown(
     result: ExtractionResult, *, split: Split, run_date: date, model: str, cost: float
 ) -> str:
     d, k = result.deadlines, result.k
-    metric_rows = "".join(
-        f"| {METRIC_NAMES[m]} | {_count_cell(*fraction(d, m))} | "
-        f"{_percent(e.pooled, e.pooled_interval)} | "
-        f"{_percent(e.per_syllabus_mean, e.mean_interval)} |\n"
-        for m, e in result.estimates().items()
-    )
+    metric_rows = _metric_rows(d, result.estimates())
     grading_share, grading_interval = result.grading_estimate()
     grading_runs = result.grading_runs
     right = sum(sum(outcomes) for outcomes in grading_runs.values())
@@ -374,6 +403,7 @@ def _write_results(
     result: ExtractionResult,
     details: list[dict[str, Any]],
     model_errors: int,
+    agreement: DeadlineScore | None,
     *,
     split: Split,
     variant: str,
@@ -388,10 +418,38 @@ def _write_results(
     private_dir.mkdir(parents=True, exist_ok=True)
     stem = result_stem(EVAL_NAME, run_date, split, variant)
     counts = failure_counts(d["category"] for d in details)
+    agreement_md = ""
+    agreement_data = {}
+    if agreement is not None:
+        estimates = {
+            m: estimate_deadlines(
+                agreement.per_course, m, seed=result.seed, resamples=result.resamples
+            )
+            for m in DEADLINE_METRICS
+        }
+        agreement_data = {
+            "astra_agreement": {
+                "syllabi": list(agreement.per_course),
+                "k": 1,
+                **_counts(agreement),
+                **_metric_json(estimates),
+            }
+        }
+        agreement_md = (
+            "\n## Blind Astra agreement with owner labels\n\n"
+            "AI labels scored once against the locked owner reference on two Test Set syllabi. "
+            "This does not measure agreement between two people. With only two syllabi, "
+            "bootstrap intervals are descriptive.\n\n"
+            "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n"
+            "|---|---|---|---|\n" + _metric_rows(agreement, estimates)
+        )
+    elif split == "test":
+        agreement_md = "\nAstra agreement unavailable (private labels missing).\n"
     (results_dir / f"{stem}.md").write_text(
         _summary_markdown(result, split=split, run_date=run_date, model=model, cost=cost)
         + f"\nVariant: {variant}\nModel errors: {model_errors}\n"
-        + failure_table(counts),
+        + failure_table(counts)
+        + agreement_md,
         encoding="utf-8",
     )
     d = result.deadlines
@@ -399,6 +457,7 @@ def _write_results(
     grading_share, grading_interval = result.grading_estimate()
     grading_runs = result.grading_runs
     aggregate = {
+        **agreement_data,
         "eval": EVAL_NAME,
         "variant": variant,
         "failure_categories": counts,
@@ -417,14 +476,7 @@ def _write_results(
             "precision": estimates["precision"].pooled,
             "recall": estimates["recall"].pooled,
             "date_exact": estimates["date_exact"].pooled,
-            "pooled": {
-                m: {"value": e.pooled, "interval": _interval_json(e.pooled_interval)}
-                for m, e in estimates.items()
-            },
-            "per_syllabus_mean": {
-                m: {"value": e.per_syllabus_mean, "interval": _interval_json(e.mean_interval)}
-                for m, e in estimates.items()
-            },
+            **_metric_json(estimates),
             # Each syllabus's counts summed, and in each run, for paired comparisons.
             "per_syllabus": {
                 course: {
@@ -482,6 +534,12 @@ async def run_extraction_eval(
     digest = locked_digest(labels, lock) if split == "test" else None
     if not present:
         return None
+    deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
+    agreement = (
+        _astra_agreement(labels.with_name("extraction.astra.json"), deadline_labels)
+        if split == "test"
+        else None
+    )
     if not offline:
         cost.check([PlannedRun(EVAL_NAME, len(present), k, variant=variant)], model=model)
     syllabus_runs: list[dict[str, _Extracted]] = [{} for _ in range(k)]
@@ -528,7 +586,6 @@ async def run_extraction_eval(
             await engine.dispose()
         spent = await owners_cost(database_url, owners, cost.prices)
 
-    deadline_labels = {str(item["id"]): _labelled_deadlines(item) for item in present}
     weight_labels = {str(item["id"]): _labelled_weights(item) for item in present}
     scored = [
         ExtractionRun(
@@ -574,6 +631,7 @@ async def run_extraction_eval(
         result,
         details,
         model_errors,
+        agreement,
         split=split,
         variant=variant,
         dataset_sha256=digest,
