@@ -1,4 +1,8 @@
 {
+  "extraction.test.json": {
+    "sha256": "b10ec62ebee3d4595df43e99b44c1b3bddd4d95ee6dd2b5cdd71151c366675a6",
+    "errata": []
+  },
   "tool_calls.test.jsonl": {
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "errata": []
