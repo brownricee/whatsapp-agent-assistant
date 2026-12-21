@@ -1,5 +1,9 @@
 # Test Set reference correction, 2026-12-21 (#107)
 
+Split: test
+
+Variant: reference-erratum
+
 The [original report](extraction-2026-12-21-test-regex.md) remains the record of the run at commit `60d7969`. The [dated erratum](../datasets/test_set.lock.json) adds 23 recurring assessments to a single syllabus, taking the reference from 106 to 129 deadlines. The extraction file's SHA-256 changed from `b10ec62ebee3d4595df43e99b44c1b3bddd4d95ee6dd2b5cdd71151c366675a6` to `51ef4ea3b5b8b4e24d8a2136805bbbe8c488f3f0290bcf5cc44544c313a0bc5c`. The private archive retains both versions.
 
 Two fresh Astra sessions independently labelled the remaining eight PDFs once each before correction. They received separate copies verified against the manifest and the same neutral instructions. Isolation relied on instructions in a shared checkout. They matched each other on 105 of 110 proposals each. Both identified the recurring series. The source rule and dated calendar supported its inclusion. Conflicting dates and disputed scope remain unchanged pending owner review.
