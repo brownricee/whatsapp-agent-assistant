@@ -22,4 +22,10 @@ The drafting context had technical read access to the entire repository. Isolati
 
 The saved draft contained the messages, prior assistant context, operation and outcome labels, and shared seed and proposal conventions. Integration expanded those conventions into concrete fixtures and histories, distinguished course components, clarified corrections and moved the violin pickup request an hour earlier to avoid a fixture conflict. The shared seed supplies unchanged rows. Dataset unit tests load Dev data internally. The author did not inspect Dev items or results and excluded the tests that read committed scores. No agent evaluation or lock update was performed.
 
-The owner still needs to review each label and contribute original messages before locking.
+## Review and lock (#91)
+
+At the owner's request, an Astra reviewer checked all 150 draft labels and expected end states. The owner reviewed and approved the findings and proposed changes. The item-by-item review was delegated to Astra. This differs from the personal review described in [ADR 0002](adr/0002-eval-protocol.md).
+
+The [locked Test Set](../evals/datasets/tool_calls.test.jsonl) keeps the draft IDs. For 24 calendar and availability calls, the expected day is an ISO date so that a phrase such as “day after tomorrow” cannot pass for “tomorrow” by substring. Astra added three Codex examples covering a conflicting booking, an assignment without a reminder and two consecutive reads. These additions came from the review session outside the original drafting isolation.
+
+The owner supplied 13 messages verbatim. Codex supplied their fixtures, labels and expected end states. An independent Astra reviewer checked the proposal and flagged the Tuesday in owner item 008. The owner approved moving the fixture to October 27 and a separate reviewer verified the correction. The 153 Codex messages and 13 owner messages were locked before any Test Set eval.
