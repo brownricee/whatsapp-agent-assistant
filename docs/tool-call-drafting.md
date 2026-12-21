@@ -29,3 +29,11 @@ At the owner's request, an Astra reviewer checked all 150 draft labels and expec
 The [locked Test Set](../evals/datasets/tool_calls.test.jsonl) keeps the draft IDs. For 24 calendar and availability calls, the expected day is an ISO date so that a phrase such as “day after tomorrow” cannot pass for “tomorrow” by substring. Astra added three Codex examples covering a conflicting booking, an assignment without a reminder and two consecutive reads. These additions came from the review session outside the original drafting isolation.
 
 The owner supplied 13 messages verbatim. Codex supplied their fixtures, labels and expected end states. An independent Astra reviewer checked the proposal and flagged the Tuesday in owner item 008. The owner approved moving the fixture to October 27 and a separate reviewer verified the correction. The 153 Codex messages and 13 owner messages were locked before any Test Set eval.
+
+### Drafting exception for test-codex-151 through test-codex-153
+
+The owner approved keeping these three examples as an exception to ADR 0002. The reviewer had read the original drafts and could inspect the repository, including the seed, tool implementations and scoring rules. The instruction to avoid Dev Set items and results relied on selective reading. The three examples therefore lack the fresh drafting context used for the original 150.
+
+The exact review and drafting prompt was
+
+> Act as the first Astra reviewer for issue #91. Personally review ALL 150 evals/datasets/tool_calls.draft.jsonl messages, contexts, labels and end states for correctness against repo tool semantics, seed, frozen clock and brief, without running any eval or reading Dev items/results. Prepare actual proposed corrected dataset in .scratch/issue-91-proposed.jsonl plus a concise .scratch/issue-91-findings.md for human approval listing corrected IDs, before/after and reasons, uncertain decisions, all reviewed ranges and unchanged dispositions. Also author a few original additional messages with full labels and end states in the proposed file, source codex only, and list them separately for approval. Do not claim owner authorship or approval. Only edit these scratch files and your own scratch helpers, no tracked edits, lock, commits, other agents, or evals. Validate offline if possible. Report completion, findings and limits.
