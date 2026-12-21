@@ -228,7 +228,7 @@ Real measured numbers from the committed summaries in [evals/results](evals/resu
 
 The one miss and two extras come from a single course (M 340L), where the model stored both sections' final exams and the scorer's title rule counted the right one as both a miss and an extra ([DECISIONS.md](DECISIONS.md)). With only five syllabi the intervals are wide.
 
-**Syllabus Q&A** (50 private questions, 2026-12-20). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
+**Syllabus Q&A** (50 private questions, 2026-12-21). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
 
 | Search mode | Hit rate at 5 [95% CI] |
 | --- | --- |
@@ -236,7 +236,7 @@ The one miss and two extras come from a single course (M 340L), where the model 
 | Vector only | 100.0% (50/50) [92.9, 100.0] |
 | Keyword only | 94.0% (47/50) [83.8, 97.9] |
 
-On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 47 correct, 1 partial and 2 wrong by `claude-opus-5-5`. The judge is **not yet validated** against the owner's grades (no Cohen's κ yet, #97), so treat those grades as unconfirmed.
+On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 48 correct, 0 partial and 2 wrong by `claude-opus-5-5`. Against 40 held-out reference grades the judge scored linear weighted Cohen's κ = 1.000 and passed both bias probes, so it meets the acceptance bar (#97). The reference grades come from a separate Claude Opus grader, not a person, and only 3 of the 40 are partial or wrong, so this κ is weak evidence ([DECISIONS.md](DECISIONS.md)).
 
 **Latency and cost** (from the tool-call run's 109 agent messages and the extraction run's 5 ingestions, 2026-12-19).
 

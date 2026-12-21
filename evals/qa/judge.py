@@ -30,12 +30,16 @@ it contradicts the reference.
 - partial: what it says is right but it leaves out part of what the question asks for, or it \
 is right only with a hedge the reference does not need.
 - wrong: it contradicts the reference, answers a different question, says the syllabus does \
-not say when the reference shows it does, or attributes its claim to a section other than the \
-reference's.
+not say when the reference shows it does, or cites a section for its claim when the reference \
+shows that section says something else.
 
 Judge content only. Length, tone, confidence and formatting earn nothing: a longer answer with \
 the same content gets the same grade. Extra detail that does not contradict the reference is \
-fine. Call the grade tool once.
+fine. The same facts in equivalent terms count as given: for example, a grade's lower cutoff \
+together with the next grade's cutoff gives its range. Citing a different section from the \
+reference's is not wrong by itself, since a syllabus can state a rule in more than one place; \
+it is wrong only when the reference shows the cited section does not say it. Call the grade \
+tool once.
 """
 
 GRADE_TOOL: ToolParam = {
