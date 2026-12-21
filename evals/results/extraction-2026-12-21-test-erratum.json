@@ -1,0 +1,447 @@
+{
+  "date": "2026-12-21",
+  "split": "test",
+  "variant": "reference-erratum",
+  "issue": 107,
+  "baseline_commit": "60d7969",
+  "bootstrap": {
+    "seed": 80,
+    "resamples": 10000,
+    "unit": "syllabus",
+    "confidence": 0.95
+  },
+  "reference_sha256": {
+    "before": "b10ec62ebee3d4595df43e99b44c1b3bddd4d95ee6dd2b5cdd71151c366675a6",
+    "after": "51ef4ea3b5b8b4e24d8a2136805bbbe8c488f3f0290bcf5cc44544c313a0bc5c"
+  },
+  "original_astra": {
+    "n": 2,
+    "k": 1,
+    "before": {
+      "counts": {
+        "matched": 7,
+        "labelled": 21,
+        "predicted": 27,
+        "exact": 7
+      },
+      "metrics": {
+        "precision": {
+          "pooled": 0.25925925925925924,
+          "pooled_interval": {
+            "low": 0.15789473684210525,
+            "high": 0.5
+          },
+          "per_syllabus_mean": 0.32894736842105265,
+          "mean_interval": {
+            "low": 0.15789473684210525,
+            "high": 0.5
+          }
+        },
+        "recall": {
+          "pooled": 0.3333333333333333,
+          "pooled_interval": {
+            "low": 0.1875,
+            "high": 0.8
+          },
+          "per_syllabus_mean": 0.49375,
+          "mean_interval": {
+            "low": 0.1875,
+            "high": 0.8
+          }
+        },
+        "date_exact": {
+          "pooled": 1.0,
+          "pooled_interval": {
+            "low": 1.0,
+            "high": 1.0
+          },
+          "per_syllabus_mean": 1.0,
+          "mean_interval": {
+            "low": 1.0,
+            "high": 1.0
+          }
+        }
+      }
+    },
+    "after": {
+      "counts": {
+        "matched": 7,
+        "labelled": 21,
+        "predicted": 27,
+        "exact": 7
+      },
+      "metrics": {
+        "precision": {
+          "pooled": 0.25925925925925924,
+          "pooled_interval": {
+            "low": 0.15789473684210525,
+            "high": 0.5
+          },
+          "per_syllabus_mean": 0.32894736842105265,
+          "mean_interval": {
+            "low": 0.15789473684210525,
+            "high": 0.5
+          }
+        },
+        "recall": {
+          "pooled": 0.3333333333333333,
+          "pooled_interval": {
+            "low": 0.1875,
+            "high": 0.8
+          },
+          "per_syllabus_mean": 0.49375,
+          "mean_interval": {
+            "low": 0.1875,
+            "high": 0.8
+          }
+        },
+        "date_exact": {
+          "pooled": 1.0,
+          "pooled_interval": {
+            "low": 1.0,
+            "high": 1.0
+          },
+          "per_syllabus_mean": 1.0,
+          "mean_interval": {
+            "low": 1.0,
+            "high": 1.0
+          }
+        }
+      }
+    }
+  },
+  "blind_astra": {
+    "n": 8,
+    "k": 1,
+    "session_1": {
+      "before": {
+        "counts": {
+          "matched": 66,
+          "labelled": 85,
+          "predicted": 110,
+          "exact": 66
+        },
+        "metrics": {
+          "precision": {
+            "pooled": 0.6,
+            "pooled_interval": {
+              "low": 0.2926829268292683,
+              "high": 0.8956521739130435
+            },
+            "per_syllabus_mean": 0.6670329670329671,
+            "mean_interval": {
+              "low": 0.4115384615384616,
+              "high": 0.9005494505494506
+            }
+          },
+          "recall": {
+            "pooled": 0.7764705882352941,
+            "pooled_interval": {
+              "low": 0.5257731958762888,
+              "high": 0.971830985915493
+            },
+            "per_syllabus_mean": 0.8039097744360902,
+            "mean_interval": {
+              "low": 0.5896240601503759,
+              "high": 0.9642857142857144
+            }
+          },
+          "date_exact": {
+            "pooled": 1.0,
+            "pooled_interval": {
+              "low": 1.0,
+              "high": 1.0
+            },
+            "per_syllabus_mean": 1.0,
+            "mean_interval": {
+              "low": 1.0,
+              "high": 1.0
+            }
+          }
+        }
+      },
+      "after": {
+        "counts": {
+          "matched": 89,
+          "labelled": 108,
+          "predicted": 110,
+          "exact": 89
+        },
+        "metrics": {
+          "precision": {
+            "pooled": 0.8090909090909091,
+            "pooled_interval": {
+              "low": 0.5799999999999998,
+              "high": 0.9743589743589742
+            },
+            "per_syllabus_mean": 0.7934065934065934,
+            "mean_interval": {
+              "low": 0.5796703296703296,
+              "high": 0.9571428571428571
+            }
+          },
+          "recall": {
+            "pooled": 0.8240740740740741,
+            "pooled_interval": {
+              "low": 0.588886292834891,
+              "high": 0.9829059829059827
+            },
+            "per_syllabus_mean": 0.8039097744360902,
+            "mean_interval": {
+              "low": 0.5896240601503759,
+              "high": 0.9642857142857144
+            }
+          },
+          "date_exact": {
+            "pooled": 1.0,
+            "pooled_interval": {
+              "low": 1.0,
+              "high": 1.0
+            },
+            "per_syllabus_mean": 1.0,
+            "mean_interval": {
+              "low": 1.0,
+              "high": 1.0
+            }
+          }
+        }
+      }
+    },
+    "session_2": {
+      "before": {
+        "counts": {
+          "matched": 66,
+          "labelled": 85,
+          "predicted": 110,
+          "exact": 66
+        },
+        "metrics": {
+          "precision": {
+            "pooled": 0.6,
+            "pooled_interval": {
+              "low": 0.29245283018867924,
+              "high": 0.9091414141414141
+            },
+            "per_syllabus_mean": 0.6686813186813187,
+            "mean_interval": {
+              "low": 0.41025641025641024,
+              "high": 0.9093795787545789
+            }
+          },
+          "recall": {
+            "pooled": 0.7764705882352941,
+            "pooled_interval": {
+              "low": 0.5134805537244561,
+              "high": 0.990909090909091
+            },
+            "per_syllabus_mean": 0.8057142857142857,
+            "mean_interval": {
+              "low": 0.58375,
+              "high": 0.96875
+            }
+          },
+          "date_exact": {
+            "pooled": 1.0,
+            "pooled_interval": {
+              "low": 1.0,
+              "high": 1.0
+            },
+            "per_syllabus_mean": 1.0,
+            "mean_interval": {
+              "low": 1.0,
+              "high": 1.0
+            }
+          }
+        }
+      },
+      "after": {
+        "counts": {
+          "matched": 89,
+          "labelled": 108,
+          "predicted": 110,
+          "exact": 89
+        },
+        "metrics": {
+          "precision": {
+            "pooled": 0.8090909090909091,
+            "pooled_interval": {
+              "low": 0.5714285714285714,
+              "high": 0.9830508474576272
+            },
+            "per_syllabus_mean": 0.795054945054945,
+            "mean_interval": {
+              "low": 0.5750000000000001,
+              "high": 0.9642857142857144
+            }
+          },
+          "recall": {
+            "pooled": 0.8240740740740741,
+            "pooled_interval": {
+              "low": 0.5823571428571428,
+              "high": 0.9933333333333332
+            },
+            "per_syllabus_mean": 0.8057142857142857,
+            "mean_interval": {
+              "low": 0.58375,
+              "high": 0.96875
+            }
+          },
+          "date_exact": {
+            "pooled": 1.0,
+            "pooled_interval": {
+              "low": 1.0,
+              "high": 1.0
+            },
+            "per_syllabus_mean": 1.0,
+            "mean_interval": {
+              "low": 1.0,
+              "high": 1.0
+            }
+          }
+        }
+      }
+    },
+    "between_sessions": {
+      "counts": {
+        "matched": 105,
+        "labelled": 110,
+        "predicted": 110,
+        "exact": 105
+      },
+      "metrics": {
+        "precision": {
+          "pooled": 0.9545454545454546,
+          "pooled_interval": {
+            "low": 0.8873239436619718,
+            "high": 0.9934210526315791
+          },
+          "per_syllabus_mean": 0.9104395604395604,
+          "mean_interval": {
+            "low": 0.7637362637362638,
+            "high": 0.99375
+          }
+        },
+        "recall": {
+          "pooled": 0.9545454545454546,
+          "pooled_interval": {
+            "low": 0.8873239436619718,
+            "high": 0.9934210526315791
+          },
+          "per_syllabus_mean": 0.9104395604395604,
+          "mean_interval": {
+            "low": 0.7637362637362638,
+            "high": 0.99375
+          }
+        },
+        "date_exact": {
+          "pooled": 1.0,
+          "pooled_interval": {
+            "low": 1.0,
+            "high": 1.0
+          },
+          "per_syllabus_mean": 1.0,
+          "mean_interval": {
+            "low": 1.0,
+            "high": 1.0
+          }
+        }
+      }
+    }
+  },
+  "regex": {
+    "n": 10,
+    "k": 3,
+    "before": {
+      "counts": {
+        "matched": 6,
+        "labelled": 318,
+        "predicted": 48,
+        "exact": 6
+      },
+      "metrics": {
+        "precision": {
+          "pooled": 0.125,
+          "pooled_interval": {
+            "low": 0.0,
+            "high": 0.44444444444444436
+          },
+          "per_syllabus_mean": 0.125,
+          "mean_interval": {
+            "low": 0.0,
+            "high": 0.4
+          }
+        },
+        "recall": {
+          "pooled": 0.018867924528301886,
+          "pooled_interval": {
+            "low": 0.0,
+            "high": 0.0547945205479452
+          },
+          "per_syllabus_mean": 0.010582010582010581,
+          "mean_interval": {
+            "low": 0.0,
+            "high": 0.03571428571428571
+          }
+        },
+        "date_exact": {
+          "pooled": 1.0,
+          "pooled_interval": {
+            "low": 1.0,
+            "high": 1.0
+          },
+          "per_syllabus_mean": 1.0,
+          "mean_interval": {
+            "low": 1.0,
+            "high": 1.0
+          }
+        }
+      }
+    },
+    "after": {
+      "counts": {
+        "matched": 6,
+        "labelled": 387,
+        "predicted": 48,
+        "exact": 6
+      },
+      "metrics": {
+        "precision": {
+          "pooled": 0.125,
+          "pooled_interval": {
+            "low": 0.0,
+            "high": 0.44444444444444436
+          },
+          "per_syllabus_mean": 0.125,
+          "mean_interval": {
+            "low": 0.0,
+            "high": 0.4
+          }
+        },
+        "recall": {
+          "pooled": 0.015503875968992248,
+          "pooled_interval": {
+            "low": 0.0,
+            "high": 0.04807981927710843
+          },
+          "per_syllabus_mean": 0.010582010582010581,
+          "mean_interval": {
+            "low": 0.0,
+            "high": 0.03571428571428571
+          }
+        },
+        "date_exact": {
+          "pooled": 1.0,
+          "pooled_interval": {
+            "low": 1.0,
+            "high": 1.0
+          },
+          "per_syllabus_mean": 1.0,
+          "mean_interval": {
+            "low": 1.0,
+            "high": 1.0
+          }
+        }
+      }
+    }
+  }
+}

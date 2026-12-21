@@ -489,3 +489,62 @@ async def test_failed_model_call_preserves_diagnostics_and_refuses_scores(
     stem = f"extraction-{RUN_DATE}"
     assert json.loads((tmp_path / f"{stem}.json").read_text())["model_errors"] == 2
     assert "Model errors: 2" in (tmp_path / f"{stem}.md").read_text()
+
+
+async def test_astra_agreement_scores_only_two_blind_syllabi_once(tmp_path: Path) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    first = LABELS[0]
+    second = dict(first, id="second", deadlines=first["deadlines"][:1])
+    _lock_as_test_set(labels, lock, [first, second, dict(first, id="third")])
+    blind = [
+        {"id": "second", "deadlines": [dict(second["deadlines"][0], date="2026-09-12")]},
+        {"id": first["id"], "deadlines": first["deadlines"][:1]},
+    ]
+    (tmp_path / "extraction.astra.json").write_text(json.dumps(blind))
+    await run_extraction_eval(
+        database_url="postgresql://localhost/offline_eval",
+        labels=labels,
+        split="test",
+        lock=lock,
+        syllabi=syllabi,
+        results_dir=tmp_path,
+        private_dir=tmp_path / "private",
+        run_date=RUN_DATE,
+        now=NOW,
+        variant="regex",
+        k=3,
+    )
+    stem = tmp_path / f"extraction-{RUN_DATE}-test-regex"
+    agreement = json.loads(stem.with_suffix(".json").read_text())["astra_agreement"]
+    assert agreement["k"] == 1
+    assert agreement["predicted"] == 2
+    assert agreement["pooled"]["precision"]["value"] == 1
+    assert agreement["pooled"]["recall"]["value"] == 2 / 3
+    assert agreement["pooled"]["date_exact"]["value"] == 0.5
+    assert agreement["per_syllabus_mean"]["recall"]["value"] == 0.75
+    summary = stem.with_suffix(".md").read_text(encoding="utf-8")
+    assert "Astra" in summary and "66.7% (2/3)" in summary
+    assert "Homework" not in summary
+
+
+@pytest.mark.parametrize("other", ["cs429-fall2026", "unknown"])
+async def test_astra_agreement_requires_two_distinct_test_ids(tmp_path: Path, other: str) -> None:
+    labels, syllabi = _inputs(tmp_path)
+    lock = tmp_path / "lock.json"
+    _lock_as_test_set(labels, lock, LABELS[:1])
+    blind = [LABELS[0], dict(LABELS[0], id=other)]
+    (tmp_path / "extraction.astra.json").write_text(json.dumps(blind))
+    with pytest.raises(ValueError, match="two distinct Test Set"):
+        await run_extraction_eval(
+            database_url="postgresql://localhost/offline_eval",
+            labels=labels,
+            split="test",
+            lock=lock,
+            syllabi=syllabi,
+            results_dir=tmp_path,
+            private_dir=tmp_path / "private",
+            run_date=RUN_DATE,
+            now=NOW,
+            variant="regex",
+        )
