@@ -6,6 +6,8 @@ Two fresh Astra sessions independently labelled the remaining eight PDFs once ea
 
 ## Same predictions scored against both references
 
+The [aggregate JSON](extraction-2026-12-21-test-erratum.json) includes counts and intervals for both references. Each new session still has 19 same-day pairs rejected on title or type and two additional proposals awaiting a scope decision.
+
 | Sample | Reference | Pooled precision | Pooled recall | Exact among matches |
 |---|---|---|---|---|
 | Original Astra, two syllabi | Both | 7/27 (25.9%) | 7/21 (33.3%) | 7/7 |
