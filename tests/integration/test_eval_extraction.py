@@ -517,6 +517,8 @@ async def test_astra_agreement_scores_only_two_blind_syllabi_once(tmp_path: Path
     )
     stem = tmp_path / f"extraction-{RUN_DATE}-test-regex"
     agreement = json.loads(stem.with_suffix(".json").read_text())["astra_agreement"]
+    assert agreement["k"] == 1
+    assert agreement["predicted"] == 2
     assert agreement["pooled"]["precision"]["value"] == 1
     assert agreement["pooled"]["recall"]["value"] == 2 / 3
     assert agreement["pooled"]["date_exact"]["value"] == 0.5

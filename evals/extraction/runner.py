@@ -343,8 +343,10 @@ def _metric_json(estimates: dict[DeadlineMetric, DeadlineEstimate]) -> dict[str,
     }
 
 
-def _metric_rows(d: DeadlineScore, estimates: dict[DeadlineMetric, DeadlineEstimate]) -> str:
-    return "".join(
+def _metric_table(d: DeadlineScore, estimates: dict[DeadlineMetric, DeadlineEstimate]) -> str:
+    return (
+        "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n|---|---|---|---|\n"
+    ) + "".join(
         f"| {METRIC_NAMES[m]} | {_count_cell(*fraction(d, m))} | "
         f"{_percent(e.pooled, e.pooled_interval)} | "
         f"{_percent(e.per_syllabus_mean, e.mean_interval)} |\n"
@@ -356,7 +358,7 @@ def _summary_markdown(
     result: ExtractionResult, *, split: Split, run_date: date, model: str, cost: float
 ) -> str:
     d, k = result.deadlines, result.k
-    metric_rows = _metric_rows(d, result.estimates())
+    metric_rows = _metric_table(d, result.estimates())
     grading_share, grading_interval = result.grading_estimate()
     grading_runs = result.grading_runs
     right = sum(sum(outcomes) for outcomes in grading_runs.values())
@@ -384,8 +386,6 @@ def _summary_markdown(
         "\n"
         f"{cost_line(cost)}"
         "\n"
-        "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n"
-        "|---|---|---|---|\n"
         f"{metric_rows}"
         f"| Grading weights all correct | {share(right, k * len(grading_runs))} | - | "
         f"{_percent(grading_share, grading_interval)} |\n"
@@ -439,9 +439,7 @@ def _write_results(
             "\n## Blind Astra agreement with owner labels\n\n"
             "AI labels scored once against the locked owner reference on two Test Set syllabi. "
             "This does not measure agreement between two people. With only two syllabi, "
-            "bootstrap intervals are descriptive.\n\n"
-            "| Metric | Counts | Pooled [95% CI] | Per syllabus [95% CI] |\n"
-            "|---|---|---|---|\n" + _metric_rows(agreement, estimates)
+            "bootstrap intervals are descriptive.\n\n" + _metric_table(agreement, estimates)
         )
     elif split == "test":
         agreement_md = "\nAstra agreement unavailable (private labels missing).\n"
