@@ -236,7 +236,7 @@ The one miss and two extras come from a single course (M 340L), where the model 
 | Vector only | 100.0% (50/50) [92.9, 100.0] |
 | Keyword only | 94.0% (47/50) [83.8, 97.9] |
 
-On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 48 correct, 0 partial and 2 wrong by `claude-opus-5-5`. Against 40 held-out reference grades the judge scored linear weighted Cohen's κ = 1.000 and passed both bias probes, so it meets the acceptance bar (#97). The reference grades come from a separate Claude Opus grader, not a person, and only 3 of the 40 are partial or wrong, so this κ is weak evidence ([DECISIONS.md](DECISIONS.md)).
+On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 48 correct, 1 partial and 1 wrong by `claude-opus-5-5`. On the 40 graded answers kept for measuring the judge, it scored linear weighted Cohen's κ = 0.820 (1.000 on an earlier run with the same inputs) and passed both bias probes, so it meets the acceptance bar (#97). The reference grades come from a separate Claude Opus grader, not a person, and only 3 of the 40 are partial or wrong, so this κ is weak evidence ([DECISIONS.md](DECISIONS.md)).
 
 **Latency and cost** (from the tool-call run's 109 agent messages and the extraction run's 5 ingestions, 2026-12-19).
 

@@ -11,7 +11,7 @@ and the split is made before anyone grades, so grades cannot steer it.
 
 ``python -m evals.qa.grading_pack build`` writes the blind pack (question, reference and answer,
 never a judge grade) from runner detail files. ``python -m evals.qa.grading_pack owner`` writes
-the owner-grades file from the pack and a ``{id: grade}`` JSON object.
+the owner-grades file from the pack, a ``{id: grade}`` JSON object and who graded (``--grader``).
 """
 
 import argparse
@@ -21,18 +21,16 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import TypeAdapter
 
-from evals.qa.judge import OwnerGrade
+from evals.qa.judge import OwnerGrade, Split
 from evals.qa.runner import judge_reference
 
 TOTAL = 60
 TUNE = 20
 SEED = 97  # #97: fixed so the pack and its split are reproducible
-
-type Split = Literal["tune", "measure"]
 
 
 @dataclass(frozen=True)
@@ -81,9 +79,9 @@ def choose(
 
 
 def owner_rows(
-    chosen: Sequence[tuple[PackItem, Split]], grades: Mapping[str, str]
+    chosen: Sequence[tuple[PackItem, Split]], grades: Mapping[str, str], *, grader: str
 ) -> list[dict[str, Any]]:
-    """The owner-grades file's rows: every chosen answer with its split and grade."""
+    """The owner-grades file's rows: every chosen answer with its split, grade and grader."""
     ids = {item.id for item, _ in chosen}
     if set(grades) != ids:
         missing, extra = sorted(ids - set(grades)), sorted(set(grades) - ids)
@@ -94,6 +92,7 @@ def owner_rows(
             "split": split,
             "item": {"question": item.question, "reference": item.reference, "answer": item.answer},
             "owner": grades[item.id],
+            "grader": grader,
         }
         for item, split in chosen
     ]
@@ -102,7 +101,7 @@ def owner_rows(
 
 
 def _read_answers(
-    details: Path, questions: Mapping[str, dict[str, Any]], droppable: bool
+    details: Path, questions: Mapping[str, dict[str, Any]], *, droppable: bool
 ) -> list[PackItem]:
     items = []
     for line in details.read_text(encoding="utf-8").splitlines():
@@ -135,14 +134,15 @@ def main() -> None:
     owner.add_argument("--pack", type=Path, required=True)
     owner.add_argument("--grades", type=Path, required=True)
     owner.add_argument("--out", type=Path, required=True)
+    owner.add_argument("--grader", required=True, help="who gave the grades, e.g. owner")
     args = parser.parse_args()
 
     if args.command == "build":
         questions = {
             q["id"]: q for path in args.questions for q in json.loads(path.read_text("utf-8"))
         }
-        items = _read_answers(args.older, questions, True) + _read_answers(
-            args.newer, questions, False
+        items = _read_answers(args.older, questions, droppable=True) + _read_answers(
+            args.newer, questions, droppable=False
         )
         pack = [{**asdict(item), "split": split} for item, split in choose(items)]
         args.out.write_text(json.dumps(pack, indent=2, ensure_ascii=False) + "\n", "utf-8")
@@ -151,7 +151,7 @@ def main() -> None:
     chosen = [
         (PackItem(**{k: v for k, v in row.items() if k != "split"}), row["split"]) for row in pack
     ]
-    rows = owner_rows(chosen, json.loads(args.grades.read_text("utf-8")))
+    rows = owner_rows(chosen, json.loads(args.grades.read_text("utf-8")), grader=args.grader)
     args.out.write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", "utf-8")
 
 

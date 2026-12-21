@@ -109,12 +109,19 @@ class Answer:
     answer: str
 
 
+type Split = Literal["tune", "measure"]
+
+
 @dataclass(frozen=True)
 class OwnerGrade:
+    """One hand-graded answer. ``owner`` is the reference grade; ``grader`` says who gave it
+    (the owner unless the row says otherwise), and every results file names it."""
+
     id: str
-    split: Literal["tune", "measure"]
+    split: Split
     item: Answer
     owner: Grade
+    grader: str = "owner"
 
 
 @dataclass(frozen=True)
@@ -244,9 +251,11 @@ class Judge:
         )
         result = await self.validate(rows)
         score, probes = result.agreement, result.probes
+        graders = sorted({row.grader for row in rows if row.split == "measure"})
         judge = {
             "measured": True,
             "n": 40,
+            "graders": graders,
             **asdict(score),
             "accepted": result.accepted,
             "probes": {
@@ -259,9 +268,9 @@ class Judge:
         lines = [
             summary.rstrip(),
             f"Linear weighted κ = {kappa} (n = 40). Judge accepted = {result.accepted}. Measured "
-            "afresh on the owner's 40 graded answers, not on this run's.",
+            f"afresh on 40 answers graded by {', '.join(graders)}, not on this run's.",
             "",
-            "| Owner / judge | wrong | partial | correct |",
+            "| Reference / judge | wrong | partial | correct |",
             "|---|---:|---:|---:|",
             *[
                 f"| {a} | " + " | ".join(str(row[b]) for b in Grade) + " |"

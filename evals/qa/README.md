@@ -30,8 +30,9 @@ results files. Until the file exists, the results record κ as null and say why.
 grades for decisions only when `judge.accepted` is true.
 
 `python -m evals.qa.grading_pack build` makes the blind pack and its seeded split from runner
-detail files; `python -m evals.qa.grading_pack owner` turns the pack and a `{id: grade}` object
-into `qa-owner.json`. The current grades and verdict are in DECISIONS.md (#97).
+detail files. `python -m evals.qa.grading_pack owner` turns the pack and a `{id: grade}` object
+into `qa-owner.json` and records who graded (`--grader`), which every results file names. The
+current grades and verdict are in DECISIONS.md (#97).
 
-Run `python -m pytest tests/unit/test_eval_qa.py tests/unit/test_eval_qa_hits.py` for offline
-examples, and `tests/integration/test_eval_qa.py` for a scripted end-to-end run.
+Run `python -m pytest tests/unit/test_eval_qa.py tests/unit/test_eval_qa_hits.py
+tests/unit/test_eval_qa_pack.py` for offline examples, and `tests/integration/test_eval_qa.py` for a scripted end-to-end run.

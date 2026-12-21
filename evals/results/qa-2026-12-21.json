@@ -37,18 +37,18 @@
     }
   },
   "answers": {
-    "wrong": 2,
-    "partial": 0,
+    "wrong": 1,
+    "partial": 1,
     "correct": 48
   },
   "answer_intervals": {
     "wrong": {
-      "low": 0.011038884327619805,
-      "high": 0.1346009068750702
+      "low": 0.003539259271646236,
+      "high": 0.10495443589637815
     },
     "partial": {
-      "low": 6.938893903907228e-18,
-      "high": 0.07134759913335872
+      "low": 0.003539259271646236,
+      "high": 0.10495443589637815
     },
     "correct": {
       "low": 0.8653990931249297,
@@ -60,6 +60,9 @@
     "prompt_sha256": "3053d7b383b8b3282183b9d421582179e54859a6b9db306c961bd1e01723d301",
     "measured": true,
     "n": 40,
+    "graders": [
+      "a blind claude-opus-5-5 subagent (not the owner)"
+    ],
     "matrix": {
       "wrong": {
         "wrong": 2,
@@ -72,12 +75,12 @@
         "correct": 0
       },
       "correct": {
-        "wrong": 0,
+        "wrong": 1,
         "partial": 0,
-        "correct": 37
+        "correct": 36
       }
     },
-    "kappa": 1.0,
+    "kappa": 0.8198198198198199,
     "accepted": true,
     "probes": {
       "short": "partial",

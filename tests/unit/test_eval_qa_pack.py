@@ -54,9 +54,9 @@ def test_choose_is_fixed_by_its_seed() -> None:
 def test_owner_rows_load_as_owner_grades() -> None:
     chosen = choose(_pool(), seed=97)
     grades = {item.id: "partial" if split == "tune" else "correct" for item, split in chosen}
-    rows = owner_rows(chosen, grades)
+    rows = owner_rows(chosen, grades, grader="owner")
     loaded = TypeAdapter(list[OwnerGrade]).validate_python(rows)
-    assert loaded[0].id == chosen[0][0].id
+    assert loaded[0].id == chosen[0][0].id and loaded[0].grader == "owner"
     assert rows[0]["item"] == {"question": "q", "reference": "r", "answer": "a"}
     assert sum(row["split"] == "tune" and row["owner"] == "partial" for row in rows) == 20
 
@@ -65,8 +65,8 @@ def test_owner_rows_refuse_missing_extra_or_unknown_grades() -> None:
     chosen = choose(_pool(), seed=97)
     grades = {item.id: "correct" for item, _ in chosen}
     with pytest.raises(ValueError, match="missing"):
-        owner_rows(chosen, dict(list(grades.items())[1:]))
+        owner_rows(chosen, dict(list(grades.items())[1:]), grader="owner")
     with pytest.raises(ValueError, match="extra"):
-        owner_rows(chosen, {**grades, "nope": "wrong"})
+        owner_rows(chosen, {**grades, "nope": "wrong"}, grader="owner")
     with pytest.raises(ValidationError):
-        owner_rows(chosen, {**grades, chosen[0][0].id: "mostly right"})
+        owner_rows(chosen, {**grades, chosen[0][0].id: "mostly right"}, grader="owner")
