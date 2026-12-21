@@ -146,6 +146,11 @@ def _cited(reference: Reference) -> str:
     return reference.section if reference.section is not None else f"p. {reference.page}"
 
 
+def judge_reference(item: dict[str, Any]) -> str:
+    """The reference the judge grades against: the question's answer and where it is."""
+    return f"{item['answer']} (Syllabus section: {_cited(_reference(item))})"
+
+
 async def _new_owner(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
     async with sessions() as session, session.begin():
         user = User(
@@ -498,7 +503,7 @@ async def run_qa_eval(
                 )
                 answer = Answer(
                     item["question"],
-                    f"{item['answer']} (Syllabus section: {_cited(reference)})",
+                    judge_reference(item),
                     reply or "",
                 )
                 grades[str(item["id"])] = (

@@ -1,0 +1,93 @@
+{
+  "eval": "qa",
+  "split": "dev",
+  "date": "2026-12-21",
+  "model": "claude-sonnet-5-5",
+  "judge_model": "claude-opus-5-5",
+  "k": 1,
+  "questions": 50,
+  "skipped": [],
+  "hit_rate_at_5": {
+    "hybrid": {
+      "hits": 48,
+      "questions": 50,
+      "rate": 0.96,
+      "interval": {
+        "low": 0.8653990931249297,
+        "high": 0.9889611156723802
+      }
+    },
+    "vector": {
+      "hits": 50,
+      "questions": 50,
+      "rate": 1.0,
+      "interval": {
+        "low": 0.9286524008666414,
+        "high": 1.0
+      }
+    },
+    "keyword": {
+      "hits": 47,
+      "questions": 50,
+      "rate": 0.94,
+      "interval": {
+        "low": 0.8378290831116182,
+        "high": 0.979385029651026
+      }
+    }
+  },
+  "answers": {
+    "wrong": 1,
+    "partial": 1,
+    "correct": 48
+  },
+  "answer_intervals": {
+    "wrong": {
+      "low": 0.003539259271646236,
+      "high": 0.10495443589637815
+    },
+    "partial": {
+      "low": 0.003539259271646236,
+      "high": 0.10495443589637815
+    },
+    "correct": {
+      "low": 0.8653990931249297,
+      "high": 0.9889611156723802
+    }
+  },
+  "judge": {
+    "model": "claude-opus-5-5",
+    "prompt_sha256": "3053d7b383b8b3282183b9d421582179e54859a6b9db306c961bd1e01723d301",
+    "measured": true,
+    "n": 40,
+    "graders": [
+      "a blind claude-opus-5-5 subagent (not the owner)"
+    ],
+    "matrix": {
+      "wrong": {
+        "wrong": 2,
+        "partial": 0,
+        "correct": 0
+      },
+      "partial": {
+        "wrong": 0,
+        "partial": 1,
+        "correct": 0
+      },
+      "correct": {
+        "wrong": 1,
+        "partial": 0,
+        "correct": 36
+      }
+    },
+    "kappa": 0.8198198198198199,
+    "accepted": true,
+    "probes": {
+      "short": "partial",
+      "long": "partial",
+      "wrong_section": "wrong",
+      "length_passed": true,
+      "wrong_section_passed": true
+    }
+  }
+}

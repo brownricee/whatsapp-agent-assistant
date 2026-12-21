@@ -147,6 +147,28 @@ async def test_qa_results_remeasure_and_report_each_judge(
         assert "Five hits" in markdown and f"κ = {expected}" in markdown
         assert "Wrong section" in markdown and "Length" in markdown
         assert "tuning" not in markdown and "tuning" not in json.dumps(data)
+        assert data["judge"]["graders"] == ["owner"] and "graded by owner" in markdown
+
+
+async def test_qa_results_name_a_grader_other_than_the_owner(
+    rows: list[OwnerGrade], tmp_path: Path
+) -> None:
+    panel = tmp_path / "owner.json"
+    graded = [{**asdict(row), "grader": "claude-opus-5-5 subagent"} for row in rows]
+    panel.write_text(json.dumps(graded))
+
+    async def grade(name: str, rubric: str, item: Answer) -> str:
+        return "correct" if item.answer == "yes" else "wrong"
+
+    base = tmp_path / "qa"
+    await Judge("j", "r", grade, agent_model="agent").write_results(
+        panel=panel, base=base, metrics={}, summary="S"
+    )
+    data = json.loads(base.with_suffix(".json").read_text())
+    markdown = base.with_suffix(".md").read_text(encoding="utf-8")
+    assert data["judge"]["graders"] == ["claude-opus-5-5 subagent"]
+    assert "graded by claude-opus-5-5 subagent" in markdown
+    assert "owner's" not in markdown
 
     with pytest.raises(ValueError, match="different"):
         Judge("agent", "one", grade, agent_model="agent")
