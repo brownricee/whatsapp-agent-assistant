@@ -6,6 +6,10 @@ A WhatsApp-based AI agent that manages a college student's calendar and coursewo
 
 This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
 
+## Demo
+
+https://github.com/user-attachments/assets/167419a1-a39f-49e3-ace2-a36c16ebb1d9
+
 ## What it does
 
 - "Add CS 429 study session Thursday 7–9pm" checks for conflicts, creates the event and confirms.
@@ -264,10 +268,6 @@ There are no Test Set questions yet, so these are **not Test Set results**: 50 p
 #### Limitations
 
 AI drafted 153 of the 166 tool-call messages (Codex) and all the syllabus labels (Claude), and the owner reviewed them. The owner wrote the other 13 messages. The syllabi all come from one university, and n = 10 is small, so the extraction intervals are wide. The calendar is one fake, in-memory one. Some reference Deadlines are disputed: for example, ten weekly reflections in one syllabus could be due on the Wednesday it lists or the following Friday, and a wrong label can move the scores either way. No second person has labelled the syllabi, so human agreement is unmeasured. An AI labeller matched only 7 of the 21 reference Deadlines on two of them (33.3% [18.8, 80.0]).
-
-## Demo
-
-https://github.com/user-attachments/assets/167419a1-a39f-49e3-ace2-a36c16ebb1d9
 
 ## Docs
 
