@@ -1,0 +1,56 @@
+{
+  "eval": "latency_cost",
+  "date": "2026-12-22",
+  "agent": {
+    "messages": 830,
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "latency_ms": {
+      "median": 2806.0,
+      "p95": 5216,
+      "mean": 3014.997590361446
+    },
+    "tokens": {
+      "median": 26410.5,
+      "p95": 40244,
+      "mean": 25819.501204819277
+    },
+    "dollars": {
+      "median": 0.005677300000000001,
+      "p95": 0.0106158,
+      "mean": 0.00623854530120482,
+      "total": 5.1779926000000005
+    }
+  },
+  "ingestion": {
+    "messages": 30,
+    "models": [
+      "claude-sonnet-5-5"
+    ],
+    "latency_ms": {
+      "median": 16612.5,
+      "p95": 25769,
+      "mean": 15811.433333333332
+    },
+    "tokens": {
+      "median": 19111.0,
+      "p95": 23003,
+      "mean": 18030.9
+    },
+    "dollars": {
+      "median": 0.056225000000000004,
+      "p95": 0.079634,
+      "mean": 0.055359399999999996,
+      "total": 1.660782
+    }
+  },
+  "prices": {
+    "claude-sonnet-5-5": {
+      "input": 2.0,
+      "cache_read": 0.1,
+      "cache_write": 2.5,
+      "output": 10.0
+    }
+  }
+}

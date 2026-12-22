@@ -132,6 +132,39 @@ async def test_a_run_prices_the_stored_runs_and_writes_the_table(
     assert "| Latency median | 4.0 s | 26.5 s |" in summary
 
 
+async def test_naming_a_model_leaves_out_another_models_runs(
+    eval_database_url: str, tmp_path: Path
+) -> None:
+    """A report leaves its Haiku baseline's ingestions beside production's in one database."""
+    rebuild_database(eval_database_url)
+    _seed_runs(eval_database_url)
+    engine = create_engine(eval_database_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "UPDATE agent_runs SET model = 'other' WHERE user_id = "
+                    "(SELECT id FROM users WHERE wa_phone LIKE :p)"
+                ),
+                {"p": f"{EXTRACTION_OWNER}%"},
+            )
+    finally:
+        engine.dispose()
+    results = tmp_path / "results"
+
+    result = await run_latency_cost_eval(
+        database_url=eval_database_url,
+        results_dir=results,
+        run_date=RUN_DATE,
+        prices=PRICES,
+        model="m",
+    )
+
+    assert (result.agent.messages, result.ingestion.messages) == (2, 0)
+    summary = (results / "latency_cost-2026-12-19.md").read_text(encoding="utf-8")
+    assert "Only runs of `m`." in summary
+
+
 async def test_a_database_with_no_runs_writes_an_empty_table(
     eval_database_url: str, tmp_path: Path
 ) -> None:

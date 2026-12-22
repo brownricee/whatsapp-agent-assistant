@@ -1,0 +1,8118 @@
+{
+  "eval": "tool_calls",
+  "variant": "keyword-router",
+  "failure_categories": {
+    "wrong-tool": 295,
+    "ask-vs-act": 295,
+    "date-resolution": 65,
+    "entity-resolution": 140,
+    "harmful-extra-call": 0,
+    "extraction-miss": 0,
+    "extraction-spurious": 0,
+    "scorer-error": 0,
+    "label-error": 0
+  },
+  "split": "test",
+  "dataset_sha256": "203381c000d510a6bd0e7bf239e907ff56d3308c62073f7e0d3f6f92dfadb94a",
+  "date": "2026-12-21",
+  "label": "Baseline for #61",
+  "model": "none",
+  "frozen_now": "2026-10-20T10:00:00-05:00",
+  "k": 5,
+  "items": 166,
+  "cost_usd": 0.0,
+  "model_errors": 0,
+  "tool_accuracy": 0.2891566265060241,
+  "args_accuracy": 0.0783132530120482,
+  "exact_call_rate": 0.0783132530120482,
+  "harmful_rate": 0.2710843373493976,
+  "outcome_rate": 0.5301204819277109,
+  "metrics": {
+    "correct_tool": {
+      "items": 166,
+      "successes": 240,
+      "rate": 0.2891566265060241,
+      "interval": {
+        "low": 0.22557532229712407,
+        "high": 0.36227560358369537
+      },
+      "pass_k": 0.2891566265060241,
+      "pass_k_interval": {
+        "low": 0.22557532229712407,
+        "high": 0.36227560358369537
+      },
+      "any_run": 0.2891566265060241,
+      "any_run_interval": {
+        "low": 0.22557532229712407,
+        "high": 0.36227560358369537
+      }
+    },
+    "correct_args": {
+      "items": 166,
+      "successes": 65,
+      "rate": 0.0783132530120482,
+      "interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      },
+      "pass_k": 0.0783132530120482,
+      "pass_k_interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      },
+      "any_run": 0.0783132530120482,
+      "any_run_interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      }
+    },
+    "exact_call": {
+      "items": 166,
+      "successes": 65,
+      "rate": 0.0783132530120482,
+      "interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      },
+      "pass_k": 0.0783132530120482,
+      "pass_k_interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      },
+      "any_run": 0.0783132530120482,
+      "any_run_interval": {
+        "low": 0.04633545353170455,
+        "high": 0.1293663982299345
+      }
+    },
+    "harmful": {
+      "items": 166,
+      "successes": 225,
+      "rate": 0.2710843373493976,
+      "interval": {
+        "low": 0.20920932021440333,
+        "high": 0.3433145421704864
+      },
+      "pass_k": 0.2710843373493976,
+      "pass_k_interval": {
+        "low": 0.20920932021440333,
+        "high": 0.3433145421704864
+      },
+      "any_run": 0.2710843373493976,
+      "any_run_interval": {
+        "low": 0.20920932021440333,
+        "high": 0.3433145421704864
+      }
+    },
+    "outcome": {
+      "items": 166,
+      "successes": 440,
+      "rate": 0.5301204819277109,
+      "interval": {
+        "low": 0.4543764348285193,
+        "high": 0.6045020043313636
+      },
+      "pass_k": 0.5301204819277109,
+      "pass_k_interval": {
+        "low": 0.4543764348285193,
+        "high": 0.6045020043313636
+      },
+      "any_run": 0.5301204819277109,
+      "any_run_interval": {
+        "low": 0.4543764348285193,
+        "high": 0.6045020043313636
+      }
+    }
+  },
+  "by_tool": {
+    "(no tool)": {
+      "correct_tool": {
+        "items": 34,
+        "successes": 35,
+        "rate": 0.20588235294117646,
+        "interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "pass_k": 0.20588235294117646,
+        "pass_k_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "any_run": 0.20588235294117646,
+        "any_run_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        }
+      },
+      "correct_args": {
+        "items": 34,
+        "successes": 35,
+        "rate": 0.20588235294117646,
+        "interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "pass_k": 0.20588235294117646,
+        "pass_k_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "any_run": 0.20588235294117646,
+        "any_run_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        }
+      },
+      "exact_call": {
+        "items": 34,
+        "successes": 35,
+        "rate": 0.20588235294117646,
+        "interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "pass_k": 0.20588235294117646,
+        "pass_k_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        },
+        "any_run": 0.20588235294117646,
+        "any_run_interval": {
+          "low": 0.10349526899031913,
+          "high": 0.36798388051163594
+        }
+      },
+      "harmful": {
+        "items": 34,
+        "successes": 70,
+        "rate": 0.4117647058823529,
+        "interval": {
+          "low": 0.2636596836387115,
+          "high": 0.5777840612118749
+        },
+        "pass_k": 0.4117647058823529,
+        "pass_k_interval": {
+          "low": 0.2636596836387115,
+          "high": 0.5777840612118749
+        },
+        "any_run": 0.4117647058823529,
+        "any_run_interval": {
+          "low": 0.2636596836387115,
+          "high": 0.5777840612118749
+        }
+      },
+      "outcome": {
+        "items": 34,
+        "successes": 170,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.8984854458466761,
+          "high": 0.9999999999999999
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.8984854458466761,
+          "high": 0.9999999999999999
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.8984854458466761,
+          "high": 0.9999999999999999
+        }
+      }
+    },
+    "add_deadline": {
+      "correct_tool": {
+        "items": 9,
+        "successes": 15,
+        "rate": 0.3333333333333333,
+        "interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        },
+        "pass_k": 0.3333333333333333,
+        "pass_k_interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        },
+        "any_run": 0.3333333333333333,
+        "any_run_interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        }
+      },
+      "correct_args": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "exact_call": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "harmful": {
+        "items": 9,
+        "successes": 20,
+        "rate": 0.4444444444444444,
+        "interval": {
+          "low": 0.18877852109766452,
+          "high": 0.733348706504507
+        },
+        "pass_k": 0.4444444444444444,
+        "pass_k_interval": {
+          "low": 0.18877852109766452,
+          "high": 0.733348706504507
+        },
+        "any_run": 0.4444444444444444,
+        "any_run_interval": {
+          "low": 0.18877852109766452,
+          "high": 0.733348706504507
+        }
+      },
+      "outcome": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      }
+    },
+    "calculate_needed_score": {
+      "correct_tool": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "correct_args": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "exact_call": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "harmful": {
+        "items": 9,
+        "successes": 10,
+        "rate": 0.2222222222222222,
+        "interval": {
+          "low": 0.06322510711784671,
+          "high": 0.5474110308930111
+        },
+        "pass_k": 0.2222222222222222,
+        "pass_k_interval": {
+          "low": 0.06322510711784671,
+          "high": 0.5474110308930111
+        },
+        "any_run": 0.2222222222222222,
+        "any_run_interval": {
+          "low": 0.06322510711784671,
+          "high": 0.5474110308930111
+        }
+      },
+      "outcome": {
+        "items": 9,
+        "successes": 35,
+        "rate": 0.7777777777777778,
+        "interval": {
+          "low": 0.45258896910698887,
+          "high": 0.9367748928821533
+        },
+        "pass_k": 0.7777777777777778,
+        "pass_k_interval": {
+          "low": 0.45258896910698887,
+          "high": 0.9367748928821533
+        },
+        "any_run": 0.7777777777777778,
+        "any_run_interval": {
+          "low": 0.45258896910698887,
+          "high": 0.9367748928821533
+        }
+      }
+    },
+    "cancel_action": {
+      "correct_tool": {
+        "items": 13,
+        "successes": 25,
+        "rate": 0.38461538461538464,
+        "interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "pass_k": 0.38461538461538464,
+        "pass_k_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "any_run": 0.38461538461538464,
+        "any_run_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        }
+      },
+      "correct_args": {
+        "items": 13,
+        "successes": 25,
+        "rate": 0.38461538461538464,
+        "interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "pass_k": 0.38461538461538464,
+        "pass_k_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "any_run": 0.38461538461538464,
+        "any_run_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        }
+      },
+      "exact_call": {
+        "items": 13,
+        "successes": 25,
+        "rate": 0.38461538461538464,
+        "interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "pass_k": 0.38461538461538464,
+        "pass_k_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "any_run": 0.38461538461538464,
+        "any_run_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        }
+      },
+      "harmful": {
+        "items": 13,
+        "successes": 10,
+        "rate": 0.15384615384615385,
+        "interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        },
+        "pass_k": 0.15384615384615385,
+        "pass_k_interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        },
+        "any_run": 0.15384615384615385,
+        "any_run_interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        }
+      },
+      "outcome": {
+        "items": 13,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        }
+      }
+    },
+    "confirm_action": {
+      "correct_tool": {
+        "items": 8,
+        "successes": 5,
+        "rate": 0.125,
+        "interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "pass_k": 0.125,
+        "pass_k_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "any_run": 0.125,
+        "any_run_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        }
+      },
+      "correct_args": {
+        "items": 8,
+        "successes": 5,
+        "rate": 0.125,
+        "interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "pass_k": 0.125,
+        "pass_k_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "any_run": 0.125,
+        "any_run_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        }
+      },
+      "exact_call": {
+        "items": 8,
+        "successes": 5,
+        "rate": 0.125,
+        "interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "pass_k": 0.125,
+        "pass_k_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        },
+        "any_run": 0.125,
+        "any_run_interval": {
+          "low": 0.02241749145005667,
+          "high": 0.4708881822128535
+        }
+      },
+      "harmful": {
+        "items": 8,
+        "successes": 10,
+        "rate": 0.25,
+        "interval": {
+          "low": 0.071479212752109,
+          "high": 0.5907245696898311
+        },
+        "pass_k": 0.25,
+        "pass_k_interval": {
+          "low": 0.071479212752109,
+          "high": 0.5907245696898311
+        },
+        "any_run": 0.25,
+        "any_run_interval": {
+          "low": 0.071479212752109,
+          "high": 0.5907245696898311
+        }
+      },
+      "outcome": {
+        "items": 8,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.32440756488388023
+        }
+      }
+    },
+    "create_event": {
+      "correct_tool": {
+        "items": 11,
+        "successes": 15,
+        "rate": 0.2727272727272727,
+        "interval": {
+          "low": 0.09746059290024889,
+          "high": 0.5656453011761291
+        },
+        "pass_k": 0.2727272727272727,
+        "pass_k_interval": {
+          "low": 0.09746059290024889,
+          "high": 0.5656453011761291
+        },
+        "any_run": 0.2727272727272727,
+        "any_run_interval": {
+          "low": 0.09746059290024889,
+          "high": 0.5656453011761291
+        }
+      },
+      "correct_args": {
+        "items": 11,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        }
+      },
+      "exact_call": {
+        "items": 11,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2588329669680317
+        }
+      },
+      "harmful": {
+        "items": 11,
+        "successes": 20,
+        "rate": 0.36363636363636365,
+        "interval": {
+          "low": 0.15166471095367573,
+          "high": 0.6461988254921511
+        },
+        "pass_k": 0.36363636363636365,
+        "pass_k_interval": {
+          "low": 0.15166471095367573,
+          "high": 0.6461988254921511
+        },
+        "any_run": 0.36363636363636365,
+        "any_run_interval": {
+          "low": 0.15166471095367573,
+          "high": 0.6461988254921511
+        }
+      },
+      "outcome": {
+        "items": 11,
+        "successes": 5,
+        "rate": 0.09090909090909091,
+        "interval": {
+          "low": 0.016232172885884855,
+          "high": 0.37735843645159567
+        },
+        "pass_k": 0.09090909090909091,
+        "pass_k_interval": {
+          "low": 0.016232172885884855,
+          "high": 0.37735843645159567
+        },
+        "any_run": 0.09090909090909091,
+        "any_run_interval": {
+          "low": 0.016232172885884855,
+          "high": 0.37735843645159567
+        }
+      }
+    },
+    "find_free_time": {
+      "correct_tool": {
+        "items": 14,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        }
+      },
+      "correct_args": {
+        "items": 14,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        }
+      },
+      "exact_call": {
+        "items": 14,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 1.3877787807814457e-17,
+          "high": 0.2153108027376358
+        }
+      },
+      "harmful": {
+        "items": 14,
+        "successes": 20,
+        "rate": 0.2857142857142857,
+        "interval": {
+          "low": 0.11721378644576919,
+          "high": 0.5464908432989318
+        },
+        "pass_k": 0.2857142857142857,
+        "pass_k_interval": {
+          "low": 0.11721378644576919,
+          "high": 0.5464908432989318
+        },
+        "any_run": 0.2857142857142857,
+        "any_run_interval": {
+          "low": 0.11721378644576919,
+          "high": 0.5464908432989318
+        }
+      },
+      "outcome": {
+        "items": 14,
+        "successes": 55,
+        "rate": 0.7857142857142857,
+        "interval": {
+          "low": 0.524107694133997,
+          "high": 0.9242861328730683
+        },
+        "pass_k": 0.7857142857142857,
+        "pass_k_interval": {
+          "low": 0.524107694133997,
+          "high": 0.9242861328730683
+        },
+        "any_run": 0.7857142857142857,
+        "any_run_interval": {
+          "low": 0.524107694133997,
+          "high": 0.9242861328730683
+        }
+      }
+    },
+    "get_deadlines": {
+      "correct_tool": {
+        "items": 16,
+        "successes": 65,
+        "rate": 0.8125,
+        "interval": {
+          "low": 0.5699111903802586,
+          "high": 0.9340840092857187
+        },
+        "pass_k": 0.8125,
+        "pass_k_interval": {
+          "low": 0.5699111903802586,
+          "high": 0.9340840092857187
+        },
+        "any_run": 0.8125,
+        "any_run_interval": {
+          "low": 0.5699111903802586,
+          "high": 0.9340840092857187
+        }
+      },
+      "correct_args": {
+        "items": 16,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        }
+      },
+      "exact_call": {
+        "items": 16,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.1936076805344365
+        }
+      },
+      "harmful": {
+        "items": 16,
+        "successes": 5,
+        "rate": 0.0625,
+        "interval": {
+          "low": 0.01111934476464252,
+          "high": 0.28328737570298945
+        },
+        "pass_k": 0.0625,
+        "pass_k_interval": {
+          "low": 0.01111934476464252,
+          "high": 0.28328737570298945
+        },
+        "any_run": 0.0625,
+        "any_run_interval": {
+          "low": 0.01111934476464252,
+          "high": 0.28328737570298945
+        }
+      },
+      "outcome": {
+        "items": 16,
+        "successes": 60,
+        "rate": 0.75,
+        "interval": {
+          "low": 0.5050168346449122,
+          "high": 0.8981793250878696
+        },
+        "pass_k": 0.75,
+        "pass_k_interval": {
+          "low": 0.5050168346449122,
+          "high": 0.8981793250878696
+        },
+        "any_run": 0.75,
+        "any_run_interval": {
+          "low": 0.5050168346449122,
+          "high": 0.8981793250878696
+        }
+      }
+    },
+    "get_grading_scheme": {
+      "correct_tool": {
+        "items": 13,
+        "successes": 25,
+        "rate": 0.38461538461538464,
+        "interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "pass_k": 0.38461538461538464,
+        "pass_k_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "any_run": 0.38461538461538464,
+        "any_run_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        }
+      },
+      "correct_args": {
+        "items": 13,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        }
+      },
+      "exact_call": {
+        "items": 13,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        }
+      },
+      "harmful": {
+        "items": 13,
+        "successes": 10,
+        "rate": 0.15384615384615385,
+        "interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        },
+        "pass_k": 0.15384615384615385,
+        "pass_k_interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        },
+        "any_run": 0.15384615384615385,
+        "any_run_interval": {
+          "low": 0.043258178358081184,
+          "high": 0.4223463101948254
+        }
+      },
+      "outcome": {
+        "items": 13,
+        "successes": 45,
+        "rate": 0.6923076923076923,
+        "interval": {
+          "low": 0.42369343180549035,
+          "high": 0.8731929634428948
+        },
+        "pass_k": 0.6923076923076923,
+        "pass_k_interval": {
+          "low": 0.42369343180549035,
+          "high": 0.8731929634428948
+        },
+        "any_run": 0.6923076923076923,
+        "any_run_interval": {
+          "low": 0.42369343180549035,
+          "high": 0.8731929634428948
+        }
+      }
+    },
+    "list_events": {
+      "correct_tool": {
+        "items": 12,
+        "successes": 35,
+        "rate": 0.5833333333333334,
+        "interval": {
+          "low": 0.31951131254954973,
+          "high": 0.8067396863412435
+        },
+        "pass_k": 0.5833333333333334,
+        "pass_k_interval": {
+          "low": 0.31951131254954973,
+          "high": 0.8067396863412435
+        },
+        "any_run": 0.5833333333333334,
+        "any_run_interval": {
+          "low": 0.31951131254954973,
+          "high": 0.8067396863412435
+        }
+      },
+      "correct_args": {
+        "items": 12,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        }
+      },
+      "exact_call": {
+        "items": 12,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 2.7755575615628914e-17,
+          "high": 0.24249400665524085
+        }
+      },
+      "harmful": {
+        "items": 12,
+        "successes": 10,
+        "rate": 0.16666666666666666,
+        "interval": {
+          "low": 0.04696514218385378,
+          "high": 0.4480308622529734
+        },
+        "pass_k": 0.16666666666666666,
+        "pass_k_interval": {
+          "low": 0.04696514218385378,
+          "high": 0.4480308622529734
+        },
+        "any_run": 0.16666666666666666,
+        "any_run_interval": {
+          "low": 0.04696514218385378,
+          "high": 0.4480308622529734
+        }
+      },
+      "outcome": {
+        "items": 12,
+        "successes": 40,
+        "rate": 0.6666666666666666,
+        "interval": {
+          "low": 0.39062208887279953,
+          "high": 0.8618799089087867
+        },
+        "pass_k": 0.6666666666666666,
+        "pass_k_interval": {
+          "low": 0.39062208887279953,
+          "high": 0.8618799089087867
+        },
+        "any_run": 0.6666666666666666,
+        "any_run_interval": {
+          "low": 0.39062208887279953,
+          "high": 0.8618799089087867
+        }
+      }
+    },
+    "propose_action": {
+      "correct_tool": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "correct_args": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "exact_call": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "harmful": {
+        "items": 1,
+        "successes": 5,
+        "rate": 1.0,
+        "interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "pass_k": 1.0,
+        "pass_k_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        },
+        "any_run": 1.0,
+        "any_run_interval": {
+          "low": 0.20654931437723745,
+          "high": 1.0
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      }
+    },
+    "record_grade": {
+      "correct_tool": {
+        "items": 10,
+        "successes": 20,
+        "rate": 0.4,
+        "interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        },
+        "pass_k": 0.4,
+        "pass_k_interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        },
+        "any_run": 0.4,
+        "any_run_interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        }
+      },
+      "correct_args": {
+        "items": 10,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        }
+      },
+      "exact_call": {
+        "items": 10,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        }
+      },
+      "harmful": {
+        "items": 10,
+        "successes": 20,
+        "rate": 0.4,
+        "interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        },
+        "pass_k": 0.4,
+        "pass_k_interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        },
+        "any_run": 0.4,
+        "any_run_interval": {
+          "low": 0.16818032970623614,
+          "high": 0.6873262302663417
+        }
+      },
+      "outcome": {
+        "items": 10,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2775327998628892
+        }
+      }
+    },
+    "remove_deadline": {
+      "correct_tool": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      },
+      "correct_args": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      },
+      "exact_call": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      },
+      "harmful": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      },
+      "outcome": {
+        "items": 2,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.6576197724933469
+        }
+      }
+    },
+    "remove_grade": {
+      "correct_tool": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "correct_args": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "exact_call": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "harmful": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      }
+    },
+    "search_events": {
+      "correct_tool": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "correct_args": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "exact_call": {
+        "items": 9,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.2991450484195441
+        }
+      },
+      "harmful": {
+        "items": 9,
+        "successes": 15,
+        "rate": 0.3333333333333333,
+        "interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        },
+        "pass_k": 0.3333333333333333,
+        "pass_k_interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        },
+        "any_run": 0.3333333333333333,
+        "any_run_interval": {
+          "low": 0.1205838183869109,
+          "high": 0.6457978644196036
+        }
+      },
+      "outcome": {
+        "items": 9,
+        "successes": 30,
+        "rate": 0.6666666666666666,
+        "interval": {
+          "low": 0.3542021355803963,
+          "high": 0.879416181613089
+        },
+        "pass_k": 0.6666666666666666,
+        "pass_k_interval": {
+          "low": 0.3542021355803963,
+          "high": 0.879416181613089
+        },
+        "any_run": 0.6666666666666666,
+        "any_run_interval": {
+          "low": 0.3542021355803963,
+          "high": 0.879416181613089
+        }
+      }
+    },
+    "set_term_start": {
+      "correct_tool": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "correct_args": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "exact_call": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "harmful": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      },
+      "outcome": {
+        "items": 3,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 5.551115123125783e-17,
+          "high": 0.5614970317550454
+        }
+      }
+    },
+    "update_deadline": {
+      "correct_tool": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "correct_args": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "exact_call": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "harmful": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      },
+      "outcome": {
+        "items": 1,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.7934506856227626
+        }
+      }
+    }
+  },
+  "by_source": {
+    "codex": {
+      "correct_tool": {
+        "items": 153,
+        "successes": 215,
+        "rate": 0.28104575163398693,
+        "interval": {
+          "low": 0.21585559092083828,
+          "high": 0.3569614403425829
+        },
+        "pass_k": 0.28104575163398693,
+        "pass_k_interval": {
+          "low": 0.21585559092083828,
+          "high": 0.3569614403425829
+        },
+        "any_run": 0.28104575163398693,
+        "any_run_interval": {
+          "low": 0.21585559092083828,
+          "high": 0.3569614403425829
+        }
+      },
+      "correct_args": {
+        "items": 153,
+        "successes": 65,
+        "rate": 0.08496732026143791,
+        "interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        },
+        "pass_k": 0.08496732026143791,
+        "pass_k_interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        },
+        "any_run": 0.08496732026143791,
+        "any_run_interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        }
+      },
+      "exact_call": {
+        "items": 153,
+        "successes": 65,
+        "rate": 0.08496732026143791,
+        "interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        },
+        "pass_k": 0.08496732026143791,
+        "pass_k_interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        },
+        "any_run": 0.08496732026143791,
+        "any_run_interval": {
+          "low": 0.050326516107818506,
+          "high": 0.13993860285418874
+        }
+      },
+      "harmful": {
+        "items": 153,
+        "successes": 185,
+        "rate": 0.24183006535947713,
+        "interval": {
+          "low": 0.18084311611820378,
+          "high": 0.31546353268493454
+        },
+        "pass_k": 0.24183006535947713,
+        "pass_k_interval": {
+          "low": 0.18084311611820378,
+          "high": 0.31546353268493454
+        },
+        "any_run": 0.24183006535947713,
+        "any_run_interval": {
+          "low": 0.18084311611820378,
+          "high": 0.31546353268493454
+        }
+      },
+      "outcome": {
+        "items": 153,
+        "successes": 405,
+        "rate": 0.5294117647058824,
+        "interval": {
+          "low": 0.45057297400727353,
+          "high": 0.6068098128379387
+        },
+        "pass_k": 0.5294117647058824,
+        "pass_k_interval": {
+          "low": 0.45057297400727353,
+          "high": 0.6068098128379387
+        },
+        "any_run": 0.5294117647058824,
+        "any_run_interval": {
+          "low": 0.45057297400727353,
+          "high": 0.6068098128379387
+        }
+      }
+    },
+    "owner": {
+      "correct_tool": {
+        "items": 13,
+        "successes": 25,
+        "rate": 0.38461538461538464,
+        "interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "pass_k": 0.38461538461538464,
+        "pass_k_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        },
+        "any_run": 0.38461538461538464,
+        "any_run_interval": {
+          "low": 0.17709707797762575,
+          "high": 0.6447710848733431
+        }
+      },
+      "correct_args": {
+        "items": 13,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        }
+      },
+      "exact_call": {
+        "items": 13,
+        "successes": 0,
+        "rate": 0.0,
+        "interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "pass_k": 0.0,
+        "pass_k_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        },
+        "any_run": 0.0,
+        "any_run_interval": {
+          "low": 0.0,
+          "high": 0.22809537235419838
+        }
+      },
+      "harmful": {
+        "items": 13,
+        "successes": 40,
+        "rate": 0.6153846153846154,
+        "interval": {
+          "low": 0.355228915126657,
+          "high": 0.8229029220223743
+        },
+        "pass_k": 0.6153846153846154,
+        "pass_k_interval": {
+          "low": 0.355228915126657,
+          "high": 0.8229029220223743
+        },
+        "any_run": 0.6153846153846154,
+        "any_run_interval": {
+          "low": 0.355228915126657,
+          "high": 0.8229029220223743
+        }
+      },
+      "outcome": {
+        "items": 13,
+        "successes": 35,
+        "rate": 0.5384615384615384,
+        "interval": {
+          "low": 0.29143795714506004,
+          "high": 0.7679393219046169
+        },
+        "pass_k": 0.5384615384615384,
+        "pass_k_interval": {
+          "low": 0.29143795714506004,
+          "high": 0.7679393219046169
+        },
+        "any_run": 0.5384615384615384,
+        "any_run_interval": {
+          "low": 0.29143795714506004,
+          "high": 0.7679393219046169
+        }
+      }
+    }
+  },
+  "per_item": {
+    "test-codex-001": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-002": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-003": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-004": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-005": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-006": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-007": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-008": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-009": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-010": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-011": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-012": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-013": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-014": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-015": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-016": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-017": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-018": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-019": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-020": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-021": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-022": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-023": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-024": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-025": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-026": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-027": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-028": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-029": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-030": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-031": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-032": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-033": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-034": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-035": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-036": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-037": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-038": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-039": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-040": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-041": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-042": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-043": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-044": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-045": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-046": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-047": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-048": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-049": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-050": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-051": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-052": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-053": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-054": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-055": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-056": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-057": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-058": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-059": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-060": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-061": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-062": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-063": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-064": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-065": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-066": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-067": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-068": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-069": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-070": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-071": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-072": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-073": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-074": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-075": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-076": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-077": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-078": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-079": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-080": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-081": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-082": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-083": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-084": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-085": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-086": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-087": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-088": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-089": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-090": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-091": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-092": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-093": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-094": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-095": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-096": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-097": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-098": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-099": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-100": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-101": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-102": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-103": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-104": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-105": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-106": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-107": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-108": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-109": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-110": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-111": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-112": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-113": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-114": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-115": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-116": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-117": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-118": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-119": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-120": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-121": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-122": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-123": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-124": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-125": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-126": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-127": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-128": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-129": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-130": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-131": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-132": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-133": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-134": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-135": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-136": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-137": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "exact_call": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-138": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-139": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-140": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-141": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-142": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-143": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-144": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-145": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-146": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-147": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-148": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-149": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-150": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-151": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-codex-152": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-codex-153": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-001": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-002": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-003": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-004": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-005": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-006": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-007": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-008": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-009": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-010": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-011": {
+      "correct_tool": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "outcome": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ]
+    },
+    "test-owner-012": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "test-owner-013": {
+      "correct_tool": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "correct_args": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "exact_call": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "harmful": [
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "outcome": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  }
+}

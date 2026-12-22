@@ -1,0 +1,462 @@
+{
+  "astra_agreement": {
+    "syllabi": [
+      "test-01-arh321-2025-spring",
+      "test-02-sw312-2023-fall"
+    ],
+    "k": 1,
+    "labelled": 21,
+    "predicted": 27,
+    "matched": 7,
+    "exact": 7,
+    "pooled": {
+      "precision": {
+        "value": 0.25925925925925924,
+        "interval": {
+          "low": 0.15789473684210525,
+          "high": 0.5
+        }
+      },
+      "recall": {
+        "value": 0.3333333333333333,
+        "interval": {
+          "low": 0.1875,
+          "high": 0.8
+        }
+      },
+      "date_exact": {
+        "value": 1.0,
+        "interval": {
+          "low": 1.0,
+          "high": 1.0
+        }
+      }
+    },
+    "per_syllabus_mean": {
+      "precision": {
+        "value": 0.32894736842105265,
+        "interval": {
+          "low": 0.15789473684210525,
+          "high": 0.5
+        }
+      },
+      "recall": {
+        "value": 0.49375,
+        "interval": {
+          "low": 0.1875,
+          "high": 0.8
+        }
+      },
+      "date_exact": {
+        "value": 1.0,
+        "interval": {
+          "low": 1.0,
+          "high": 1.0
+        }
+      }
+    }
+  },
+  "eval": "extraction",
+  "variant": "regex",
+  "failure_categories": {
+    "wrong-tool": 0,
+    "ask-vs-act": 0,
+    "date-resolution": 0,
+    "entity-resolution": 3,
+    "harmful-extra-call": 0,
+    "extraction-miss": 27,
+    "extraction-spurious": 0,
+    "scorer-error": 0,
+    "label-error": 0
+  },
+  "split": "test",
+  "dataset_sha256": "51ef4ea3b5b8b4e24d8a2136805bbbe8c488f3f0290bcf5cc44544c313a0bc5c",
+  "date": "2026-12-21",
+  "model": "none",
+  "k": 3,
+  "cost_usd": 0.0,
+  "model_errors": 0,
+  "bootstrap": {
+    "unit": "syllabus",
+    "seed": 80,
+    "resamples": 10000
+  },
+  "syllabi": 10,
+  "skipped": [],
+  "deadlines": {
+    "labelled": 387,
+    "predicted": 48,
+    "matched": 6,
+    "exact": 6,
+    "precision": 0.125,
+    "recall": 0.015503875968992248,
+    "date_exact": 1.0,
+    "pooled": {
+      "precision": {
+        "value": 0.125,
+        "interval": {
+          "low": 0.0,
+          "high": 0.44444444444444436
+        }
+      },
+      "recall": {
+        "value": 0.015503875968992248,
+        "interval": {
+          "low": 0.0,
+          "high": 0.04807981927710843
+        }
+      },
+      "date_exact": {
+        "value": 1.0,
+        "interval": {
+          "low": 1.0,
+          "high": 1.0
+        }
+      }
+    },
+    "per_syllabus_mean": {
+      "precision": {
+        "value": 0.125,
+        "interval": {
+          "low": 0.0,
+          "high": 0.4
+        }
+      },
+      "recall": {
+        "value": 0.010582010582010581,
+        "interval": {
+          "low": 0.0,
+          "high": 0.03571428571428571
+        }
+      },
+      "date_exact": {
+        "value": 1.0,
+        "interval": {
+          "low": 1.0,
+          "high": 1.0
+        }
+      }
+    },
+    "per_syllabus": {
+      "test-01-arh321-2025-spring": {
+        "labelled": 15,
+        "predicted": 12,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 5,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 5,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 5,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-02-sw312-2023-fall": {
+        "labelled": 48,
+        "predicted": 6,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 16,
+            "predicted": 2,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 16,
+            "predicted": 2,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 16,
+            "predicted": 2,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-03-hdo330-2023-spring": {
+        "labelled": 12,
+        "predicted": 3,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 4,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 4,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 4,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-04-edu325-2025-fall": {
+        "labelled": 75,
+        "predicted": 3,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 25,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 25,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 25,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-05-ib376-2026-fall": {
+        "labelled": 78,
+        "predicted": 0,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 26,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 26,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 26,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-06-geo376l-2026-spring": {
+        "labelled": 3,
+        "predicted": 3,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 1,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 1,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 1,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-07-phm295r-2024-fall": {
+        "labelled": 63,
+        "predicted": 6,
+        "matched": 6,
+        "exact": 6,
+        "runs": [
+          {
+            "labelled": 21,
+            "predicted": 2,
+            "matched": 2,
+            "exact": 2
+          },
+          {
+            "labelled": 21,
+            "predicted": 2,
+            "matched": 2,
+            "exact": 2
+          },
+          {
+            "labelled": 21,
+            "predicted": 2,
+            "matched": 2,
+            "exact": 2
+          }
+        ]
+      },
+      "test-08-n255d-2024-spring": {
+        "labelled": 0,
+        "predicted": 0,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 0,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 0,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 0,
+            "predicted": 0,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-09-inf384m-2025-spring": {
+        "labelled": 36,
+        "predicted": 12,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 12,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 12,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 12,
+            "predicted": 4,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      },
+      "test-10-ari318k-2023-fall": {
+        "labelled": 57,
+        "predicted": 3,
+        "matched": 0,
+        "exact": 0,
+        "runs": [
+          {
+            "labelled": 19,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 19,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          },
+          {
+            "labelled": 19,
+            "predicted": 1,
+            "matched": 0,
+            "exact": 0
+          }
+        ]
+      }
+    }
+  },
+  "grading": {
+    "share": 0.1,
+    "interval": {
+      "low": 0.0,
+      "high": 0.3
+    },
+    "per_syllabus": {
+      "test-01-arh321-2025-spring": [
+        false,
+        false,
+        false
+      ],
+      "test-02-sw312-2023-fall": [
+        false,
+        false,
+        false
+      ],
+      "test-03-hdo330-2023-spring": [
+        true,
+        true,
+        true
+      ],
+      "test-04-edu325-2025-fall": [
+        false,
+        false,
+        false
+      ],
+      "test-05-ib376-2026-fall": [
+        false,
+        false,
+        false
+      ],
+      "test-06-geo376l-2026-spring": [
+        false,
+        false,
+        false
+      ],
+      "test-07-phm295r-2024-fall": [
+        false,
+        false,
+        false
+      ],
+      "test-08-n255d-2024-spring": [
+        false,
+        false,
+        false
+      ],
+      "test-09-inf384m-2025-spring": [
+        false,
+        false,
+        false
+      ],
+      "test-10-ari318k-2023-fall": [
+        false,
+        false,
+        false
+      ]
+    }
+  }
+}

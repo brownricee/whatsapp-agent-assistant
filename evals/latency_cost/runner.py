@@ -8,7 +8,8 @@ invented three-line one) are left out, so the ingestion column measures real syl
 Q&A eval's agent runs (its owners' numbers start ``QA_OWNER``) are left out too.
 ``make evals`` runs it last, after the tool-call eval rebuilt the database, so the rows are that
 run's and no other. Run on its own, it reads whatever the database holds, including the rows of
-an extraction eval run again by hand.
+an extraction eval run again by hand. After ``make evals-report``, name the production model
+(``model``): that database also holds the Haiku baseline's ingestions.
 
 Writes ``latency_cost-<date>.md`` (the summary table) and ``.json`` (aggregate) to the committed
 results folder. There is no per-item detail: the rows hold no syllabus text worth keeping apart.
@@ -22,7 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, or_, select
+from sqlalchemy import ColumnElement, and_, or_, select, true
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db.models import AgentRun, AgentRunKind, User
@@ -33,11 +34,14 @@ EVAL_NAME = "latency_cost"
 NO_VALUE = "–"  # a cell with no number: no runs of that kind
 
 
-async def load_runs(database_url: str) -> list[Run]:
-    """Every agent run, and the extraction evals' ingestion runs."""
+async def load_runs(database_url: str, model: str | None = None) -> list[Run]:
+    """Every agent run, and the extraction evals' ingestion runs. Only ``model``'s when named:
+    a report leaves its Haiku baseline's ingestions beside production's in the one database."""
+    only_model = AgentRun.model == model if model else true()
     return await _load_runs(
         database_url,
-        or_(
+        only_model
+        & or_(
             and_(
                 AgentRun.kind == AgentRunKind.AGENT,
                 ~User.wa_phone.startswith(QA_OWNER, autoescape=True),
@@ -107,7 +111,9 @@ def _prices_used(result: LatencyCost, prices: Mapping[str, Price]) -> dict[str, 
     return {m: p for m, p in sorted(prices.items()) if m in models}
 
 
-def _summary_markdown(result: LatencyCost, *, run_date: date, prices: Mapping[str, Price]) -> str:
+def _summary_markdown(
+    result: LatencyCost, *, run_date: date, prices: Mapping[str, Price], model: str | None
+) -> str:
     agent, ingestion = result.agent, result.ingestion
 
     def row(
@@ -125,8 +131,9 @@ def _summary_markdown(result: LatencyCost, *, run_date: date, prices: Mapping[st
         "From the `agent_runs` rows of this run's evals: agent runs from the tool-call eval, "
         "ingestion runs from the extraction evals. Per message: an agent message is one run; "
         "a Syllabus's ingestion is its LLM calls (detection, then extraction) summed. Tokens "
-        "are every input token read, cached or not, plus output. p95 is the nearest rank.\n"
-        "\n"
+        "are every input token read, cached or not, plus output. p95 is the nearest rank."
+        + (f" Only runs of `{model}`." if model else "")
+        + "\n\n"
         "| Metric | Agent | Ingestion |\n"
         "|---|---|---|\n"
         + row("Messages", lambda n: str(int(n or 0)), lambda k: k.messages)
@@ -160,12 +167,17 @@ def _kind_aggregate(stats: KindStats) -> dict[str, Any]:
 
 
 def _write_results(
-    result: LatencyCost, *, results_dir: Path, run_date: date, prices: Mapping[str, Price]
+    result: LatencyCost,
+    *,
+    results_dir: Path,
+    run_date: date,
+    prices: Mapping[str, Price],
+    model: str | None,
 ) -> None:
     results_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{EVAL_NAME}-{run_date.isoformat()}"
     (results_dir / f"{stem}.md").write_text(
-        _summary_markdown(result, run_date=run_date, prices=prices), encoding="utf-8"
+        _summary_markdown(result, run_date=run_date, prices=prices, model=model), encoding="utf-8"
     )
     aggregate = {
         "eval": EVAL_NAME,
@@ -185,10 +197,11 @@ async def run_latency_cost_eval(
     results_dir: Path,
     run_date: date,
     prices: Mapping[str, Price],
+    model: str | None = None,
 ) -> LatencyCost:
-    """Price every run in the eval database and write the summary and aggregate. ``KeyError``,
-    before anything is written, when a run's model has no price."""
+    """Price every run in the eval database (only ``model``'s when named) and write the summary
+    and aggregate. ``KeyError``, before anything is written, when a run's model has no price."""
     check_eval_database(database_url)
-    result = score(await load_runs(database_url), prices)
-    _write_results(result, results_dir=results_dir, run_date=run_date, prices=prices)
+    result = score(await load_runs(database_url, model), prices)
+    _write_results(result, results_dir=results_dir, run_date=run_date, prices=prices, model=model)
     return result

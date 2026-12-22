@@ -1,5 +1,7 @@
 # Tool-call eval, 2026-12-19
 
+> **Superseded (#98).** One run (k = 1) on the Dev Set, kept as history. Do not report these numbers or use them to decide #61. The #61 baseline is the locked Test Set report in [tool_calls-2026-12-21-test.md](tool_calls-2026-12-21-test.md), under the protocol in [ADR 0002](../../docs/adr/0002-eval-protocol.md).
+
 Split: dev
 
 Model `claude-sonnet-5-5`. Frozen clock 2026-10-20T10:00:00-05:00 (America/Chicago). k = 1 run per item. Only the tool calls of one response per item are scored: the first, or for a tool that needs an id or name looked up, the first after the lookups. Correct tool and correct arguments are lenient (any call may be the expected one). Exact call also allows no other state-changing call; a Harmful Action is a state-changing call that is not the expected one.
