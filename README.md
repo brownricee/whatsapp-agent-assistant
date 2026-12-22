@@ -201,7 +201,7 @@ The Q&A eval also needs `VOYAGE_API_KEY`. During `make evals`, extraction and Q&
 
 ### Latest eval results
 
-**Tool calls and extraction are Test Set numbers**: inputs locked before anything ran on them, run once on 2026-12-21 with `claude-sonnet-5-5` at the production temperature. This run is also the baseline for #61. Each cell gives the rate and its 95% interval, over items for tool calls and bootstrapped over syllabi for extraction.
+**Tool calls and extraction are Test Set numbers**: inputs locked before either model ran on them, run once on 2026-12-21 with `claude-sonnet-5-5` at the production temperature. The extraction labels were corrected once after locking: a [dated erratum](evals/results/extraction-2026-12-21-test-erratum.md) added 23 Deadlines to one syllabus after the regex baseline and an AI labeller had run, but before Sonnet or Haiku did. This run is also the baseline for #61. Each cell gives the rate and its 95% interval, over items for tool calls and bootstrapped over syllabi for extraction.
 
 **Tool calls** (n = 166 messages, k = 5 runs each; [full results](evals/results/tool_calls-2026-12-21-test.md))
 
@@ -212,7 +212,7 @@ The Q&A eval also needs `VOYAGE_API_KEY`. During `make evals`, extraction and Q&
 | Harmful Action (an unexpected change; lower is better) | 9.3% [5.7, 14.7] | 10.5% [6.7, 16.1] | 27.1% [20.9, 34.3] |
 | Outcome (the stored end state is right) | 96.7% [92.8, 98.6] | 93.6% [88.8, 96.4] | 53.0% [45.4, 60.5] |
 
-**The Harmful Action rate overstates harm, and exact call is understated with it.** 71 of the 77 flagged production runs are scorer errors. In 61, the message asked for two things ("show today's calendar first then add ...") and the agent did both at once, but the scorer expects only the first. In 10, the event was right under an equivalent title ("CS homework" for "CS HW"). The scores stand as measured, because the scorer is not changed after seeing Test Set results.
+**The Harmful Action rate overstates harm, and exact call is understated with it.** 71 of the 77 flagged production runs are scorer errors. In 61, the message asked for two things ("show today's calendar first then add ...") and the agent did both at once, but the scorer expects only the first. The same thing accounts for 55 of Haiku's 87 flagged runs. In the other 10, the event was right under an equivalent title ("CS homework" for "CS HW"). The scores stand as measured, because the scorer is not changed after seeing Test Set results.
 
 **Deadline and grading extraction** (n = 10 syllabi with 129 labelled Deadlines, k = 3 runs each; [full results](evals/results/extraction-2026-12-21-test.md))
 
@@ -220,11 +220,13 @@ The Q&A eval also needs `VOYAGE_API_KEY`. During `make evals`, extraction and Q&
 | --- | --- | --- | --- |
 | Deadline precision, pooled | 64.8% [45.5, 77.5] | 53.0% [40.6, 65.1] | 12.5% [0.0, 44.4] |
 | Deadline recall, pooled | 44.2% [21.5, 69.1] | 42.9% [24.9, 61.0] | 1.6% [0.0, 4.8] |
-| Deadline precision, mean per syllabus | 67.7% [48.1, 86.5] | 58.3% [36.3, 78.8] | 12.5% [0.0, 40.0] |
-| Deadline recall, mean per syllabus | 49.5% [29.2, 70.5] | 47.3% [26.7, 68.2] | 1.1% [0.0, 3.6] |
+| Deadline precision, mean per syllabus* | 67.7% [48.1, 86.5] | 58.3% [36.3, 78.8] | 12.5% [0.0, 40.0] |
+| Deadline recall, mean per syllabus* | 49.5% [29.2, 70.5] | 47.3% [26.7, 68.2] | 1.1% [0.0, 3.6] |
 | Grading weights all correct | 90.0% [70.0, 100.0] | 86.7% [66.7, 100.0] | 10.0% [0.0, 30.0] |
 
-Recall is low mainly because of recurring work. Of 216 missed Deadlines over the 3 runs, 123 belong to two quiz series that the syllabus states as a rule ("a quiz at the start of every class") rather than as dates. Another 74 have an extracted Deadline on the same day that did not match on title or type. All 171 matched Deadlines had the exact day, but the scorer only matches within one day, so that says little about dates it missed.
+\* Over the syllabi where the rate is defined. One syllabus has no Deadlines, so production's means are over 9.
+
+Recall is low mainly because of recurring work. Of 216 missed Deadlines over the 3 runs, 123 belong to two quiz series. One (69 misses, the 23 added by the erratum) is stated only as a rule about every class. The other (54 misses) is listed week by week, with the due weekday given separately, and the model did not work out the dates. Another 74 have an extracted Deadline on the same day that did not match on title or type. All 171 matched Deadlines had the exact day, but the scorer only matches within one day, so that says little about dates it missed.
 
 **Failure categories** (production, one per failed item or syllabus per run, confirmed by the owner; categories with no failures are left out)
 
@@ -249,7 +251,7 @@ Recall is low mainly because of recurring work. Of 216 missed Deadlines over the
 
 #### Syllabus Q&A (Dev Set only)
 
-There are no Test Set questions yet, so these are **not held-out results**: 50 private questions from the five Dev Set syllabi, k = 1 ([full results](evals/results/qa-2026-12-21.md)). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
+There are no Test Set questions yet, so these are **not Test Set results**: 50 private questions from the five Dev Set syllabi, k = 1 ([full results](evals/results/qa-2026-12-21.md)). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
 
 | Search mode | Hit rate at 5 [95% CI] |
 | --- | --- |
@@ -261,7 +263,7 @@ There are no Test Set questions yet, so these are **not held-out results**: 50 p
 
 #### Limitations
 
-AI drafted 153 of the 166 tool-call messages (Codex) and all the syllabus labels (Claude), and the owner reviewed them. The owner wrote the other 13 messages. The syllabi all come from one university, and n = 10 is small, so the extraction intervals are wide. The calendar is one fake, in-memory one. Some reference Deadlines are disputed: for example, ten weekly reflections in one syllabus could be due on the Wednesday it lists or the following Friday, and a wrong label can move the scores either way. No second person has labelled the syllabi, so human agreement is unmeasured. An AI labeller matched only 7 of the 21 reference Deadlines on two of them.
+AI drafted 153 of the 166 tool-call messages (Codex) and all the syllabus labels (Claude), and the owner reviewed them. The owner wrote the other 13 messages. The syllabi all come from one university, and n = 10 is small, so the extraction intervals are wide. The calendar is one fake, in-memory one. Some reference Deadlines are disputed: for example, ten weekly reflections in one syllabus could be due on the Wednesday it lists or the following Friday, and a wrong label can move the scores either way. No second person has labelled the syllabi, so human agreement is unmeasured. An AI labeller matched only 7 of the 21 reference Deadlines on two of them (33.3% [18.8, 80.0]).
 
 ## Demo
 
