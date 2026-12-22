@@ -55,7 +55,8 @@ services:
       POSTGRES_PASSWORD: course
       POSTGRES_DB: course
     ports:
-      - "5432:5432"
+      # Loopback only: the password is public, and tests on the host connect through localhost.
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -68,7 +69,8 @@ services:
     restart: unless-stopped
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      # Loopback only: Redis has no password and arq unpickles jobs, so write access runs code.
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s

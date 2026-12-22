@@ -25,7 +25,7 @@ Small calls made while building, where the spec left a detail open. Newest last 
   - `sqlalchemy`, `psycopg` and `redis` are runtime dependencies from day one but only the `services` tests import them so far. Ticket #4 (inbound intake) is the first runtime user.
 - **Python is pinned to `>=3.12,<3.13`** to match the spec's "Python 3.12" and the Docker image.
 - **Ruff `S` (security) rules are enabled**, with `S101`, `S105` and `S106` ignored under `tests/` (asserts and fake secrets are expected there).
-- **Dev database credentials (`course` / `course`) are committed** in `docker-compose.yml` and the CI workflow. They protect nothing real: local containers and ephemeral CI services only. Production uses managed Postgres with its own secrets.
+- **Dev database credentials (`course` / `course`) are committed** in `docker-compose.yml` and the CI workflow. The same compose file is the owner-PC deployment (#10), so they also guard the real database. The protection is the network: Postgres and Redis are published on `127.0.0.1` only, never on the LAN, and the tunnel forwards only port 8000. Redis matters as much as Postgres: it has no password, and arq unpickles jobs, so anyone who can write to it can run code in the worker.
 
 ### Webhook handshake and signature verification (#3)
 
