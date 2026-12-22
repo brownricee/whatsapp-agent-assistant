@@ -4,8 +4,6 @@ A WhatsApp-based AI agent that manages a college student's calendar and coursewo
 
 > **Mode:** Test Mode. v1 serves a single owner (one allowlisted phone number, one linked Google account) to keep LLM spend bounded. Multi-user access comes later.
 
-This is a portfolio project meant to show production backend skills, not an LLM wrapper: signed webhooks, exactly-once processing, a queue-backed worker, hybrid retrieval, deterministic math, tests, observability and measured evals.
-
 ## Demo
 
 https://github.com/user-attachments/assets/167419a1-a39f-49e3-ace2-a36c16ebb1d9
@@ -85,15 +83,6 @@ The worker also runs two arq crons: every 15 minutes it marks dead Pending Actio
 | Containers | Docker + docker-compose |
 | Deploy | Own PC with docker-compose + Tailscale Funnel (free); a paid host is optional |
 | Testing / CI | pytest, pytest-asyncio, respx; GitHub Actions (lint, types, tests) |
-
-## Milestones
-
-Progress is tracked in [GitHub Issues](https://github.com/brownricee/whatsapp-agent-assistant/issues).
-
-1. Deployed bot and Google account linking
-2. Agent loop and calendar tools, pending actions
-3. Syllabus ingestion, RAG, grades
-4. Housekeeping jobs, evals, polish
 
 ## Repo layout
 

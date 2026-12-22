@@ -154,7 +154,10 @@ async def startup(ctx: dict[str, Any]) -> None:
         logger.error("ANTHROPIC_API_KEY is required for the worker")
         raise RuntimeError("ANTHROPIC_API_KEY is required for the worker")
     ctx["engine"] = create_async_engine(
-        settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+        settings.database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5},
+        hide_parameters=True,  # keep message text and phones out of SQL errors
     )
     ctx["sessions"] = async_sessionmaker(ctx["engine"], expire_on_commit=False)
     ctx["http"] = httpx.AsyncClient(timeout=10.0)

@@ -21,7 +21,10 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     engine = create_async_engine(
-        settings.database_url, pool_pre_ping=True, connect_args={"connect_timeout": 5}
+        settings.database_url,
+        pool_pre_ping=True,
+        connect_args={"connect_timeout": 5},
+        hide_parameters=True,  # keep message text and phones out of SQL errors
     )
     queue = create_queue(settings.redis_url)
     http = httpx.AsyncClient(timeout=10.0)  # outbound calls, e.g. Google's token endpoint
