@@ -267,7 +267,7 @@ AI drafted 153 of the 166 tool-call messages (Codex) and all the syllabus labels
 
 ## Demo
 
-Demo video: _placeholder, the owner records it and the link goes here._
+https://github.com/user-attachments/assets/167419a1-a39f-49e3-ace2-a36c16ebb1d9
 
 ## Docs
 
