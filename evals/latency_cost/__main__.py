@@ -17,6 +17,9 @@ from evals.latency_cost.runner import EVAL_NAME, run_latency_cost_eval
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, default=RESULTS)
+    parser.add_argument(
+        "--model", help="price only this model's runs (after a report, which also ran Haiku)"
+    )
     args = parser.parse_args()
     configure_logging("WARNING")
     day = run_date(datetime.now(UTC))
@@ -26,6 +29,7 @@ def main() -> None:
             results_dir=args.results_dir,
             run_date=day,
             prices=PRICES,
+            model=args.model,
         )
     )
     summary = args.results_dir / f"{EVAL_NAME}-{day.isoformat()}.md"

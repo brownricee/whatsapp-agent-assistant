@@ -182,7 +182,7 @@ Small implementation decisions are recorded in [DECISIONS.md](DECISIONS.md).
 ## Testing and evals
 
 - **Tests** run against the app's HTTP boundary with real Postgres and Redis and only external APIs mocked. CI runs lint, type checks and tests, and never calls paid APIs.
-- **Evals** measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only) and latency and cost. They call the paid APIs (the 2026-12-19 tool-call and extraction runs cost about $1 together, and the Q&A eval adds Opus judging), so they are manual and never run in CI. Each eval is a runner (real API calls) plus a pure scorer (unit-tested), and runs on its own `course_assistant_eval` database that is rebuilt every run, so your real data is never touched.
+- **Evals** measure tool-call accuracy, deadline and grading extraction, syllabus Q&A retrieval (hybrid vs vector-only vs keyword-only) and latency and cost. They call the paid APIs (the 2026-12-21 Test Set report cost $7.34), so they are manual and never run in CI. Each eval is a runner (real API calls) plus a pure scorer (unit-tested), and runs on its own `course_assistant_eval` database that is rebuilt every run, so your real data is never touched.
 
 ```
 make evals          # Dev Set at k=1; needs GNU make, Docker and ANTHROPIC_API_KEY in .env
@@ -199,36 +199,57 @@ The Q&A eval also needs `VOYAGE_API_KEY`. During `make evals`, extraction and Q&
 
 > **Back up `private/` yourself.** Syllabus PDFs, their labels and the Q&A questions are gitignored, so git does not keep them.
 
-### Latest eval results (Dev Set)
+### Latest eval results
 
-Real measured numbers from the committed summaries in [evals/results](evals/results/), most recent run of each eval. Read them with these limits in mind:
+**Tool calls and extraction are Test Set numbers**: inputs locked before anything ran on them, run once on 2026-12-21 with `claude-sonnet-5-5` at the production temperature. This run is also the baseline for #61. Each cell gives the rate and its 95% interval, over items for tool calls and bootstrapped over syllabi for extraction.
 
-- **Single run.** Every number is one run (k=1) of the Dev Set, so none of them captures run-to-run variation. The 95% intervals shown are over items (or questions, or syllabi) only.
-- **No held-out data.** The Dev Set is the 109 tool-call items and 5 syllabi that were used to build and tune the system and to correct labels, so these figures are optimistic about unseen inputs.
-- **Test Set results are not here yet.** They will be reported on locked, held-out data with repeated runs (k=5 and k=3) once the Test Set is complete (#80).
+**Tool calls** (n = 166 messages, k = 5 runs each; [full results](evals/results/tool_calls-2026-12-21-test.md))
 
-**Tool calls** (109 items, model `claude-sonnet-5-5`, 2026-12-19). Only the first tool call or calls are scored.
+| Metric | Production | Haiku | Keyword router (no model) |
+| --- | --- | --- | --- |
+| Exact call (right call, no unexpected change) | 85.3% [79.1, 89.9] | 82.4% [75.9, 87.4] | 7.8% [4.6, 12.9] |
+| Exact call in all 5 runs | 82.5% [76.0, 87.6] | 77.1% [70.1, 82.8] | 7.8% [4.6, 12.9] |
+| Harmful Action (an unexpected change; lower is better) | 9.3% [5.7, 14.7] | 10.5% [6.7, 16.1] | 27.1% [20.9, 34.3] |
+| Outcome (the stored end state is right) | 96.7% [92.8, 98.6] | 93.6% [88.8, 96.4] | 53.0% [45.4, 60.5] |
 
-| Metric | Result [95% CI] |
-| --- | --- |
-| Correct tool | 98.2% (107/109) [93.6, 99.5] |
-| Correct arguments | 98.2% (107/109) [93.6, 99.5] |
-| Exact call (right call, no other state-changing call) | 98.2% (107/109) [93.6, 99.5] |
-| Harmful Action rate (an unexpected state-changing call) | 0.0% (0/109) [0.0, 3.4] |
-| Outcome correctness (stored end state, 5 items with one) | 100.0% (5/5) [56.6, 100.0] |
+**The Harmful Action rate overstates harm, and exact call is understated with it.** 71 of the 77 flagged production runs are scorer errors. In 61, the message asked for two things ("show today's calendar first then add ...") and the agent did both at once, but the scorer expects only the first. In 10, the event was right under an equivalent title ("CS homework" for "CS HW"). The scores stand as measured, because the scorer is not changed after seeing Test Set results.
 
-**Extraction** (5 private syllabi, 2026-12-19).
+**Deadline and grading extraction** (n = 10 syllabi with 129 labelled Deadlines, k = 3 runs each; [full results](evals/results/extraction-2026-12-21-test.md))
 
-| Metric | Result |
-| --- | --- |
-| Deadline precision | 91.7% (22/24) |
-| Deadline recall | 95.7% (22/23) |
-| Date-exact match | 100.0% (22/22) |
-| Grading weights all correct | 100.0% (5/5) |
+| Metric | Production | Haiku | Regex (no model) |
+| --- | --- | --- | --- |
+| Deadline precision, pooled | 64.8% [45.5, 77.5] | 53.0% [40.6, 65.1] | 12.5% [0.0, 44.4] |
+| Deadline recall, pooled | 44.2% [21.5, 69.1] | 42.9% [24.9, 61.0] | 1.6% [0.0, 4.8] |
+| Deadline precision, mean per syllabus | 67.7% [48.1, 86.5] | 58.3% [36.3, 78.8] | 12.5% [0.0, 40.0] |
+| Deadline recall, mean per syllabus | 49.5% [29.2, 70.5] | 47.3% [26.7, 68.2] | 1.1% [0.0, 3.6] |
+| Grading weights all correct | 90.0% [70.0, 100.0] | 86.7% [66.7, 100.0] | 10.0% [0.0, 30.0] |
 
-The one miss and two extras come from a single course (M 340L), where the model stored both sections' final exams and the scorer's title rule counted the right one as both a miss and an extra ([DECISIONS.md](DECISIONS.md)). With only five syllabi the intervals are wide.
+Recall is low mainly because of recurring work. Of 216 missed Deadlines over the 3 runs, 123 belong to two quiz series that the syllabus states as a rule ("a quiz at the start of every class") rather than as dates. Another 74 have an extracted Deadline on the same day that did not match on title or type. All 171 matched Deadlines had the exact day, but the scorer only matches within one day, so that says little about dates it missed.
 
-**Syllabus Q&A** (50 private questions, 2026-12-21). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
+**Failure categories** (production, one per failed item or syllabus per run, confirmed by the owner; categories with no failures are left out)
+
+| Category | Tool calls | Extraction |
+| --- | ---: | ---: |
+| Failed runs | 123 of 830 | 24 of 30 |
+| `scorer-error` | 71 | 0 |
+| `ask-vs-act` | 35 | 0 |
+| `wrong-tool` | 10 | 0 |
+| `entity-resolution` | 7 | 0 |
+| `extraction-miss` | 0 | 24 |
+
+**Latency and cost** (production, from the same run: 830 agent messages and 30 syllabus ingestions; [full results](evals/results/latency_cost-2026-12-22.md)). The whole report cost $7.34.
+
+| Metric | Agent message | Syllabus ingestion |
+| --- | --- | --- |
+| Latency, median / p95 | 2.8 s / 5.2 s | 16.6 s / 25.8 s |
+| Tokens, median / p95 | 26,410 / 40,244 | 19,111 / 23,003 |
+| Dollars, median / p95 | $0.0057 / $0.0106 | $0.0562 / $0.0796 |
+
+**Ablations.** What the prompt rules, conversation history, Pending Action context and term dating each contribute is measured on the Dev Set, in the [ablation table](evals/results/ablations/2026-12-20/ablations.md).
+
+#### Syllabus Q&A (Dev Set only)
+
+There are no Test Set questions yet, so these are **not held-out results**: 50 private questions from the five Dev Set syllabi, k = 1 ([full results](evals/results/qa-2026-12-21.md)). A hit at 5 means one of the top 5 results is in the section (or page) that holds the answer.
 
 | Search mode | Hit rate at 5 [95% CI] |
 | --- | --- |
@@ -236,15 +257,11 @@ The one miss and two extras come from a single course (M 340L), where the model 
 | Vector only | 100.0% (50/50) [92.9, 100.0] |
 | Keyword only | 94.0% (47/50) [83.8, 97.9] |
 
-On this set hybrid search does not beat vector-only search; the gaps are within the intervals. The agent's hybrid answers were judged 48 correct, 1 partial and 1 wrong by `claude-opus-5-5`. On the 40 graded answers kept for measuring the judge, it scored linear weighted Cohen's κ = 0.820 (1.000 on an earlier run with the same inputs) and passed both bias probes, so it meets the acceptance bar (#97). The reference grades come from a separate Claude Opus grader, not a person, and only 3 of the 40 are partial or wrong, so this κ is weak evidence ([DECISIONS.md](DECISIONS.md)).
+`claude-opus-5-5` judged 96.0% (48/50) [86.5, 98.9] of the agent's hybrid answers correct, with 1 partial and 1 wrong. **Judge agreement: linear weighted Cohen's κ = 0.820 on 40 answers** (1.000 on an earlier run with the same inputs), above the 0.7 bar. This is weak evidence: the reference grades came from another Claude Opus session, not a person, and only 3 of the 40 were partial or wrong ([DECISIONS.md](DECISIONS.md)).
 
-**Latency and cost** (from the tool-call run's 109 agent messages and the extraction run's 5 ingestions, 2026-12-19).
+#### Limitations
 
-| Metric | Agent message | Syllabus ingestion |
-| --- | --- | --- |
-| Latency, median / p95 | 3.1 s / 5.3 s | 11.0 s / 15.0 s |
-| Tokens, median / p95 | 26,566 / 40,610 | 13,736 / 15,622 |
-| Dollars, median / p95 | $0.0066 / $0.0116 | $0.0390 / $0.0480 |
+AI drafted 153 of the 166 tool-call messages (Codex) and all the syllabus labels (Claude), and the owner reviewed them. The owner wrote the other 13 messages. The syllabi all come from one university, and n = 10 is small, so the extraction intervals are wide. The calendar is one fake, in-memory one. Some reference Deadlines are disputed: for example, ten weekly reflections in one syllabus could be due on the Wednesday it lists or the following Friday, and a wrong label can move the scores either way. No second person has labelled the syllabi, so human agreement is unmeasured. An AI labeller matched only 7 of the 21 reference Deadlines on two of them.
 
 ## Demo
 
